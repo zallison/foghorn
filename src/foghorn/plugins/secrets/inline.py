@@ -129,8 +129,7 @@ class InlineSecrets(SecretsStore):
         """
 
         sid = str(entry.get("id") or entry.get("name") or "").strip()
-        kind = str(entry.get("kind") or entry.get("type") or "").strip().lower()
-
+        kind = str(entry.get("kind") or "").strip().lower()
         if not sid or not kind:
             logger.warning("Ignoring secrets entry missing id/kind: %r", entry)
             return
@@ -198,7 +197,7 @@ class InlineSecrets(SecretsStore):
             rec.meta = {
                 k: v
                 for k, v in entry.items()
-                if k not in {"id", "name", "kind", "type", "comment"}
+                if k not in {"id", "name", "kind", "comment"}
             }
         else:
             logger.warning(

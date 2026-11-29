@@ -15,7 +15,7 @@ import importlib
 import inspect
 import pkgutil
 import re
-from collections.abc import Iterable
+from typing import Dict, Iterable, Type
 
 from foghorn.utils.register_caches import registered_lru_cache
 
@@ -42,7 +42,7 @@ def _camel_to_snake(name: str) -> str:
 
 
 @registered_lru_cache(maxsize=1024)
-def _default_alias_for(cls: type[SecretsStore]) -> str:
+def _default_alias_for(cls: Type[SecretsStore]) -> str:
     """Brief: Derive default alias from SecretsStore class name.
 
     Inputs:
@@ -94,7 +94,7 @@ def _iter_secrets_modules(
 @registered_lru_cache(maxsize=4)
 def discover_secrets_backends(
     package_name: str = "foghorn.plugins.secrets",
-) -> dict[str, type[SecretsStore]]:
+) -> Dict[str, Type[SecretsStore]]:
     """Brief: Discover SecretsStore subclasses and register them by alias.
 
     Inputs:
@@ -104,7 +104,7 @@ def discover_secrets_backends(
       - Dict mapping normalized aliases to classes.
     """
 
-    registry: dict[str, type[SecretsStore]] = {}
+    registry: Dict[str, Type[SecretsStore]] = {}
 
     for modname in _iter_secrets_modules(package_name):
         # Avoid importing router/base as backends.
@@ -134,7 +134,7 @@ def discover_secrets_backends(
     return registry
 
 
-def get_secrets_backend_class(identifier: str) -> type[SecretsStore]:
+def get_secrets_backend_class(identifier: str) -> Type[SecretsStore]:
     """Brief: Resolve identifier to a SecretsStore subclass.
 
     Inputs:

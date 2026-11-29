@@ -21,12 +21,12 @@ from .router import (
 __all__ = [
     "SECRET_KINDS",
     "SecretRecord",
-    "SecretsRouter",
     "SecretsStore",
+    "SecretsRouter",
+    "secret_aliases",
     "discover_secrets_backends",
-    "get_active_secrets_router",
     "get_secrets_backend_class",
     "load_secrets_router",
-    "secret_aliases",
+    "get_active_secrets_router",
     "set_active_secrets_router",
 ]

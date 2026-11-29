@@ -204,7 +204,7 @@ class FileSecrets(SecretsStore):
         """
 
         sid = str(entry.get("id") or entry.get("name") or "").strip()
-        kind = str(entry.get("kind") or entry.get("type") or "").strip().lower()
+        kind = str(entry.get("kind") or "").strip().lower()
         if not sid or not kind:
             logger.warning("Ignoring secrets entry missing id/kind: %r", entry)
             return
@@ -232,20 +232,9 @@ class FileSecrets(SecretsStore):
                 rec.ca_pem = _read_bytes(ca_path)
                 rec.ca_path = str(ca_path)
             if rec.cert_pem is None and rec.key_pem is None and rec.ca_pem is None:
-                tried = []
-                if cert_path is not None:
-                    tried.append(f"cert_file={cert_path}")
-                if key_path is not None:
-                    tried.append(f"key_file={key_path}")
-                if ca_path is not None:
-                    tried.append(f"ca_file={ca_path}")
-                detail = (
-                    ", ".join(tried) if tried else "no cert_file/key_file/ca_file set"
-                )
                 raise ValueError(
                     f"file secrets entry {sid!r} kind=tls requires readable "
-                    f"cert_file and/or key_file and/or ca_file ({detail}; "
-                    f"cwd={Path.cwd()})"
+                    "cert_file and/or key_file and/or ca_file"
                 )
 
         elif kind == "tsig":
@@ -254,8 +243,7 @@ class FileSecrets(SecretsStore):
             secret_file = _resolve_path(entry.get("secret_file"), base=self._base)
             if not secret_file or not secret_file.is_file():
                 raise ValueError(
-                    f"file secrets entry {sid!r} kind=tsig requires readable "
-                    f"secret_file (path={secret_file}; cwd={Path.cwd()})"
+                    f"file secrets entry {sid!r} kind=tsig requires readable secret_file"
                 )
             rec.secret = _read_text(secret_file)
             extra: dict[str, Any] = {}
@@ -274,7 +262,7 @@ class FileSecrets(SecretsStore):
             if not value_file or not value_file.is_file():
                 raise ValueError(
                     f"file secrets entry {sid!r} kind=token requires readable "
-                    f"value_file (path={value_file}; cwd={Path.cwd()})"
+                    "value_file (or token_file/secret_file)"
                 )
             rec.token = _read_text(value_file)
 
@@ -291,7 +279,7 @@ class FileSecrets(SecretsStore):
             if not key_file or not key_file.is_file():
                 raise ValueError(
                     f"file secrets entry {sid!r} kind=dnssec requires readable "
-                    f"key_file (path={key_file}; cwd={Path.cwd()})"
+                    "key_file (or private_key_file)"
                 )
             rec.private_key_pem = _read_bytes(key_file)
 
@@ -300,7 +288,7 @@ class FileSecrets(SecretsStore):
             rec.meta = {
                 k: v
                 for k, v in entry.items()
-                if k not in {"id", "name", "kind", "type", "comment"}
+                if k not in {"id", "name", "kind", "comment"}
             }
         else:
             logger.warning(
