@@ -26,7 +26,6 @@ from foghorn.plugins.resolve.hosts_common import (
     DynamicHostsPlugin,
     apply_address_limit,
     discovery_owner,
-    endpoint_label,
     fold_tls_aliases,
     get_sni_session,
     ip_passes_cidr_filters,
@@ -326,7 +325,6 @@ class _UnifiClient:
         tls_server_name: str | None = None,
         timeout: float = 15.0,
         page_limit: int = 200,
-        label: str | None = None,
     ) -> None:
         root = str(base_url or "").rstrip("/") + "/"
         self.base_url = root
@@ -339,11 +337,7 @@ class _UnifiClient:
         self._session = get_sni_session(sni)
         self._session.verify = verify
         if verify is False:
-            # Prefer configured endpoint id over the integration URL in notices.
-            note_insecure_tls(
-                str(label or "").strip() or self.base_url,
-                log=logger,
-            )
+            note_insecure_tls(self.base_url, log=logger)
 
     def close(self) -> None:
         """Brief: Close the underlying HTTP session.
@@ -693,22 +687,14 @@ class UnifiHosts(DynamicHostsPlugin):
                 ),
             )
             url_raw = str(item.get("url") or "").strip()
-            ep_id = str(item.get("id") or "").strip() or None
             if not url_raw:
-                logger.warning(
-                    "endpoint %s missing url; skipping",
-                    ep_id or item,
-                )
+                logger.warning("endpoint missing url; skipping %r", item)
                 continue
 
             console_id = str(item.get("console_id") or "").strip() or None
             base_url = normalize_integration_base_url(url_raw, console_id=console_id)
-            ep_label = endpoint_label(endpoint_id=ep_id, url=base_url or url_raw)
             if not base_url:
-                logger.warning(
-                    "endpoint %s url empty after normalize; skipping",
-                    ep_label or item,
-                )
+                logger.warning("endpoint url empty after normalize; skipping %r", item)
                 continue
 
             api_key_raw = item.get("api_key")
@@ -729,7 +715,7 @@ class UnifiHosts(DynamicHostsPlugin):
                     str(api_key_raw).strip() if api_key_raw is not None else None
                 ) or None
             if not api_key:
-                logger.warning("endpoint %s needs api_key", ep_label)
+                logger.warning("endpoint %s needs api_key", base_url)
                 continue
 
             if (
@@ -778,7 +764,7 @@ class UnifiHosts(DynamicHostsPlugin):
                     ttl_val = int(ttl_raw)
                     ttl_override = ttl_val if ttl_val >= 0 else None
                 except (TypeError, ValueError):
-                    logger.warning("invalid ttl %r for %s", ttl_raw, ep_label)
+                    logger.warning("invalid ttl %r for %s", ttl_raw, base_url)
 
             verify_tls = bool(item.get("verify_tls", True))
             # Also accept tls_verify alias (k8s/docker style).
@@ -801,6 +787,7 @@ class UnifiHosts(DynamicHostsPlugin):
             ep_suffix = (
                 normalize_suffix(item.get("suffix")) if item.get("suffix") else ""
             )
+            ep_id = str(item.get("id") or "").strip() or None
             ep_site_ids = [
                 str(x).strip() for x in (item.get("site_ids") or []) if str(x).strip()
             ]
@@ -831,7 +818,7 @@ class UnifiHosts(DynamicHostsPlugin):
           - _UnifiClient or None on failure.
         """
 
-        label = self._endpoint_label(endpoint)
+        label = str(endpoint.get("id") or endpoint.get("url") or "")
         client = self._clients.get(label)
         if client is not None:
             return client
@@ -841,10 +828,8 @@ class UnifiHosts(DynamicHostsPlugin):
                 api_key=str(endpoint["api_key"]),
                 verify=endpoint["verify"],  # type: ignore[arg-type]
                 tls_server_name=endpoint.get("tls_server_name"),  # type: ignore[arg-type]
-                label=label,
             )
         except Exception as exc:
-            # Condition keys stay on URL for stability; log text prefers id.
             condition_log.note_condition_failure(
                 self,
                 f"endpoint:{endpoint.get('url')}",
@@ -863,10 +848,13 @@ class UnifiHosts(DynamicHostsPlugin):
         Inputs:
           - endpoint: Normalized endpoint mapping.
         Outputs:
-          - id when set, else URL (same preference as Docker/K8s hosts plugins).
+          - id when set, else URL host/path tail.
         """
 
-        return endpoint_label(endpoint)
+        eid = str(endpoint.get("id") or "").strip()
+        if eid:
+            return eid
+        return str(endpoint.get("url") or "")
 
     def _split_ip(self, ip_text: str) -> tuple[list[str], list[str]]:
         """Brief: Classify one address string into v4/v6 lists after filters.
@@ -1447,7 +1435,6 @@ class UnifiHosts(DynamicHostsPlugin):
 
         loaded = False
         last_error: Exception | None = None
-        reload_stats: dict[str, object] = {}
 
         for endpoint in self._endpoints:
             ep_url = str(endpoint.get("url") or "")
@@ -1513,27 +1500,17 @@ class UnifiHosts(DynamicHostsPlugin):
                         new_txt.setdefault(sites_owner, []).append(line)
                     new_ttl_txt[sites_owner] = int(self._ttl)
 
-                scanned = 0
-                published = 0
                 for site in sites:
                     site_id = str(site.get("id") or "").strip()
                     if not site_id:
                         continue
-                    # Stash per-site network inventory on the endpoint dict for
-                    # row filters (VLAN/network name matching).
-                    if getattr(self, "_need_networks", False):
-                        endpoint["_networks"] = self._networks_for_site(client, site_id)
-                    else:
-                        endpoint["_networks"] = []
-
-                    if self._kind_allowed("client"):
+                    if self._include_clients:
                         clients = client.list_paginated(
                             f"sites/{site_id}/clients",
                             extra_params=extra or None,
                         )
                         for row in clients:
-                            scanned += 1
-                            if self._publish_row(
+                            self._publish_row(
                                 kind="client",
                                 row=row,
                                 site=site,
@@ -1550,16 +1527,14 @@ class UnifiHosts(DynamicHostsPlugin):
                                 new_txt=new_txt,
                                 new_ttl_txt=new_ttl_txt,
                                 hosts_meta=hosts_meta,
-                            ):
-                                published += 1
-                    if self._kind_allowed("device"):
+                            )
+                    if self._include_devices:
                         devices = client.list_paginated(
                             f"sites/{site_id}/devices",
                             extra_params=extra or None,
                         )
                         for row in devices:
-                            scanned += 1
-                            if self._publish_row(
+                            self._publish_row(
                                 kind="device",
                                 row=row,
                                 site=site,
@@ -1576,8 +1551,7 @@ class UnifiHosts(DynamicHostsPlugin):
                                 new_txt=new_txt,
                                 new_ttl_txt=new_ttl_txt,
                                 hosts_meta=hosts_meta,
-                            ):
-                                published += 1
+                            )
 
                 condition_log.note_condition_ok(
                     self,
@@ -1585,14 +1559,6 @@ class UnifiHosts(DynamicHostsPlugin):
                     "endpoint %s is reachable again",
                     ep_label,
                 )
-                # Stash reload stats for the post-swap summary log.
-                reload_stats = {
-                    "ep_label": ep_label,
-                    "sites": len(sites),
-                    "scanned": scanned,
-                    "published": published,
-                    "skipped": max(0, scanned - published),
-                }
                 loaded = True
                 # Failover model: stop after first healthy endpoint.
                 break
@@ -1652,24 +1618,7 @@ class UnifiHosts(DynamicHostsPlugin):
             )
         )
 
-        new_names = {
-            str(h.get("name") or "").strip()
-            for h in hosts_meta
-            if str(h.get("name") or "").strip()
-        }
-        n_clients = sum(1 for h in hosts_meta if h.get("kind") == "client")
-        n_devices = sum(1 for h in hosts_meta if h.get("kind") == "device")
-
         with self._lock:
-            prev_names = {
-                str(h.get("name") or "").strip()
-                for h in getattr(self, "_hosts_meta", [])
-                if str(h.get("name") or "").strip()
-            }
-            added = new_names - prev_names
-            dropped = prev_names - new_names
-            host_churn = bool(added or dropped)
-
             self._forward_v4 = new_v4
             self._forward_v6 = new_v6
             self._reverse = new_reverse
@@ -1679,34 +1628,6 @@ class UnifiHosts(DynamicHostsPlugin):
             self._aggregate_txt = new_txt
             self._ttl_txt = new_ttl_txt
             self._hosts_meta = hosts_meta
-
-        # INFO only when host membership changes; quiet unchanged periodic polls.
-        msg = (
-            "loaded %d hosts (%d clients, %d devices; %d A, %d AAAA, %d PTR names) "
-            "from %s (sites=%d scanned=%d published=%d skipped=%d"
-            "%s)"
-        )
-        churn_bit = ""
-        if host_churn:
-            churn_bit = f"; added={len(added)} dropped={len(dropped)}"
-        args = (
-            len(hosts_meta),
-            n_clients,
-            n_devices,
-            len(new_v4),
-            len(new_v6),
-            len(new_reverse),
-            str(reload_stats.get("ep_label") or ""),
-            int(reload_stats.get("sites") or 0),
-            int(reload_stats.get("scanned") or 0),
-            int(reload_stats.get("published") or 0),
-            int(reload_stats.get("skipped") or 0),
-            churn_bit,
-        )
-        if host_churn:
-            logger.info(msg, *args)
-        else:
-            logger.debug(msg, *args)
 
     def get_admin_pages(self) -> list[AdminPageSpec]:
         """Brief: Describe the UnifiHosts admin page for the web UI.
@@ -1793,8 +1714,6 @@ class UnifiHosts(DynamicHostsPlugin):
                         {"key": "type", "label": "Type"},
                         {"key": "state", "label": "State"},
                         {"key": "mac", "label": "MAC"},
-                        {"key": "network", "label": "Network"},
-                        {"key": "vlan", "label": "VLAN"},
                         {"key": "site", "label": "Site"},
                     ],
                 },

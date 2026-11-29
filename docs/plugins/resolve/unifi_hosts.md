@@ -27,8 +27,12 @@ Base URLs:
 Foghorn accepts a bare console origin (`https://udm.lan`) and appends the
 integration path automatically.
 
-Loopback and link-local addresses are dropped. See [Include / exclude filters](#include--exclude-filters)
-for name, kind, IP, state, MAC, site, network, and VLAN controls.
+Loopback and link-local addresses are dropped. Optional filters further
+restrict which addresses are published:
+
+- `include_cidrs` — when non-empty, only addresses in these networks
+- `exclude_cidrs` — drop addresses in these networks
+- `address_limit` — max addresses per family after filtering (`0` = unlimited)
 
 ## Basic configuration
 
@@ -47,16 +51,10 @@ plugins:
       include_clients: true
       include_devices: true
       publish_mac: false
-      # Example filters (all optional):
-      # include_kinds: [client]
-      # exclude_names: ["guest*", "*iphone*"]
-      # include_cidrs: ["10.0.0.0/8"]
-      # include_vlans: [40, 50]
-      # exclude_macs: ["aa:bb:cc:dd:ee:ff"]
       endpoints:
         # One healthy console is enough; extras are failover only.
         - id: udm
-          url: https://unifi.example
+          url: https://192.168.1.1
           api_key: "${UNIFI_API_KEY}"
           verify_tls: false
           # Prefer pinning the console CA when possible:
@@ -68,96 +66,6 @@ plugins:
 Multiple endpoints are **failover** only. Foghorn talks to the first healthy
 console each reload. For independent consoles you want merged in DNS, configure
 **separate plugin instances** (separate keys/sites).
-
-## Load / reload logging
-
-On **setup** and every successful background reload, UnifiHosts logs an INFO
-summary of what was inventoried and published, for example:
-
-```text
-loaded 42 hosts (30 clients, 12 devices; 40 A, 2 AAAA, 35 PTR names) from udm (sites=1 scanned=50 published=42 skipped=8)
-```
-
-Fields:
-
-- **hosts** — rows that made it into DNS maps (after filters)
-- **clients / devices** — split of those published hosts by kind
-- **A / AAAA / PTR names** — sizes of the forward and reverse maps
-- **from** — endpoint id (or URL label)
-- **sites** — sites used after site filters
-- **scanned** — client+device objects fetched from the API before row filters
-- **published** — rows that passed filters and had a usable name+IP
-- **skipped** — `scanned - published` (filtered out, no IP, invalid name, etc.)
-
-Failed endpoint attempts use sticky condition logging (warn once, hourly
-reminder, info on recovery). If every endpoint fails, previous maps are kept
-and no “loaded N hosts” line is emitted for that cycle.
-
-Watch the plugin logger (or Foghorn’s configured python logging) for the
-`foghorn.plugins.resolve.unifi_hosts` logger.
-
-## Include / exclude filters
-
-Filters run **per inventory row** after fetch. Empty **include** lists mean “no
-restriction” for that dimension (except where noted). **Exclude** always wins
-over include for the same dimension.
-
-| Dimension | Include | Exclude | Notes |
-|-----------|---------|---------|-------|
-| **Kind** | `include_kinds` | `exclude_kinds` | Values: `client`, `device`. When `include_kinds` is non-empty it overrides `include_clients` / `include_devices`. |
-| **DHCP / display name** | `include_names` | `exclude_names` | Case-insensitive globs (`fnmatch`) against the UniFi `name` field. |
-| **IP** | `include_cidrs` | `exclude_cidrs` | CIDR lists; loopback/link-local always dropped. |
-| **State** | `include_states` (or legacy `device_states`) | `exclude_states` | Devices default to `ONLINE` via `device_states` when `include_states` is unset. Clients with empty state are allowed unless excluded. |
-| **MAC** | `include_macs` | `exclude_macs` | Separators ignored (`aa:bb:…` == `aabb…`). |
-| **Site** | `site_ids`, `site_names` | `exclude_site_ids`, `exclude_site_names` | Applied when listing sites; per-endpoint `endpoints[].site_ids` also apply. |
-| **Network** | `include_networks` | `exclude_networks` | Network **name** or **id** (globs ok). Uses row fields when present plus site network inventory. |
-| **VLAN** | `include_vlans` | `exclude_vlans` | VLAN ids as string or int. Same inventory/row sources as network. |
-| **Client connection type** | `include_types` | `exclude_types` | e.g. `wired`, `wireless`, `vpn` (case-insensitive). |
-
-Also:
-
-- `include_clients` / `include_devices` (default `true`) — bool shortcuts when
-  `include_kinds` is empty
-- `address_limit` — max addresses per family after CIDR filters (`0` = unlimited)
-- `filter` — optional **server-side** Integration API filter DSL on list calls
-
-### Filter example
-
-```yaml
-config:
-  suffix: unifi.${DOMAIN}
-  include_kinds: [client]
-  exclude_names:
-    - "guest*"
-    - "*iphone*"
-  include_cidrs:
-    - "10.0.0.0/8"
-  exclude_cidrs:
-    - "10.99.0.0/16"   # guest VLAN subnet if known
-  include_vlans: [40, 50]
-  exclude_macs:
-    - "aa:bb:cc:dd:ee:ff"
-  exclude_site_names: [lab]
-  include_types: [wired, wireless]
-  endpoints:
-    - id: udm
-      url: https://unifi.example
-      api_key: "${UNIFI_API_KEY}"
-      verify_tls: false
-```
-
-### Network / VLAN caveats
-
-Official **client overview** objects often omit network id / VLAN. UnifiHosts:
-
-1. Reads optional row fields when the controller includes them
-   (`networkId`, `networkName`, `vlanId`, and common aliases).
-2. When any network/VLAN filter is set, also loads
-   `GET /v1/sites/{siteId}/networks` and matches on `id`, `name`, and `vlanId`.
-
-If clients never carry network metadata, **include_vlans / include_networks**
-may drop everything. Prefer **name**, **MAC**, or **CIDR** filters in that
-case, or confirm your Network Application version populates those fields.
 
 ## Options
 
@@ -177,17 +85,10 @@ case, or confirm your Network Application version populates those fields.
 - `ttl` (default 60)
 - `reload_interval_second` (default 120; `0` disables the poller after initial load)
 - `include_clients` / `include_devices` (default true)
-- `include_kinds` / `exclude_kinds`: `client` / `device` (when set, overrides the bools)
-- `include_types` / `exclude_types`: client connection types
+- `include_types` (default `[]` = all): client type allowlist
   (`wired`, `wireless`, `vpn`, …; case-insensitive)
-- `device_states` (default `["ONLINE"]`) — legacy device state allowlist
-- `include_states` / `exclude_states`: preferred state filters (devices; empty
-  client state always allowed unless excluded)
-- `site_ids` / `site_names` / `exclude_site_ids` / `exclude_site_names`
-- `include_names` / `exclude_names`: DHCP/display name globs (case-insensitive)
-- `include_macs` / `exclude_macs`: MAC filters (separators ignored)
-- `include_networks` / `exclude_networks`: network name or id (globs ok)
-- `include_vlans` / `exclude_vlans`: VLAN ids (string or int)
+- `device_states` (default `["ONLINE"]`)
+- `site_ids` / `site_names`: Plugin-level site filters after `GET /v1/sites`
 - `filter`: Optional server-side Integration filter DSL string
 - `publish_mac` (default false): also publish `host-<12 hex mac>` aliases
 - `include_cidrs` / `exclude_cidrs` / `address_limit`
@@ -334,9 +235,5 @@ No client actions, adopt/unadopt, or network mutations.
 
 ## Admin UI
 
-UnifiHosts exposes a snapshot at `/api/v1/plugins/{name}/unifi_hosts` (also the
-generic `/snapshot` alias). The admin table includes host name, kind
-(client/device), IPv4, type/state, MAC, **network**, **VLAN**, and site.
-
-Summary counters in the UI (`total_hosts`, `total_clients`, `total_devices`)
-reflect the last successful reload (same basis as the log line).
+UnifiHosts exposes a snapshot at `/api/v1/plugins/{name}/unifi_hosts` with host
+name, kind (client/device), addresses, MAC, type/state, and site.
