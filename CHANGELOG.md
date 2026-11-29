@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
+- Human-readable config units via `foghorn.utils.human_units` (`parse_bytes` / `parse_duration_seconds`) and Pydantic `BytesInt` / `SecondsInt` / `SecondsFloat` fields, with tree-wide coercion during config load (e.g. `10MB`, `30s`).
 - Secrets backend family (`secrets.backends[]`): pluggable multi-backend store for TLS PEMs, TSIG keys, API tokens, and DNSSEC KSK/ZSK material (`inline`, `file`, and `mysql`/`mariadb` modules) with a process-wide router, startup/reload/shutdown lifecycle, and consumer refs (`token_secret`, `cert_secret`/`key_secret`/`ca_secret`, TSIG `key_sources type: secrets`, zone `dnssec_signing.secrets`).
 - Inline secrets backend (`module: inline`): embed token/TSIG/TLS/DNSSEC material directly in config; rejects filesystem path fields and directs operators to `file` for path-backed secrets.
 - `server.http` / `server.listen.dot` / `server.listen.doh` `enable_tls`: explicit TLS on/off with common boolean aliases; unset keeps auto behavior from certificate material, while `false` with certs/secrets/generate configured fails validation.
@@ -45,6 +46,13 @@ All notable changes to this project will be documented in this file.
 - Plugin hook priorities accept bare `int` or `{priority: int}` mapping nodes.
 
 ### Changed
+- Admin query-log/table refresh builds rows in-place again (no off-DOM `DocumentFragment` swap or stale-response request token).
+- Invalid DoH TLS material at startup refuses to start (logs and returns exit code 1) instead of disabling DoH and continuing.
+- Admin Basic `password_secret` is resolved at request time during auth checks; startup no longer materializes it via `ensure_web_auth_basic_password`.
+- Admin API routes validate query/body params via shared Pydantic models in `servers/webserver/request_models.py` (FastAPI and threaded handlers).
+- Webserver create_app cache TTL overrides assign `TTLCache.ttl` directly (register_caches mutators remain available elsewhere).
+- ProxmoxHosts HTTPS clients are keyed by endpoint URL (not `token_id`) so token rotation does not leak duplicate clients.
+- Secrets entry metadata no longer treats `type` as an alias for `kind` (use `kind` explicitly).
 - `warn_suppressed_exception` logs exception type/message only (no traceback) so best-effort/cleanup paths stay quiet in operator logs.
 - File secrets backend is path-backed only: inline `value`/`secret`/PEM/body fields are rejected with guidance to use `module: inline`; readable `*_file` paths are required for configured token/TSIG/TLS/DNSSEC entries.
 - DockerHosts multi-endpoint setup normalizes host IP overrides and TTLs through shared `hosts_common` helpers and derives the plugin reload interval from the minimum positive endpoint interval.
@@ -89,9 +97,10 @@ All notable changes to this project will be documented in this file.
 - etc_hosts reverse maps include IPv6 as well as IPv4 via shared hosts helpers.
 
 ### Documentation
-- Documented multi-backend secrets stores in `docs/plugins/secrets.md`, including the `inline` vs `file` split, with examples `example_configs/secrets_file.yaml`, `example_configs/secrets_mysql_mariadb.yaml`, and `example_configs/secrets_enable_tls.yaml`.
+- Documented multi-backend secrets stores in `docs/plugins/secrets.md`, including the `inline` vs `file` split, with examples `example_configs/secrets_file.yaml`, `example_configs/secrets_inline.yaml`, `example_configs/secrets_mysql_mariadb.yaml`, and `example_configs/secrets_enable_tls.yaml`.
 - Added example architecture diagram assets under `example_configs/` (`diagram.dot` / `diagram.png` and dark variants) generated from `secrets_enable_tls.yaml`.
 - Added `docs/plugins/resolve/unifi_hosts.md` and documented optional KubernetesHosts/ProxmoxHosts `endpoints[].id` labels in resolve plugin docs and examples.
+- UnifiHosts docs emphasize CIDR allow/block and `address_limit` behavior; trimmed verbose filter/logging sections.
 - Documented TSIG passthrough mode, shared-cache re-sign vs passthrough cache bypass, and per-endpoint upstream client TSIG in `docs/RFCs.md` §5.4, README features notes, and `example_configs/server_all_options.yaml`.
 - Documented operator DNSSEC trust-anchor knobs (mode/store/hold-downs/custom anchors), RFC 5011 live updates, and reload behavior in `docs/RFCs.md` §4.3 and example configs.
 - Documented token-mode Basic `foghorn:<token>` gated by `allow_basic_token`, dual `WWW-Authenticate`, and basic+token rejection in `docs/API.md`.
@@ -102,7 +111,8 @@ All notable changes to this project will be documented in this file.
 - Documented DockerHosts multi-endpoint client-failure continue behavior in `docs/plugins/resolve/docker_hosts.md`.
 
 ### Tests
-- Secrets core coverage (`tests/secrets/test_secrets_core.py`): registry aliases, file backend kinds, multi-backend router ambiguity, TSIG `key_sources type: secrets`, token/TLS helpers, DNSSEC keys_dir index and put, plus `InlineSecrets` materialization and cross-mode field rejection (`inline` vs `file`).
+- Secrets core coverage (`tests/secrets/test_secrets_core.py`): registry aliases, file vs inline backends (path-only vs embedded), cross-mode field rejection, multi-backend router ambiguity, TSIG `key_sources type: secrets`, token/TLS helpers, DNSSEC keys_dir index and put.
+- Added `tests/test_tls_enable_flag.py` for `enable_tls` normalization and reject-when-disabled-with-certs validation.
 - Cache registry coverage for `set_cachetools_ttl` / `set_cachetools_maxsize` mutation and clearing after TTL changes; webserver cache override asserts underlying `TTLCache.ttl`.
 - Hosts common coverage for endpoint host-IP/TTL parsing, labels, and minimum positive reload intervals; contract/plugin init fixtures supply required Pydantic config placeholders.
 - Added `tests/plugins/test_unifi_hosts.py` for UniFi map build, auth header handling, and snapshot wiring.
