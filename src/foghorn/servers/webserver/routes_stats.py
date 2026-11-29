@@ -6,7 +6,10 @@ from typing import Any, Dict
 from fastapi import Depends, FastAPI, HTTPException
 
 from ...stats import StatsCollector, StatsSnapshot
+from pydantic import ValidationError
+
 from . import admin_logic as _admin_logic
+from . import request_models as _req
 from . import core as web_mod
 from . import endpoint_services as _endpoint_services
 from .stats_helpers import (
@@ -14,6 +17,18 @@ from .stats_helpers import (
     _utc_now_iso,
     resolve_stats_table_rows,
 )
+
+
+def _validate_or_400(model_cls, data):
+    """Validate external input with a pydantic model, raising HTTP 400 on failure."""
+    try:
+        return model_cls.model_validate(data)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        loc = ".".join(str(x) for x in first.get("loc", ()))
+        msg = first.get("msg", "invalid input")
+        detail = f"{loc}: {msg}" if loc else str(msg)
+        raise HTTPException(status_code=400, detail=detail) from exc
 
 
 def _register_stats_routes(app: FastAPI, auth_dep: Any, version: str) -> None:
@@ -43,12 +58,18 @@ def _register_stats_routes(app: FastAPI, auth_dep: Any, version: str) -> None:
           - Dict representing StatsSnapshot fields.
         """
 
+        try:
+            top_i = int(top)
+        except Exception:
+            top_i = 10
+        top_i = max(1, min(top_i, 100))
+
         t_start = time.time()
         collector: StatsCollector | None = app.state.stats_collector
         _status_code, payload = _endpoint_services.build_stats_result(
             collector=collector,
             reset=bool(reset),
-            top=top,
+            top=top_i,
             get_system_info=web_mod.get_system_info,
             version=version,
         )
@@ -88,6 +109,19 @@ def _register_stats_routes(app: FastAPI, auth_dep: Any, version: str) -> None:
           - A table payload compatible with admin_logic.build_table_page_payload.
         """
 
+        params = _validate_or_400(
+            _req.StatsTableParams,
+            {
+                "table_id": table_id,
+                "group_key": group_key,
+                "page": page,
+                "page_size": page_size,
+                "sort_key": sort_key,
+                "sort_dir": sort_dir,
+                "search": search,
+            },
+        )
+
         collector: StatsCollector | None = app.state.stats_collector
         if collector is None:
             raise HTTPException(
@@ -97,11 +131,11 @@ def _register_stats_routes(app: FastAPI, auth_dep: Any, version: str) -> None:
 
         snap: StatsSnapshot = _get_stats_snapshot_cached(collector, reset=False)
 
-        tid = str(table_id or "").strip()
+        tid = params.table_id
         rows, error_code = resolve_stats_table_rows(
             snap,
             table_id=tid,
-            group_key=group_key,
+            group_key=params.group_key,
         )
         if error_code == "missing_group_key":
             raise HTTPException(
@@ -113,11 +147,11 @@ def _register_stats_routes(app: FastAPI, auth_dep: Any, version: str) -> None:
 
         payload = _admin_logic.build_table_page_payload(
             rows,
-            page=page,
-            page_size=page_size,
-            sort_key=sort_key,
-            sort_dir=sort_dir,
-            search=search,
+            page=params.page,
+            page_size=params.page_size,
+            sort_key=params.sort_key,
+            sort_dir=params.sort_dir,
+            search=params.search,
             hide_zero_calls=False,
             hide_zero_hits=False,
             show_down_services=True,
@@ -127,8 +161,8 @@ def _register_stats_routes(app: FastAPI, auth_dep: Any, version: str) -> None:
         )
         payload["server_time"] = _utc_now_iso()
         payload["table_id"] = tid
-        if group_key is not None:
-            payload["group_key"] = str(group_key)
+        if params.group_key is not None:
+            payload["group_key"] = str(params.group_key)
         return payload
 
     @app.post("/api/v1/stats/reset", dependencies=[Depends(auth_dep)])

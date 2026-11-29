@@ -31,14 +31,14 @@ from ...utils.config_diagram import (
     generate_dot_text_from_config_path,
     stale_diagram_warning,
 )
+from pydantic import ValidationError
+
 from . import admin_logic as _admin_logic
 from . import admin_rate_limit as _admin_rate_limit
 from . import config_persistence as _config_persistence
 from . import endpoint_services as _endpoint_services
-from .config_helpers import (
-    _parse_utc_datetime,
-)
 from .http_helpers import _schedule_process_signal
+from . import request_models as _req
 from .stats_helpers import _utc_now_iso
 from foghorn.utils.exception_logging import warn_suppressed_exception
 
@@ -55,6 +55,31 @@ def _json_safe(value: Any) -> Any:
 
     web_core = importlib.import_module("foghorn.servers.webserver.core")
     return web_core._json_safe(value)
+
+
+def _validate_or_400(model_cls: Any, data: Any) -> Any:
+    """Validate external input with a pydantic model, raising HTTP 400 on failure.
+
+    Inputs:
+      - model_cls: pydantic model class.
+      - data: raw input dict/values.
+
+    Outputs:
+      - Validated model instance.
+
+    Raises:
+      - HTTPException(400) when validation fails.
+    """
+    try:
+        return model_cls.model_validate(data)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        loc = ".".join(str(x) for x in first.get("loc", ()))
+        msg = first.get("msg", "invalid input")
+        detail = f"{loc}: {msg}" if loc else str(msg)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=detail
+        ) from exc
 
 
 def _register_core_routes(app: FastAPI) -> None:
@@ -550,6 +575,8 @@ def _register_config_routes(
                 detail="request body must be a JSON object",
             )
 
+        params = _validate_or_400(_req.ConfigSaveBody, body)
+
         cfg_path = getattr(app.state, "config_path", None)
         if not cfg_path:
             raise HTTPException(
@@ -561,12 +588,7 @@ def _register_config_routes(
         ts = datetime.now(UTC).isoformat().replace(":", "-")
         backup_path = f"{cfg_path_abs}.bak.{ts}"
 
-        raw_yaml = body.get("raw_yaml")
-        if not isinstance(raw_yaml, str):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="request body must include 'raw_yaml' string field",
-            )
+        raw_yaml = params.raw_yaml
 
         try:
             _config_persistence.safe_write_raw_yaml(
@@ -1094,6 +1116,23 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
         page: int = 1,
         page_size: int = 100,
     ) -> dict[str, Any]:
+        params = _validate_or_400(
+            _req.QueryLogListParams,
+            {
+                "client_ip": client_ip,
+                "qtype": qtype,
+                "qname": qname,
+                "rcode": rcode,
+                "status": query_status,
+                "source": source,
+                "ede_code": ede_code,
+                "start": start,
+                "end": end,
+                "page": page,
+                "page_size": page_size,
+            },
+        )
+
         collector: StatsCollector | None = app.state.stats_collector
         store = getattr(collector, "_store", None) if collector is not None else None
         if store is None:
@@ -1102,52 +1141,27 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
                 "server_time": _utc_now_iso(),
                 "items": [],
                 "total": 0,
-                "page": int(page) if isinstance(page, int) else 1,
-                "page_size": int(page_size) if isinstance(page_size, int) else 100,
+                "page": params.page,
+                "page_size": params.page_size,
                 "total_pages": 0,
             }
 
-        start_ts: float | None = None
-        end_ts: float | None = None
-        if start:
-            try:
-                start_ts = _parse_utc_datetime(start).timestamp()
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"invalid start datetime: {exc}",
-                ) from exc
-        if end:
-            try:
-                end_ts = _parse_utc_datetime(end).timestamp()
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"invalid end datetime: {exc}",
-                ) from exc
-
-        try:
-            ps = int(page_size)
-        except Exception:
-            ps = 100
-        if ps <= 0:
-            ps = 100
-        ps = min(ps, 1000)
-        status_filter = query_status if isinstance(query_status, str) else None
+        start_ts = params.start.timestamp() if params.start else None
+        end_ts = params.end.timestamp() if params.end else None
 
         payload = _admin_logic.build_query_log_payload(
             store,
-            client_ip=client_ip,
-            qtype=qtype,
-            qname=qname,
-            rcode=rcode,
-            status=status_filter,
-            source=source,
-            ede_code=ede_code,
+            client_ip=params.client_ip,
+            qtype=params.qtype,
+            qname=params.qname,
+            rcode=params.rcode,
+            status=params.status,
+            source=params.source,
+            ede_code=params.ede_code,
             start_ts=start_ts,
             end_ts=end_ts,
-            page=int(page) if isinstance(page, int) else 1,
-            page_size=ps,
+            page=params.page,
+            page_size=params.page_size,
         )
         return payload
 
@@ -1168,31 +1182,31 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
         rcode: str | None = None,
         group_by: str | None = None,
     ) -> dict[str, Any]:
+        params = _validate_or_400(
+            _req.QueryLogAggregateParams,
+            {
+                "interval": interval,
+                "interval_units": interval_units,
+                "start": start,
+                "end": end,
+                "client_ip": client_ip,
+                "qtype": qtype,
+                "qname": qname,
+                "rcode": rcode,
+                "group_by": group_by,
+            },
+        )
+
         collector: StatsCollector | None = app.state.stats_collector
         store = getattr(collector, "_store", None) if collector is not None else None
         if store is None:
             return {"status": "disabled", "server_time": _utc_now_iso(), "items": []}
 
-        try:
-            start_dt = _parse_utc_datetime(start)
-            end_dt = _parse_utc_datetime(end)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
+        start_dt = params.start
+        end_dt = params.end
 
-        try:
-            interval_i = int(interval)
-        except Exception:
-            interval_i = 0
-        if interval_i <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="interval must be a positive integer",
-            )
-
-        units = str(interval_units or "").strip().lower()
+        interval_i = params.interval
+        units = str(params.interval_units or "").strip().lower()
         unit_seconds = {
             "seconds": 1,
             "second": 1,
@@ -1222,11 +1236,11 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
                 start_dt=start_dt,
                 end_dt=end_dt,
                 interval_seconds=int(interval_seconds),
-                client_ip=client_ip,
-                qtype=qtype,
-                qname=qname,
-                rcode=rcode,
-                group_by=group_by,
+                client_ip=params.client_ip,
+                qtype=params.qtype,
+                qname=params.qname,
+                rcode=params.rcode,
+                group_by=params.group_by,
             )
         except _admin_logic.AdminLogicHttpError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -1685,9 +1699,10 @@ def _register_admin_routes(app: FastAPI, auth_dep: Any) -> None:
     @app.get("/api/v1/admin/tasks", dependencies=[Depends(auth_dep)])
     async def admin_tasks(request: Request, limit: int = 50) -> dict[str, Any]:
         _enforce_admin_rate_limit(request, action="admin.tasks")
+        params = _validate_or_400(_req.AdminTasksParams, {"limit": limit})
         _status_code, payload = _endpoint_services.build_admin_tasks_result(
             runtime_state=_runtime_state(),
-            limit=max(1, min(int(limit), 500)),
+            limit=params.limit,
             task_type=None,
             status=None,
             build_payload=_admin_logic.build_admin_tasks_payload,
@@ -2206,6 +2221,20 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
           - A table payload compatible with admin_logic.build_table_page_payload.
         """
 
+        params = _validate_or_400(
+            _req.CacheTableParams,
+            {
+                "table_id": table_id,
+                "page": page,
+                "page_size": page_size,
+                "sort_key": sort_key,
+                "sort_dir": sort_dir,
+                "search": search,
+                "hide_zero_calls": hide_zero_calls,
+                "hide_zero_hits": hide_zero_hits,
+            },
+        )
+
         cache = _get_dns_cache()
         if cache is None or not hasattr(cache, "get_http_snapshot"):
             raise HTTPException(
@@ -2230,7 +2259,7 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
                 desc = None
 
         path, default_sort_key, default_sort_dir = _table_path_from_descriptor(
-            desc, str(table_id)
+            desc, str(params.table_id)
         )
         if not path:
             raise HTTPException(
@@ -2245,7 +2274,7 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
             else []
         )
 
-        if _flag_int(hide_zero_calls):
+        if params.hide_zero_calls:
             rows = [
                 r
                 for r in rows
@@ -2254,7 +2283,7 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
                     and int(r.get("calls_total") or 0) == 0
                 )
             ]
-        if _flag_int(hide_zero_hits):
+        if params.hide_zero_hits:
             rows = [
                 r
                 for r in rows
@@ -2266,20 +2295,20 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
 
         payload = _admin_logic.build_table_page_payload(
             rows,
-            page=page,
-            page_size=page_size,
-            sort_key=sort_key,
-            sort_dir=sort_dir,
-            search=search,
-            hide_zero_calls=_flag_int(hide_zero_calls),
-            hide_zero_hits=_flag_int(hide_zero_hits),
+            page=params.page,
+            page_size=params.page_size,
+            sort_key=params.sort_key,
+            sort_dir=params.sort_dir,
+            search=params.search,
+            hide_zero_calls=bool(params.hide_zero_calls),
+            hide_zero_hits=bool(params.hide_zero_hits),
             show_down_services=True,
             hide_hash_like=False,
             default_sort_key=default_sort_key,
             default_sort_dir=default_sort_dir,
         )
         payload["server_time"] = _utc_now_iso()
-        payload["table_id"] = str(table_id)
+        payload["table_id"] = str(params.table_id)
         return payload
 
     @app.get(
@@ -2307,6 +2336,19 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
         Outputs:
           - A table payload compatible with admin_logic.build_table_page_payload.
         """
+
+        params = _validate_or_400(
+            _req.PluginTableParams,
+            {
+                "table_id": table_id,
+                "page": page,
+                "page_size": page_size,
+                "sort_key": sort_key,
+                "sort_dir": sort_dir,
+                "search": search,
+                "hide_hash_like": hide_hash_like,
+            },
+        )
 
         _assert_plugin_api_enabled(plugin_name)
         plugins_list = _filter_plugins_for_api(getattr(app.state, "plugins", []) or [])
@@ -2349,20 +2391,20 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
             else []
         )
 
-        if _flag_int(hide_hash_like):
+        if params.hide_hash_like:
             rows = [r for r in rows if not _is_hex_hash_like(r.get("name"))]
 
         payload = _admin_logic.build_table_page_payload(
             rows,
-            page=page,
-            page_size=page_size,
-            sort_key=sort_key,
-            sort_dir=sort_dir,
-            search=search,
+            page=params.page,
+            page_size=params.page_size,
+            sort_key=params.sort_key,
+            sort_dir=params.sort_dir,
+            search=params.search,
             hide_zero_calls=False,
             hide_zero_hits=False,
             show_down_services=True,
-            hide_hash_like=_flag_int(hide_hash_like),
+            hide_hash_like=bool(params.hide_hash_like),
             default_sort_key=default_sort_key,
             default_sort_dir=default_sort_dir,
         )
@@ -2394,9 +2436,10 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
     @app.get("/api/v1/logs", dependencies=[Depends(auth_dep)])
     @app.get("/logs", dependencies=[Depends(auth_dep)], include_in_schema=False)
     async def get_logs(limit: int = 100) -> dict[str, Any]:
+        params = _validate_or_400(_req.LogsParams, {"limit": limit})
         _status_code, payload = _endpoint_services.build_logs_result(
             log_buffer=getattr(app.state, "log_buffer", None),
-            limit=limit,
+            limit=params.limit,
         )
         return payload
 
@@ -2671,9 +2714,13 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
     async def get_upstream_router_evaluate(
         plugin_name: str, qname: str | None = None
     ) -> dict[str, Any]:
+        params = _validate_or_400(
+            _req.UpstreamRouterEvaluateParams,
+            {"plugin_name": plugin_name, "qname": qname},
+        )
         return _plugin_payload_response(
-            plugin_name,
+            params.plugin_name,
             lambda plugins_list, plugin: _admin_logic.build_plugin_upstream_evaluate_payload(
-                plugins_list, plugin, qname=str(qname or "")
+                plugins_list, plugin, qname=params.qname
             ),
         )

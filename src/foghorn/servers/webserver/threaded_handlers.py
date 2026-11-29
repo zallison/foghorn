@@ -27,7 +27,10 @@ import yaml
 from ...security_limits import MAX_ADMIN_JSON_BODY_BYTES, maybe_parse_content_length
 from ...stats import StatsCollector, StatsSnapshot
 from ..udp_server import DNSUDPHandler
+from pydantic import ValidationError
+
 from . import admin_logic as _admin_logic
+from . import request_models as _req
 from . import admin_rate_limit as _admin_rate_limit
 from . import config_persistence as _config_persistence
 from . import endpoint_services as _endpoint_services
@@ -55,6 +58,29 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger("foghorn.webserver")
+
+
+def _validate_or_400(model_cls, data):
+    """Validate external input with a pydantic model.
+
+    Inputs:
+      - model_cls: pydantic model class.
+      - data: raw input dict.
+
+    Outputs:
+      - Validated model instance.
+
+    Raises:
+      - ValueError when validation fails.
+    """
+    try:
+        return model_cls.model_validate(data)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        loc = ".".join(str(x) for x in first.get("loc", ()))
+        msg = first.get("msg", "invalid input")
+        detail = f"{loc}: {msg}" if loc else str(msg)
+        raise ValueError(detail) from exc
 
 
 def _is_control_plane_path(path: str) -> bool:
@@ -1415,67 +1441,46 @@ class _ThreadedAdminRequestHandler(http.server.BaseHTTPRequestHandler):
             )
             return
 
-        client_ip = (params.get("client_ip") or [None])[0]
-        qtype = (params.get("qtype") or [None])[0]
-        qname = (params.get("qname") or [None])[0]
-        rcode = (params.get("rcode") or [None])[0]
-        status = (params.get("status") or [None])[0]
-        source = (params.get("source") or [None])[0]
-        ede_code = (params.get("ede_code") or [None])[0]
-        start = (params.get("start") or [None])[0]
-        end = (params.get("end") or [None])[0]
-
-        page_raw = (params.get("page") or ["1"])[0]
-        page_size_raw = (params.get("page_size") or ["100"])[0]
-
         try:
-            page = int(page_raw)
-        except Exception:
-            page = 1
-        page = max(page, 1)
+            params_model = _validate_or_400(
+                _req.QueryLogListParams,
+                {
+                    "client_ip": (params.get("client_ip") or [None])[0],
+                    "qtype": (params.get("qtype") or [None])[0],
+                    "qname": (params.get("qname") or [None])[0],
+                    "rcode": (params.get("rcode") or [None])[0],
+                    "status": (params.get("status") or [None])[0],
+                    "source": (params.get("source") or [None])[0],
+                    "ede_code": (params.get("ede_code") or [None])[0],
+                    "start": (params.get("start") or [None])[0],
+                    "end": (params.get("end") or [None])[0],
+                    "page": (params.get("page") or ["1"])[0],
+                    "page_size": (params.get("page_size") or ["100"])[0],
+                },
+            )
+        except ValueError as exc:
+            self._send_json(
+                400,
+                {"detail": str(exc), "server_time": _utc_now_iso()},
+            )
+            return
 
-        try:
-            ps = int(page_size_raw)
-        except Exception:
-            ps = 100
-        if ps <= 0:
-            ps = 100
-        ps = min(ps, 1000)
-
-        start_ts: float | None = None
-        end_ts: float | None = None
-        if start:
-            try:
-                start_ts = _parse_utc_datetime(str(start)).timestamp()
-            except Exception:
-                self._send_json(
-                    400,
-                    {"detail": "invalid start datetime", "server_time": _utc_now_iso()},
-                )
-                return
-        if end:
-            try:
-                end_ts = _parse_utc_datetime(str(end)).timestamp()
-            except Exception:
-                self._send_json(
-                    400,
-                    {"detail": "invalid end datetime", "server_time": _utc_now_iso()},
-                )
-                return
+        start_ts = params_model.start.timestamp() if params_model.start else None
+        end_ts = params_model.end.timestamp() if params_model.end else None
 
         payload = _admin_logic.build_query_log_payload(
             store,
-            client_ip=str(client_ip) if client_ip is not None else None,
-            qtype=str(qtype) if qtype is not None else None,
-            qname=str(qname) if qname is not None else None,
-            rcode=str(rcode) if rcode is not None else None,
-            status=str(status) if status is not None else None,
-            source=str(source) if source is not None else None,
-            ede_code=str(ede_code) if ede_code is not None else None,
+            client_ip=params_model.client_ip,
+            qtype=params_model.qtype,
+            qname=params_model.qname,
+            rcode=params_model.rcode,
+            status=params_model.status,
+            source=params_model.source,
+            ede_code=params_model.ede_code,
             start_ts=start_ts,
             end_ts=end_ts,
-            page=page,
-            page_size=ps,
+            page=params_model.page,
+            page_size=params_model.page_size,
         )
         self._send_admin_payload(payload)
 
