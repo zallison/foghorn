@@ -1,4 +1,4 @@
-"""Unit tests for the secrets plugin family (file backend + router)."""
+"""Unit tests for the secrets plugin family (file/inline backends + router)."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def test_discover_file_inline_and_mysql_aliases() -> None:
 
 
 def test_file_backend_tsig_token_tls(tmp_path: Path) -> None:
-    """Brief: File backend loads tsig/token/tls entries from path fields only.
+    """Brief: File backend loads tsig/token/tls entries from paths only.
 
     Inputs:
       - tmp_path: Pytest temp directory.
@@ -93,18 +93,41 @@ def test_file_backend_tsig_token_tls(tmp_path: Path) -> None:
     assert tls is not None and tls.cert_pem == b"CERT\n" and tls.key_pem == b"KEY\n"
     assert len(store.list(kind="tsig")) == 1
 
-    with pytest.raises(ValueError, match="inline fields"):
-        FileSecrets(entries=[{"id": "bad", "kind": "token", "token": "nope"}])
+
+def test_file_backend_rejects_inline_fields(tmp_path: Path) -> None:
+    """Brief: File backend fails closed on inline token/secret/PEM fields.
+
+    Inputs:
+      - tmp_path: Pytest temp directory.
+
+    Outputs:
+      - Asserts ValueError naming module inline.
+    """
+
+    with pytest.raises(ValueError, match="module 'inline'"):
+        FileSecrets(entries=[{"id": "t", "kind": "token", "token": "nope"}])
+
+    with pytest.raises(ValueError, match="module 'inline'"):
+        FileSecrets(
+            entries=[
+                {
+                    "id": "k",
+                    "kind": "tsig",
+                    "name": "k.",
+                    "secret": "dGVzdA==",
+                }
+            ]
+        )
 
 
 def test_inline_backend_tsig_token_tls() -> None:
-    """Brief: Inline backend loads embedded PEMs/tokens/secrets only.
+    """Brief: Inline backend loads embedded tsig/token/tls values.
 
     Inputs:
       - None.
 
     Outputs:
-      - Asserts get returns inline material and rejects path fields.
+      - Asserts get returns inline material.
     """
 
     store = InlineSecrets(
@@ -120,36 +143,47 @@ def test_inline_backend_tsig_token_tls() -> None:
             {
                 "id": "admin-tls",
                 "kind": "tls",
-                "cert_pem": "CERT\n",
-                "key_pem": "KEY\n",
+                "cert_pem": "CERT",
+                "key_pem": "KEY",
             },
         ]
     )
     assert store.validate_connection() is True
-    tsig = store.get("k1")
-    assert tsig is not None and tsig.secret == "dGVzdC1zZWNyZXQ="
-    tok = store.get("admin-api")
-    assert tok is not None and tok.token == "super-token"
+    assert store.get("k1") is not None and store.get("k1").secret == "dGVzdC1zZWNyZXQ="
+    assert store.get("admin-api").token == "super-token"
     tls = store.get("admin-tls")
-    assert tls is not None and tls.cert_pem == b"CERT\n" and tls.key_pem == b"KEY\n"
+    assert tls is not None and tls.cert_pem == b"CERT" and tls.key_pem == b"KEY"
 
-    with pytest.raises(ValueError, match="file fields"):
+
+def test_inline_backend_rejects_file_fields(tmp_path: Path) -> None:
+    """Brief: Inline backend fails closed on path fields.
+
+    Inputs:
+      - tmp_path: Pytest temp directory.
+
+    Outputs:
+      - Asserts ValueError naming module file.
+    """
+
+    token_file = tmp_path / "t"
+    token_file.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="module 'file'"):
         InlineSecrets(
             entries=[
                 {
-                    "id": "bad",
+                    "id": "t",
                     "kind": "token",
-                    "value_file": "/tmp/nope",
+                    "value_file": str(token_file),
                 }
             ]
         )
 
 
-def test_router_requires_backend_and_key(tmp_path: Path) -> None:
+def test_router_requires_backend_and_key() -> None:
     """Brief: Consumer refs require backend/id plus lookup key.
 
     Inputs:
-      - tmp_path: Pytest temp directory.
+      - None.
 
     Outputs:
       - Asserts preferred {id,key} shape and rejects bare strings.
@@ -198,7 +232,7 @@ def test_router_requires_backend_and_key(tmp_path: Path) -> None:
 
 
 def test_load_secrets_router_from_config(tmp_path: Path) -> None:
-    """Brief: load_secrets_router builds backends from config mapping.
+    """Brief: load_secrets_router builds file and inline backends from config.
 
     Inputs:
       - tmp_path: Pytest temp directory.
@@ -223,21 +257,32 @@ def test_load_secrets_router_from_config(tmp_path: Path) -> None:
                         }
                     ]
                 },
-            }
+            },
+            {
+                "id": "dev",
+                "module": "inline",
+                "config": {
+                    "entries": [
+                        {"id": "demo", "kind": "token", "token": "demo-token"},
+                    ]
+                },
+            },
         ]
     }
     router = load_secrets_router(cfg)
     assert router is not None
-    assert router.backend_ids == ["local"]
+    assert router.backend_ids == ["local", "dev"]
     rec = router.get("admin", backend="local")
     assert rec is not None and rec.token == "abc123"
+    demo = router.get("demo", backend="dev")
+    assert demo is not None and demo.token == "demo-token"
 
 
-def test_tsig_key_sources_secrets_loader(tmp_path: Path) -> None:
+def test_tsig_key_sources_secrets_loader() -> None:
     """Brief: TSIG key_sources type=secrets pulls from active router.
 
     Inputs:
-      - tmp_path: Pytest temp directory.
+      - None.
 
     Outputs:
       - Asserts resolve_tsig_key_configs includes store keys.
@@ -278,22 +323,15 @@ def test_token_and_tls_resolve_helpers(tmp_path: Path) -> None:
       - tmp_path: Pytest temp directory.
 
     Outputs:
-      - Asserts token value and temp PEM path materialization.
+      - Asserts token value and path materialization from file-backed TLS.
     """
 
     cert = tmp_path / "c.pem"
     key = tmp_path / "k.pem"
-    tok_file = tmp_path / "tok.txt"
     cert.write_bytes(b"CERTDATA")
     key.write_bytes(b"KEYDATA")
-    tok_file.write_text("tok-value\n", encoding="utf-8")
-    store = FileSecrets(
+    files = FileSecrets(
         entries=[
-            {
-                "id": "tok",
-                "kind": "token",
-                "value_file": str(tok_file),
-            },
             {
                 "id": "server1-tls-cert-secret",
                 "kind": "tls",
@@ -306,11 +344,14 @@ def test_token_and_tls_resolve_helpers(tmp_path: Path) -> None:
             },
         ]
     )
-    router = SecretsRouter({"admin-tls": store})
+    tokens = InlineSecrets(
+        entries=[{"id": "tok", "kind": "token", "token": "tok-value"}]
+    )
+    router = SecretsRouter({"admin-tls": files, "inline-tokens": tokens})
     set_active_secrets_router(router)
     try:
         assert (
-            resolve_token_value({"token_secret": {"id": "admin-tls", "key": "tok"}})
+            resolve_token_value({"token_secret": {"id": "inline-tokens", "key": "tok"}})
             == "tok-value"
         )
         cfg = materialize_tls_paths(
@@ -375,3 +416,19 @@ def test_secret_record_put_file_backend(tmp_path: Path) -> None:
     got = store.get("example.com-ksk")
     assert got is not None and got.private_key_pem == b"PRIVATE"
     assert (keys_dir / "domainkey_example_com.ksk.key").read_bytes() == b"PRIVATE"
+
+
+def test_inline_put_round_trip() -> None:
+    """Brief: Inline backend put updates in-memory catalog.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - Asserts put + get for a token record.
+    """
+
+    store = InlineSecrets(entries=[])
+    store.put(SecretRecord(id="t1", kind="token", token="hello"))
+    got = store.get("t1")
+    assert got is not None and got.token == "hello"
