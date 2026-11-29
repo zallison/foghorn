@@ -101,10 +101,10 @@ def main(argv: list[str] | None = None) -> int:
         >>> import time
         >>> with patch('builtins.open', mock_open(read_data='''
         ... listen:
-        ...   host: 127.0.0.1
+        ...   host: *********
         ...   port: 5354
         ... upstreams:
-        ...   - host: 1.1.1.1
+        ...   - host: *******
         ...     port: 53
         ... foghorn:
         ...   timeout_ms: 2000
@@ -1186,11 +1186,9 @@ def main(argv: list[str] | None = None) -> int:
 
                 enforce_tls_enable_consistency(doh_cfg, location="server.listen.doh")
             except ValueError as exc:
-                logger.error("DoH TLS config invalid: %s", exc)
-                _record_listener_error("doh", exc)
-                # Refuse to start DoH with contradictory TLS settings.
-                doh_cfg = dict(doh_cfg)
-                doh_cfg["enabled"] = False
+                _record_listener_error("doh", str(exc))
+                logger.error("%s; refusing to start", exc)
+                return 1
             try:
                 from foghorn.plugins.secrets.resolve import materialize_tls_paths
 
