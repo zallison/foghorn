@@ -957,6 +957,7 @@ Foghorn includes several built-in security protections to mitigate DoS/DDoS atta
 - **Bounded background work**: Cache-refresh / NOTIFY-style background tasks use a bounded executor (`server.limits.bg_executor_workers` / `bg_executor_max_pending`).
 - **Stats store cardinality caps**: Persistent counter keys for clients/domains/subdomains/qtype-qnames are capped via `stats.max_store_*` (default 50000) to avoid unbounded disk growth under flood traffic.
 - **Startup security warnings**: Foghorn warns on risky defaults such as exposed listeners without a rate-limit plugin, unrestricted AXFR allowlists, non-loopback DoH without TLS, ACL `default=allow`, and persistence without query-log retention.
+- **Enforced rate limiting**: Set `server.require_rate_limit: true` to abort startup when exposed (non-loopback) listeners lack a rate-limit plugin. Default is `false` (warn-only).
 
 When deploying Foghorn on exposed interfaces, enable rate limiting, consider `server.features.refuse_any: true`, configure query-log retention, and monitor metrics in the admin UI.
 

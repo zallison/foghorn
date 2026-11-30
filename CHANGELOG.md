@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
+- DNS query input validation (`foghorn.servers.query_validation`): Pydantic `ValidatedQuestion` rejects unsafe/overlong qnames, invalid qtypes, control characters, backslash/octal escapes, and malformed wire messages before gate/cache/upstream work.
+- Resolve-core `Validate` stage after parse returns FORMERR for invalid questions; DoH maps the same failures to HTTP 400 before resolver dispatch.
+- TSIG unknown-key / gate paths validate attacker-controlled key names and omit unsafe names from reflected errors and stats meta.
+- Admin request models reuse shared qname validation for owner-name query params (wildcards still rejected on admin paths).
+- `server.require_rate_limit` (default `false`): when true, abort startup if exposed (non-loopback) listeners lack an enabled rate-limiting plugin; when false, keep warn-only behavior.
+- Webserver `is_sensitive_key` regex redaction for secret-like config keys (e.g. `cert_pem`, `api_key`, `cookie_secret`) beyond the explicit redact list; config dump display uses the same helper.
 - Human-readable config units via `foghorn.utils.human_units` (`parse_bytes` / `parse_duration_seconds`) and Pydantic `BytesInt` / `SecondsInt` / `SecondsFloat` fields, with tree-wide coercion during config load (e.g. `10MB`, `30s`).
 - Secrets backend family (`secrets.backends[]`): pluggable multi-backend store for TLS PEMs, TSIG keys, API tokens, and DNSSEC KSK/ZSK material (`inline`, `file`, and `mysql`/`mariadb` modules) with a process-wide router, startup/reload/shutdown lifecycle, and consumer refs (`token_secret`, `cert_secret`/`key_secret`/`ca_secret`, TSIG `key_sources type: secrets`, zone `dnssec_signing.secrets`).
 - Inline secrets backend (`module: inline`): embed token/TSIG/TLS/DNSSEC material directly in config; rejects filesystem path fields and directs operators to `file` for path-backed secrets.
@@ -46,6 +52,11 @@ All notable changes to this project will be documented in this file.
 - Plugin hook priorities accept bare `int` or `{priority: int}` mapping nodes.
 
 ### Changed
+- Admin query-log and cache/table invalid paging and flag params return HTTP 400 via shared Pydantic request models (no silent coerce/clamp of malformed values).
+- Generated admin token auth secrets are printed once to stdout instead of logged at WARNING (avoids token leakage into log files).
+- Plugin profile file load failures (unreadable/unparseable/non-mapping) raise `ValueError` instead of warning and skipping.
+- Rate-limit stats helper logs profile resolution failures at WARNING (was DEBUG).
+- Weak TSIG algorithms `hmac-sha1` / `hmac-md5` log a WARNING during normalize (AXFR path uses shared normalize helper).
 - Admin query-log/table refresh builds rows in-place again (no off-DOM `DocumentFragment` swap or stale-response request token).
 - Invalid DoH TLS material at startup refuses to start (logs and returns exit code 1) instead of disabling DoH and continuing.
 - Admin Basic `password_secret` is resolved at request time during auth checks; startup no longer materializes it via `ensure_web_auth_basic_password`.
@@ -77,6 +88,9 @@ All notable changes to this project will be documented in this file.
 - DNSSEC validation tests reshaped around cached DNSKEY/DS and trust-anchor matching paths.
 
 ### Fixed
+- Logging file handlers enforce containment under `server.data_root` via `enforce_data_root_path` (applied before logging init in main).
+- `foghorn config validate` / CLI validate action exits 1 on parse/IO/schema failure (prints FAILED detail on stderr).
+- TLS private key and file-secrets chmod to 0o600 failures are logged with the exception instead of bare/unhelpful paths.
 - Admin UI builds query-log chips/rows and sortable/paged tables off-DOM (`DocumentFragment` + `replaceContainerChildren`) before swapping, reducing flicker during refresh.
 - Admin query-log fetches use a request token so stale responses are ignored; failed refreshes keep the previous rows visible and surface the error in the pager instead of clearing the table.
 - Admin stats refresh gathers core stats (and optional upstream status) before rendering so partial updates do not flash empty panels.
