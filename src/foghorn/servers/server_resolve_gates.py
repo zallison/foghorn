@@ -6,6 +6,7 @@ from typing import Any
 
 from dnslib import QTYPE, RCODE
 
+from .query_validation import QueryValidationError, validate_tsig_key_name
 from .server_opcode import _ResolveCoreResult
 from .server_resolve_context import _finish_early_result
 from .server_response_utils import (
@@ -267,6 +268,30 @@ def _handle_tsig(
         max_fudge_seconds=tsig_max_fudge,
     )
     tsig_ctx["had_tsig"] = bool(vr.had_tsig)
+
+    # Validate the attacker-controlled key name before it is recorded in
+    # stats/meta, reflected in the error response, or re-encoded for signing.
+    if vr.keyname:
+        try:
+            validate_tsig_key_name(str(vr.keyname))
+        except QueryValidationError as exc:
+            wire = _tsig.build_tsig_error_response(
+                bytes(data_bytes),
+                key_configs=tsig_keys,
+                algorithm=vr.algorithm,
+                sign=False,
+            )
+            return tsig_ctx, _tsig_fail(
+                wire=wire,
+                status="tsig_invalid_keyname",
+                error=str(exc),
+                result={
+                    "source": "tsig",
+                    "action": "reject",
+                    "tsig_error": "invalid_keyname",
+                },
+            )
+
     if vr.ok:
         tsig_ctx["ok"] = True
         tsig_ctx["keyname"] = vr.keyname
@@ -305,10 +330,15 @@ def _handle_tsig(
             algorithm=vr.algorithm,
             sign=bool(vr.keyname and tsig_keys),
         )
+        # Unknown-key failures embed the attacker-controlled rendered key name
+        # in dnspython's exception text; record a generic message instead.
+        error = (
+            "TSIG key not configured" if vr.error_code == "badkey" else vr.error_text
+        )
         return tsig_ctx, _tsig_fail(
             wire=wire,
             status="tsig_failed",
-            error=vr.error_text,
+            error=error,
             result={
                 "source": "tsig",
                 "action": "reject",
