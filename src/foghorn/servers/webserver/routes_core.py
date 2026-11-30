@@ -6,7 +6,7 @@ import shutil
 import signal
 import sys as _sys
 from datetime import UTC, datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Annotated, Any, Dict, Optional
 
 from fastapi import (
     Depends,
@@ -1108,7 +1108,7 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
         qtype: str | None = None,
         qname: str | None = None,
         rcode: str | None = None,
-        query_status: str | None = Query(default=None, alias="status"),
+        query_status: Annotated[str | None, Query(alias="status")] = None,
         source: str | None = None,
         ede_code: str | None = None,
         start: str | None = None,

@@ -931,7 +931,7 @@ def test_cache_snapshot_and_table_branches(
 
     Outputs:
       - 404/500/success table responses across branch cases.
-      - direct endpoint call tolerates non-int hide flags (defensive _flag_int).
+      - invalid hide_zero_* flags raise HTTP 400 via shared request models.
     """
 
     from foghorn.plugins.resolve import base as plugin_base
@@ -967,11 +967,18 @@ def test_cache_snapshot_and_table_branches(
     )
 
     async def _run_bad_flag_call() -> None:
-        payload = await endpoint(
-            table_id="clients",
-            hide_zero_calls="bad",
-            hide_zero_hits="bad",
-        )
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as excinfo:
+            await endpoint(
+                table_id="clients",
+                hide_zero_calls="bad",
+                hide_zero_hits="bad",
+            )
+        assert excinfo.value.status_code == 400
+        assert "hide_zero" in str(excinfo.value.detail)
+
+        payload = await endpoint(table_id="clients")
         assert payload["table_id"] == "clients"
         assert payload["total"] == 1
 

@@ -121,7 +121,7 @@ def ensure_web_auth_token(
       - Acts when auth.mode is 'token' (the default when unset) and token is
         missing/blank.
       - Resolves auth.token_secret via secrets backends when present.
-      - Logs the generated token at WARNING so operators can retrieve it once.
+      - Prints the generated token to stdout so operators can retrieve it once.
     """
 
     if not isinstance(web_cfg, dict):
@@ -163,10 +163,9 @@ def ensure_web_auth_token(
     auth_cfg["token"] = generated
     web_cfg["auth"] = auth_cfg
 
-    logger.warning(
+    print(
         "server.http.auth.mode=token but no token was configured; "
-        "generated a **session** token (store this securely): %s",
-        generated,
+        f"generated a temporary token (store this securely): {generated}"
     )
     return generated
 

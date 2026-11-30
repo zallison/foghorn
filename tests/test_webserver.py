@@ -2713,17 +2713,15 @@ def test_get_system_info_handles_missing_psutil(monkeypatch) -> None:
     assert "process_rss_mb" in info
 
 
-def test_ensure_web_auth_token_helper_generates_once_and_skips_existing(caplog) -> None:
+def test_ensure_web_auth_token_helper_generates_once_and_skips_existing(capsys) -> None:
     """Brief: ensure_web_auth_token generates only for mode=token without token.
 
     Inputs:
-      - caplog: pytest log capture fixture.
+      - capsys: pytest capture fixture.
 
     Outputs:
-      - Generates a 32-char token once; leaves existing tokens unchanged; ignores non-token modes.
+      - Generates a 32-char token once and prints it to stdout; leaves existing tokens unchanged; ignores non-token modes.
     """
-
-    import logging
 
     from foghorn.servers.webserver.http_helpers import ensure_web_auth_token
 
@@ -2736,28 +2734,26 @@ def test_ensure_web_auth_token_helper_generates_once_and_skips_existing(caplog) 
     assert cfg_existing["auth"]["token"] == "already-set"
 
     cfg_missing = {"auth": {"mode": "token"}}
-    with caplog.at_level(logging.WARNING, logger="foghorn.webserver"):
-        generated = ensure_web_auth_token(cfg_missing)
+    generated = ensure_web_auth_token(cfg_missing)
     assert generated is not None
     assert len(generated) == 32
     assert cfg_missing["auth"]["token"] == generated
+    assert generated in capsys.readouterr().out
     # Second call is a no-op.
     assert ensure_web_auth_token(cfg_missing) is None
 
 
-def test_token_auth_auto_generates_token_when_missing(caplog) -> None:
+def test_token_auth_auto_generates_token_when_missing(capsys) -> None:
     """Brief: auth.mode=token without a token auto-generates a 32-char token.
 
     Inputs:
       - server.http config with auth.mode=token and no token value.
-      - caplog: pytest log capture fixture.
+      - capsys: pytest capture fixture.
 
     Outputs:
-      - A 32-character token is written into config and logged at WARNING.
+      - A 32-character token is written into config and printed to stdout.
       - /stats requires the generated token (401 without, 200 with).
     """
-
-    import logging
 
     cfg = {
         "server": {
@@ -2772,17 +2768,12 @@ def test_token_auth_auto_generates_token_when_missing(caplog) -> None:
 
     import foghorn.servers.webserver.core as web_core
 
-    with caplog.at_level(logging.WARNING, logger="foghorn.webserver"):
-        app = web_core.create_app(stats=collector, config=cfg, log_buffer=RingBuffer())
+    app = web_core.create_app(stats=collector, config=cfg, log_buffer=RingBuffer())
 
     token = str(cfg["server"]["http"]["auth"].get("token") or "")
     assert len(token) == 32
     assert token.isalnum()
-    assert any(
-        "generated a **session** token" in rec.getMessage()
-        or "generated a temporary 32-character token" in rec.getMessage()
-        for rec in caplog.records
-    )
+    assert token in capsys.readouterr().out
 
     client = TestClient(app)
     denied = client.get("/stats")
@@ -3375,7 +3366,7 @@ def test_save_config_400_when_raw_yaml_missing(tmp_path) -> None:
     resp = client.post("/config/save", json={})
     assert resp.status_code == 400
     detail = resp.json()["detail"]
-    assert "request body must include 'raw_yaml' string field" in detail
+    assert "raw_yaml: Field required" in detail
 
 
 def test_root_index_404_when_disabled(tmp_path) -> None:
@@ -4811,14 +4802,14 @@ def test_stats_and_traffic_defensive_top_cast_paths(monkeypatch) -> None:
 
 
 def test_query_log_fastapi_defensive_parsing_by_direct_calls() -> None:
-    """Brief: Query log endpoints include defensive parsing that is unreachable via FastAPI validation.
+    """Brief: Query log endpoints reject invalid params via shared request models.
 
     Inputs:
       - App whose StatsCollector has a dummy store implementation.
       - Direct route.endpoint() calls supplying invalid page/page_size/interval values.
 
     Outputs:
-      - Asserts the defensive branches execute without FastAPI validation.
+      - Asserts invalid inputs raise HTTP 400 and valid paging still works.
     """
 
     import asyncio
@@ -4854,15 +4845,26 @@ def test_query_log_fastapi_defensive_parsing_by_direct_calls() -> None:
     )
 
     async def run() -> None:
-        # page_size parsing/clamping
-        body1 = await ql_route.endpoint(page=1, page_size="bad")  # type: ignore[arg-type]
-        assert body1["page_size"] == 100
+        # Invalid page_size values are rejected by shared request models.
+        with pytest.raises(HTTPException) as exc_bad:
+            await ql_route.endpoint(page=1, page_size="bad")  # type: ignore[arg-type]
+        assert exc_bad.value.status_code == 400
+        assert "page_size" in str(exc_bad.value.detail)
 
-        body2 = await ql_route.endpoint(page=1, page_size=-1)  # type: ignore[arg-type]
-        assert body2["page_size"] == 100
+        with pytest.raises(HTTPException) as exc_neg:
+            await ql_route.endpoint(page=1, page_size=-1)  # type: ignore[arg-type]
+        assert exc_neg.value.status_code == 400
+        assert "page_size" in str(exc_neg.value.detail)
 
-        body3 = await ql_route.endpoint(page=1, page_size=2001)  # type: ignore[arg-type]
-        assert body3["page_size"] == 1000
+        with pytest.raises(HTTPException) as exc_big:
+            await ql_route.endpoint(page=1, page_size=2001)  # type: ignore[arg-type]
+        assert exc_big.value.status_code == 400
+        assert "page_size" in str(exc_big.value.detail)
+
+        # Valid bounds still work and reach the store path.
+        body_ok = await ql_route.endpoint(page=1, page_size=100)
+        assert body_ok["page"] == 1
+        assert body_ok["page_size"] == 100
 
         # start/end parsing errors
         with pytest.raises(HTTPException):
@@ -4893,3 +4895,46 @@ def test_query_log_fastapi_defensive_parsing_by_direct_calls() -> None:
             )
 
     asyncio.run(run())
+
+
+def test_sanitize_config_redacts_secret_like_keys_via_regex() -> None:
+    """Brief: sanitize_config redacts secret-like keys not in the explicit list.
+
+    Inputs:
+      - cfg with cert_pem, key_pem, key, api_key, nested dicts/lists.
+
+    Outputs:
+      - None; asserts secret-like keys are masked while public/non-secret
+        key-like names stay.
+    """
+
+    cfg = {
+        "webserver": {
+            "auth": {
+                "cert_pem": "cert",
+                "key_pem": "key",
+                "key": "raw",
+                "api_key": "api",
+                "public_key": "pub",
+                "key_file": "/etc/key.pem",
+                "cert_file": "/etc/cert.pem",
+                "key_sources": ["inline"],
+                "nested": {"token_secret": "s", "mode": "x"},
+                "items": [{"password_secret": "pw"}, {"name": "ok"}],
+            }
+        }
+    }
+    clean = sanitize_config(cfg, ["token", "password", "secret"])
+    auth = clean["webserver"]["auth"]
+    assert auth["cert_pem"] == "***"
+    assert auth["key_pem"] == "***"
+    assert auth["key"] == "***"
+    assert auth["api_key"] == "***"
+    assert auth["public_key"] == "pub"
+    assert auth["key_file"] == "/etc/key.pem"
+    assert auth["cert_file"] == "/etc/cert.pem"
+    assert auth["key_sources"] == ["inline"]
+    assert auth["nested"]["token_secret"] == "***"
+    assert auth["nested"]["mode"] == "x"
+    assert auth["items"][0]["password_secret"] == "***"
+    assert auth["items"][1]["name"] == "ok"

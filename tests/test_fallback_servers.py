@@ -19,6 +19,7 @@ import types
 from typing import Any
 
 import pytest
+from dnslib import DNSRecord
 
 # API / index.html / stats
 # DNS-over-HTTP(s) - Provide cert and key to enable HTTPS, otherwise use an ssl terminator
@@ -136,10 +137,10 @@ def test_doh_fallback_threaded_server_roundtrip(monkeypatch: Any) -> None:
     finally:
         conn0b.close()
 
-    # Test POST /dns-query
+    # Test POST /dns-query (must be a parseable DNS message; DoH validates before resolve).
     conn = http.client.HTTPConnection(host, port, timeout=1)
     try:
-        body = b"\x00\x01hello"
+        body = bytes(DNSRecord.question("example.com", "A").pack())
         conn.request(
             "POST",
             "/dns-query",
@@ -156,7 +157,7 @@ def test_doh_fallback_threaded_server_roundtrip(monkeypatch: Any) -> None:
     # Test GET /dns-query?dns=...
     conn2 = http.client.HTTPConnection(host, port, timeout=1)
     try:
-        q = b"\x12\x34zzzz"
+        q = bytes(DNSRecord.question("example.org", "AAAA").pack())
         s = _encode_dns(q)
         conn2.request("GET", f"/dns-query?dns={s}")
         resp2 = conn2.getresponse()
@@ -813,8 +814,8 @@ def test_admin_fallback_query_log_validation_errors(monkeypatch: Any) -> None:
       - Requests with malformed paging and datetime query params.
 
     Outputs:
-      - Returns 400 for invalid start/end and missing required fields.
-      - Coerces page/page_size defaults when non-integer values are provided.
+      - Returns 400 for invalid page/page_size, start/end, and missing fields.
+      - Returns 200 for valid page params and disabled store responses.
     """
 
     def boom_new_loop(*_a: Any, **_kw: Any) -> asyncio.AbstractEventLoop:
@@ -863,12 +864,12 @@ def test_admin_fallback_query_log_validation_errors(monkeypatch: Any) -> None:
     finally:
         conn0.close()
 
-    # Non-integer page/page_size should be coerced, still 200.
+    # Valid page/page_size returns 200 and exercises the store path.
     conn1 = http.client.HTTPConnection(host, port, timeout=1)
     try:
         conn1.request(
             "GET",
-            "/api/v1/query_log?page=bad&page_size=bad",
+            "/api/v1/query_log?page=1&page_size=100",
             headers={"Authorization": "Bearer secret-token"},
         )
         resp1 = conn1.getresponse()
@@ -880,7 +881,23 @@ def test_admin_fallback_query_log_validation_errors(monkeypatch: Any) -> None:
     finally:
         conn1.close()
 
-    # page < 1 and page_size clamps.
+    # Non-integer page/page_size are rejected (shared request models).
+    conn1a = http.client.HTTPConnection(host, port, timeout=1)
+    try:
+        conn1a.request(
+            "GET",
+            "/api/v1/query_log?page=bad&page_size=bad",
+            headers={"Authorization": "Bearer secret-token"},
+        )
+        resp1a = conn1a.getresponse()
+        body1a = resp1a.read()
+        assert resp1a.status == 400
+        data1a = json.loads(body1a.decode("utf-8"))
+        assert "page" in data1a.get("detail", "")
+    finally:
+        conn1a.close()
+
+    # page < 1 and page_size out of range are rejected.
     conn1b = http.client.HTTPConnection(host, port, timeout=1)
     try:
         conn1b.request(
@@ -889,8 +906,10 @@ def test_admin_fallback_query_log_validation_errors(monkeypatch: Any) -> None:
             headers={"Authorization": "Bearer secret-token"},
         )
         resp1b = conn1b.getresponse()
-        resp1b.read()
-        assert resp1b.status == 200
+        body1b = resp1b.read()
+        assert resp1b.status == 400
+        data1b = json.loads(body1b.decode("utf-8"))
+        assert "page" in data1b.get("detail", "")
     finally:
         conn1b.close()
 
@@ -902,8 +921,10 @@ def test_admin_fallback_query_log_validation_errors(monkeypatch: Any) -> None:
             headers={"Authorization": "Bearer secret-token"},
         )
         resp1c = conn1c.getresponse()
-        resp1c.read()
-        assert resp1c.status == 200
+        body1c = resp1c.read()
+        assert resp1c.status == 400
+        data1c = json.loads(body1c.decode("utf-8"))
+        assert "page_size" in data1c.get("detail", "")
     finally:
         conn1c.close()
 
@@ -919,7 +940,9 @@ def test_admin_fallback_query_log_validation_errors(monkeypatch: Any) -> None:
         body2 = resp2.read()
         assert resp2.status == 400
         data2 = json.loads(body2.decode("utf-8"))
-        assert "invalid start datetime" in data2.get("detail", "")
+        detail2 = data2.get("detail", "")
+        assert "start" in detail2
+        assert "invalid datetime" in detail2
     finally:
         conn2.close()
 
@@ -935,7 +958,9 @@ def test_admin_fallback_query_log_validation_errors(monkeypatch: Any) -> None:
         body2b = resp2b.read()
         assert resp2b.status == 400
         data2b = json.loads(body2b.decode("utf-8"))
-        assert "invalid end datetime" in data2b.get("detail", "")
+        detail2b = data2b.get("detail", "")
+        assert "end" in detail2b
+        assert "invalid datetime" in detail2b
     finally:
         conn2b.close()
 

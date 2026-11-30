@@ -3,7 +3,8 @@
 These models validate data that enters the webserver/admin API before it is
 used to build payloads or passed toward upstream resolvers. They are
 framework-neutral (no FastAPI imports) so both the FastAPI routes and the
-threaded stdlib fallback can share them.
+threaded stdlib fallback can share them. Full DNS owner names use
+``foghorn.servers.query_validation``.
 """
 
 from __future__ import annotations
@@ -15,15 +16,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ...utils.dns_names import normalize_name
+from foghorn.servers.query_validation import (
+    QueryValidationError,
+    validate_parsed_question,
+)
 
-_QNAME_LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _TABLE_ID_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 _PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
 
 def _validate_qname(value: str | None) -> str | None:
-    """Normalize and validate a DNS qname-like string.
+    """Normalize and validate a DNS owner name via shared query_validation.
 
     Inputs:
       - value: Raw qname string (may be None).
@@ -32,28 +35,22 @@ def _validate_qname(value: str | None) -> str | None:
       - Normalized qname string, or None when input is empty.
 
     Raises:
-      - ValueError when the qname is malformed.
+      - ValueError when the qname is malformed or a wildcard.
     """
     if value is None:
         return None
-    text = normalize_name(value)
+    text = str(value).strip()
     if not text:
         return None
-    if len(text) > 253:
-        raise ValueError("qname too long (max 253 chars)")
-    labels = text.split(".")
-    if len(labels) > 128:
-        raise ValueError("qname too many labels (max 128)")
-    for label in labels:
-        if not label:
-            raise ValueError("qname contains empty label")
-        if len(label) > 63:
-            raise ValueError("qname label too long (max 63 chars)")
-        if not _QNAME_LABEL_RE.match(label):
-            raise ValueError(f"invalid qname label: {label!r}")
+    # Admin/API paths still reject wildcard forms even though shared DNS
+    # question validation allows them only as literal labels.
     if text.startswith("*.") or text == "*":
         raise ValueError("wildcard qname not allowed")
-    return text
+    try:
+        validated = validate_parsed_question(qname=text, qtype=1)
+    except QueryValidationError as exc:
+        raise ValueError(str(exc)) from exc
+    return validated.qname
 
 
 def _validate_ip(value: str | None) -> str | None:
