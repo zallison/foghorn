@@ -138,10 +138,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Foghorn config error: {exc}", file=sys.stderr)
         return 1
 
+    # Record config path and apply data_root before initializing logging so
+    # the log file path can be contained under server.data_root.
+    cfg_path: str = args.config
+    try:
+        from .runtime_config import apply_data_root_from_config, set_config_path
+
+        set_config_path(cfg_path)
+        apply_data_root_from_config(cfg, config_path=cfg_path)
+    except Exception:
+        pass
+
     # Initialize logging before any other operations.
     server_cfg, logging_cfg, python_logging_cfg = _extract_server_and_logging_cfg(cfg)
 
-    init_logging(python_logging_cfg or None)
+    try:
+        init_logging(python_logging_cfg or None)
+    except ValueError as exc:
+        print(f"Foghorn config error: {exc}", file=sys.stderr)
+        return 1
 
     logger = logging.getLogger("foghorn.main")
     _log_startup_banner(logger, config_path=str(args.config))
@@ -156,7 +171,6 @@ def main(argv: list[str] | None = None) -> int:
     # These are captured by inner closures (SIGUSR1/SIGUSR2 handlers and
     # _apply_runtime_config) so they can adjust behaviour without restarting
     # the main process or DNS listeners.
-    cfg_path: str = args.config
     pid_file_path = resolve_pid_file_path(cfg_path)
     try:
         write_pid_file(pid_file_path)
@@ -173,15 +187,6 @@ def main(argv: list[str] | None = None) -> int:
         atexit.register(_cleanup_pid_file)
     except OSError as exc:
         logger.warning("Could not write PID file %s: %s", pid_file_path, exc)
-    # Record config path early so plugins can resolve relative TLS/file paths
-    # during setup() before initialize_runtime() runs.
-    try:
-        from .runtime_config import apply_data_root_from_config, set_config_path
-
-        set_config_path(cfg_path)
-        apply_data_root_from_config(cfg, config_path=cfg_path)
-    except Exception:
-        pass
     stats_collector: StatsCollector | None
     stats_reporter: StatsReporter | None
     stats_persistence_store: BaseStatsStore | None
@@ -311,11 +316,18 @@ def main(argv: list[str] | None = None) -> int:
         "Loaded %d plugins: %s", len(plugins), [p.__class__.__name__ for p in plugins]
     )
 
-    # Warn if exposed listeners lack rate limiting
+    # Warn (or abort, when server.require_rate_limit is set) if exposed
+    # listeners lack rate limiting
     try:
-        from .config.rate_limit_check import check_rate_limit_plugin_config
+        from .config.rate_limit_check import (
+            RateLimitRequiredError,
+            check_rate_limit_plugin_config,
+        )
 
         check_rate_limit_plugin_config(plugins=plugins, cfg=cfg)
+    except RateLimitRequiredError as exc:
+        logger.critical("Startup aborted: %s", exc)
+        return 1
     except Exception as exc:
         logger.warning("rate-limit config check skipped: %s", exc)
 

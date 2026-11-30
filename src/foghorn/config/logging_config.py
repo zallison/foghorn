@@ -420,7 +420,9 @@ def init_logging(cfg: Optional[Dict[str, Any]]) -> None:
     # Add file handler if specified
     file_path = cfg.get("file")
     if isinstance(file_path, str) and file_path.strip():
-        path = os.path.abspath(os.path.expanduser(file_path.strip()))
+        from foghorn.utils.safe_paths import enforce_data_root_path
+
+        path = enforce_data_root_path(file_path, kind="log file")
         # Create parent directories if they don't exist
         os.makedirs(os.path.dirname(path), exist_ok=True)
         file_handler = logging.FileHandler(path, mode="a", encoding="utf-8")

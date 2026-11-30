@@ -343,3 +343,51 @@ def test_init_logging_color_toggle_respects_cfg(monkeypatch):
     stream_handlers = [h for h in root.handlers if isinstance(h, logging.StreamHandler)]
     assert stream_handlers
     assert stream_handlers[0].formatter._color is True
+
+
+def test_init_logging_file_handler_under_data_root(tmp_path):
+    """
+    Brief: init_logging accepts a file path contained under data_root.
+
+    Inputs:
+      - data_root: tmp_path
+      - file: relative path under root
+
+    Outputs:
+      - None: Asserts file created under root
+    """
+    from foghorn.utils.safe_paths import set_data_root
+
+    set_data_root(str(tmp_path))
+    try:
+        init_logging({"level": "info", "file": "logs/foghorn.log"})
+        logging.getLogger("test").info("contained message")
+        content = (tmp_path / "logs" / "foghorn.log").read_text()
+        assert "contained message" in content
+    finally:
+        set_data_root(None)
+
+
+def test_init_logging_file_handler_escape_data_root_aborts(tmp_path):
+    """
+    Brief: init_logging raises ValueError when file path escapes data_root.
+
+    Inputs:
+      - data_root: tmp_path/root
+      - file: absolute path outside root
+
+    Outputs:
+      - None: Asserts ValueError raised
+    """
+    import pytest
+
+    from foghorn.utils.safe_paths import set_data_root
+
+    root = tmp_path / "root"
+    root.mkdir()
+    set_data_root(str(root))
+    try:
+        with pytest.raises(ValueError):
+            init_logging({"level": "info", "file": str(tmp_path / "escape.log")})
+    finally:
+        set_data_root(None)
