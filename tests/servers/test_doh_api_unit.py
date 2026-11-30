@@ -28,6 +28,8 @@ except (
         allow_module_level=True,
     )
 
+from dnslib import DNSRecord
+
 from foghorn.servers import doh_api
 
 
@@ -234,9 +236,12 @@ def test_doh_post_uses_streaming_reader_not_request_body(
     app = doh_api.create_doh_app(lambda q, ip: b"\x90\x91")
     client = TestClient(app)
 
+    # Body must be a parseable DNS question so shared query validation passes;
+    # this test only asserts the transport path avoids Request.body().
+    body = bytes(DNSRecord.question("example.com", "A").pack())
     resp = client.post(
         "/dns-query",
-        data=b"\x01\x02query",
+        content=body,
         headers={"Content-Type": "application/dns-message"},
     )
     assert resp.status_code == 200
@@ -379,7 +384,7 @@ def test_threaded_get_resolver_exception_400() -> None:
         doh_api._ThreadedDoHRequestHandler
     )
 
-    query = b"\x12\x34abcd"
+    query = bytes(DNSRecord.question("example.com", "A").pack())
     s = base64.urlsafe_b64encode(query).decode("ascii").rstrip("=")
     handler.path = f"/dns-query?dns={s}"  # type: ignore[assignment]
 
@@ -455,14 +460,14 @@ def test_threaded_post_wrong_content_type_415() -> None:
     assert called == [415]
 
 
-def test_threaded_post_content_length_valueerror_uses_zero_and_succeeds() -> None:
-    """Brief: do_POST treats invalid Content-Length as 0 and still resolves.
+def test_threaded_post_content_length_valueerror_uses_zero_and_rejects() -> None:
+    """Brief: do_POST treats invalid Content-Length as 0 then rejects empty body.
 
     Inputs:
       - None
 
     Outputs:
-      - Resolver called with empty body and 200 response sent.
+      - HTTP 400 from shared query validation (empty body is unparseable DNS).
     """
 
     handler = doh_api._ThreadedDoHRequestHandler.__new__(
@@ -478,26 +483,26 @@ def test_threaded_post_content_length_valueerror_uses_zero_and_succeeds() -> Non
     def fake_client_ip() -> str:
         return "127.0.0.1"
 
-    called_send: dict[str, Any] = {}
+    called: list[int] = []
     seen_resolver: dict[str, Any] = {}
 
-    def fake_send_bytes(status: int, body: bytes, ctype: str) -> None:
-        called_send["args"] = (status, body, ctype)
+    def fake_send_empty(status: int) -> None:
+        called.append(status)
 
     def good_resolver(
         body: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via handler
+    ) -> bytes:  # pragma: no cover - must not run
         seen_resolver["args"] = (body, client_ip)
         return b"ok"
 
     handler._client_ip = fake_client_ip  # type: ignore[assignment]
-    handler._send_bytes = fake_send_bytes  # type: ignore[assignment]
+    handler._send_empty = fake_send_empty  # type: ignore[assignment]
     handler.resolver = good_resolver  # type: ignore[assignment]
 
     handler.do_POST()
 
-    assert seen_resolver["args"] == (b"", "127.0.0.1")
-    assert called_send["args"] == (200, b"ok", "application/dns-message")
+    assert seen_resolver == {}
+    assert called == [400]
 
 
 def test_threaded_post_resolver_exception_400() -> None:
@@ -590,7 +595,7 @@ def test_threaded_get_empty_resolver_response_504() -> None:
         doh_api._ThreadedDoHRequestHandler
     )
 
-    query = b"\x12\x34abcd"
+    query = bytes(DNSRecord.question("example.com", "A").pack())
     s = base64.urlsafe_b64encode(query).decode("ascii").rstrip("=")
     handler.path = f"/dns-query?dns={s}"  # type: ignore[assignment]
 
@@ -628,12 +633,13 @@ def test_threaded_post_empty_resolver_response_504() -> None:
     handler = doh_api._ThreadedDoHRequestHandler.__new__(
         doh_api._ThreadedDoHRequestHandler
     )
+    body = bytes(DNSRecord.question("example.com", "A").pack())
     handler.path = "/dns-query"  # type: ignore[assignment]
     handler.headers = {
         "Content-Type": "application/dns-message",
-        "Content-Length": "0",
+        "Content-Length": str(len(body)),
     }  # type: ignore[assignment]
-    handler.rfile = BytesIO(b"")  # type: ignore[assignment]
+    handler.rfile = BytesIO(body)  # type: ignore[assignment]
 
     def fake_client_ip() -> str:
         return "127.0.0.1"

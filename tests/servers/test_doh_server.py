@@ -16,6 +16,8 @@ import time
 
 import pytest
 
+from dnslib import DNSRecord
+
 from foghorn.servers.doh_api import start_doh_server
 
 
@@ -82,7 +84,7 @@ def test_doh_post_roundtrip(running_doh_server):
     host, port = running_doh_server
     conn = http.client.HTTPConnection(host, port, timeout=1)
     try:
-        body = b"\x00\x01hello"
+        body = bytes(DNSRecord.question("example.com", "A").pack())
         conn.request(
             "POST",
             "/dns-query",
@@ -101,7 +103,7 @@ def test_doh_get_roundtrip(running_doh_server):
     host, port = running_doh_server
     conn = http.client.HTTPConnection(host, port, timeout=1)
     try:
-        q = b"\x12\x34zzzz"
+        q = bytes(DNSRecord.question("example.com", "A").pack())
         s = base64.urlsafe_b64encode(q).decode("ascii").rstrip("=")
         conn.request("GET", f"/dns-query?dns={s}")
         resp = conn.getresponse()

@@ -13,6 +13,8 @@ import base64
 from dataclasses import dataclass
 from typing import Callable
 
+from .query_validation import QueryValidationError, validate_dns_message
+
 
 @dataclass(frozen=True)
 class DohLogicError(Exception):
@@ -141,6 +143,32 @@ def validate_doh_post_content_type(content_type: str | None, *, dns_ct: str) -> 
         raise DohLogicError(status_code=415, detail="unsupported media type")
 
 
+def validate_doh_query_message(query: bytes) -> None:
+    """Brief: Validate DNS query bytes before resolver dispatch.
+
+    Runs the shared question validation on the wire message so malformed or
+    unsafe questions are rejected with a proper HTTP 400 instead of reaching
+    an upstream resolver. Transport body size limits remain 413 (enforced by
+    parse_doh_get_dns_param and the request body readers); question-level
+    failures are all 400 per RFC 8484.
+
+    Inputs:
+      - query: Raw wire-format DNS message bytes.
+
+    Outputs:
+      - None when the message parses and its question is safe to resolve.
+
+    Raises:
+      - DohLogicError(400) when the message is unparseable or its question
+        fails validation.
+    """
+
+    try:
+        validate_dns_message(query)
+    except QueryValidationError as exc:
+        raise DohLogicError(status_code=400, detail=str(exc)) from exc
+
+
 def call_resolver(
     resolver: Callable[[bytes, str], bytes],
     *,
@@ -158,7 +186,9 @@ def call_resolver(
       - Response bytes from resolver.
 
     Raises:
+      - DohLogicError(400): query failed validation before dispatch.
       - Exception propagated from the resolver.
     """
 
+    validate_doh_query_message(query)
     return resolver(query, client_ip)

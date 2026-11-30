@@ -36,6 +36,7 @@ from .dns_runtime_state import DNSRuntimeState  # noqa: F401
 from .edns_utils import (
     synthesize_ecs_from_client_ip,
 )
+from .query_validation import QueryValidationError, validate_parsed_question
 from .server_failover import (
     _UPSTREAM_SKIP_LOCK,  # noqa: F401
     _UPSTREAM_SKIP_WARNED,  # noqa: F401
@@ -907,6 +908,37 @@ def _stage_parse(ctx: ResolutionContext) -> _ResolveCoreResult | None:
     return None
 
 
+def _stage_validate(ctx: ResolutionContext) -> _ResolveCoreResult | None:
+    """Brief: Validate the parsed question before any gate/cache/resolve work.
+
+    Inputs:
+      - ctx: Context with qname/qtype set by Parse.
+
+    Outputs:
+      - _ResolveCoreResult FORMERR when the question fails input validation
+        (unsafe characters, overlong name/label, invalid qtype), else None.
+        Mirrors the QDCOUNT=0 early-exit shape: bare result, no TSIG finish.
+
+    Example:
+      >>> early = _stage_validate(ctx)
+      >>> if early is not None:
+      ...     return early
+    """
+
+    try:
+        validate_parsed_question(qname=ctx.qname, qtype=ctx.qtype)
+    except QueryValidationError:
+        # Invalid question data: reject before any upstream network call.
+        wire = _pack_minimal_dns_response_header(ctx.data, int(RCODE.FORMERR))
+        return _ResolveCoreResult(
+            wire=wire,
+            dnssec_status=None,
+            upstream_id=None,
+            rcode_name="FORMERR",
+        )
+    return None
+
+
 def _stage_gate(ctx: ResolutionContext) -> _ResolveCoreResult | None:
     """Brief: Cookie/TSIG gates, enrichment, telemetry, refuse_any, pre plugins.
 
@@ -1367,7 +1399,7 @@ def _resolve_core(
     Outputs:
       - _ResolveCoreResult with final wire bytes and metadata.
 
-    Pipeline stages (Parse -> Gate -> CacheLookup -> Resolve -> Pack):
+    Pipeline stages (Parse -> Validate -> Gate -> CacheLookup -> Resolve -> Pack):
       each stage may short-circuit with a complete result; otherwise it
       mutates ResolutionContext for the next stage.
     """
@@ -1440,10 +1472,16 @@ def _resolve_core(
             return result
 
     try:
-        # Parse -> Gate -> CacheLookup -> Resolve -> Pack
+        # Parse -> Validate -> Gate -> CacheLookup -> Resolve -> Pack
         early = _stage_parse(ctx)
         if early is not None:
             # Non-QUERY / FORMERR: gate never ran; opcode path handles TSIG.
+            return early
+
+        early = _stage_validate(ctx)
+        if early is not None:
+            # Invalid question: FORMERR before any gate/cache/resolve/upstream
+            # work, so no upstream network call is made for malformed input.
             return early
 
         early = _stage_gate(ctx)
