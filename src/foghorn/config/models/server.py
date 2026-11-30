@@ -868,7 +868,7 @@ class ServerConfig(StrictModel):
     """Brief: Top-level server configuration block.
 
     Inputs:
-      - listen / resolver / cache / dnssec / limits / http / axfr / features.
+      - require_rate_limit / listen / resolver / cache / dnssec / limits / http / axfr / features.
       - data_root: Optional base directory for local file path containment.
       - Legacy enable_ede / forward_local aliases.
 
@@ -885,6 +885,13 @@ class ServerConfig(StrictModel):
             "paths that escape it fail startup validation. Relative paths are "
             "resolved against data_root. When unset, legacy unconstrained path "
             "resolution is used."
+        ),
+    )
+    require_rate_limit: bool = Field(
+        default=False,
+        description=(
+            "When true, abort startup when exposed (non-loopback) listeners lack a "
+            "rate limiting plugin. When false (default), only a warning is logged."
         ),
     )
     listen: ServerListenConfig | None = None

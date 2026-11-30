@@ -71,7 +71,7 @@ def _resolve_rate_limit_effective_config(entry: dict[str, Any]) -> Dict[str, Any
             abort_on_failure=bool(explicit_cfg.get("abort_on_failure", False)),
         )
     except Exception:
-        logger.debug(
+        logger.warning(
             "webserver: failed to resolve rate_limit profile=%r for stats helper",
             profile_name,
             exc_info=True,

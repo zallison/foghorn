@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import logging
 
-from foghorn.config.rate_limit_check import check_rate_limit_plugin_config
+import pytest
+
+from foghorn.config.rate_limit_check import (
+    RateLimitRequiredError,
+    check_rate_limit_plugin_config,
+)
 from foghorn.plugins.resolve.base import BasePlugin
 
 
 class MockRateLimitPlugin(BasePlugin):
     """Mock rate limit plugin for testing."""
 
-    pass
+    def pre_resolve(self, qname, qtype, req, ctx):
+        return None
 
 
 def test_warn_on_exposed_without_rate_limit(caplog: logging.LogCaptureFixture) -> None:
@@ -165,3 +171,77 @@ def test_localhost_no_warning(caplog: logging.LogCaptureFixture) -> None:
         check_rate_limit_plugin_config(plugins=[], cfg=cfg)
 
     assert not caplog.text
+
+
+def test_no_warn_when_plugin_lacks_pre_resolve(
+    caplog: logging.LogCaptureFixture,
+) -> None:
+    """Brief: A plugin that does not override pre_resolve does not count."""
+
+    class NoPreResolvePlugin(BasePlugin):
+        pass
+
+    cfg = {"server": {"listen": {"dns": {"host": "0.0.0.0"}}}}
+    plugins = [NoPreResolvePlugin(name="rate_limit", enabled=True)]
+
+    with caplog.at_level(logging.WARNING):
+        check_rate_limit_plugin_config(plugins=plugins, cfg=cfg)
+
+    assert "No rate limiting plugin" in caplog.text
+
+
+def test_enforce_raises_when_require_rate_limit(
+    caplog: logging.LogCaptureFixture,
+) -> None:
+    """Brief: Raise RateLimitRequiredError when enforcement is enabled."""
+    cfg = {
+        "server": {
+            "require_rate_limit": True,
+            "listen": {"dns": {"host": "0.0.0.0"}},
+        }
+    }
+
+    with pytest.raises(RateLimitRequiredError):
+        check_rate_limit_plugin_config(plugins=[], cfg=cfg)
+
+
+def test_enforce_no_raise_when_rate_limit_present() -> None:
+    """Brief: No raise when a rate limit plugin is present."""
+    cfg = {
+        "server": {
+            "require_rate_limit": True,
+            "listen": {"dns": {"host": "0.0.0.0"}},
+        }
+    }
+    plugins = [MockRateLimitPlugin(name="rate_limit", enabled=True)]
+
+    check_rate_limit_plugin_config(plugins=plugins, cfg=cfg)
+
+
+def test_enforce_no_raise_on_loopback() -> None:
+    """Brief: No raise when listeners are loopback-only."""
+    cfg = {
+        "server": {
+            "require_rate_limit": True,
+            "listen": {"dns": {"host": "127.0.0.1"}},
+        }
+    }
+
+    check_rate_limit_plugin_config(plugins=[], cfg=cfg)
+
+
+def test_warn_only_when_require_rate_limit_false(
+    caplog: logging.LogCaptureFixture,
+) -> None:
+    """Brief: Warn (not raise) when enforcement is disabled."""
+    cfg = {
+        "server": {
+            "require_rate_limit": False,
+            "listen": {"dns": {"host": "0.0.0.0"}},
+        }
+    }
+
+    with caplog.at_level(logging.WARNING):
+        check_rate_limit_plugin_config(plugins=[], cfg=cfg)
+
+    assert "No rate limiting plugin" in caplog.text

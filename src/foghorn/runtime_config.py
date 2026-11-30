@@ -1242,11 +1242,17 @@ def _build_snapshot(
 
     # Plugins
     plugins = load_plugins(cfg.get("plugins", []))
-    # Warn if exposed listeners lack rate limiting
-    try:  # pragma: no cover - rate limit check is optional
-        from .config.rate_limit_check import check_rate_limit_plugin_config
+    # Warn (or abort, when server.require_rate_limit is set) if exposed
+    # listeners lack rate limiting
+    try:
+        from .config.rate_limit_check import (
+            RateLimitRequiredError,
+            check_rate_limit_plugin_config,
+        )
 
         check_rate_limit_plugin_config(plugins=plugins, cfg=cfg)
+    except RateLimitRequiredError as exc:
+        raise RuntimeError(f"rate limit required: {exc}") from exc
     except Exception:
         pass
     run_setup_plugins(

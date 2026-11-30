@@ -8130,7 +8130,7 @@
     },
     "ServerConfig": {
       "additionalProperties": false,
-      "description": "Brief: Top-level server configuration block.\n\nInputs:\n  - listen / resolver / cache / dnssec / limits / http / axfr / features.\n  - data_root: Optional base directory for local file path containment.\n  - Legacy enable_ede / forward_local aliases.\n\nOutputs:\n  - ServerConfig model for FoghornConfig.server.",
+      "description": "Brief: Top-level server configuration block.\n\nInputs:\n  - require_rate_limit / listen / resolver / cache / dnssec / limits / http / axfr / features.\n  - data_root: Optional base directory for local file path containment.\n  - Legacy enable_ede / forward_local aliases.\n\nOutputs:\n  - ServerConfig model for FoghornConfig.server.",
       "properties": {
         "axfr": {
           "anyOf": [
@@ -8304,6 +8304,12 @@
           ],
           "default": null,
           "description": "Type: null."
+        },
+        "require_rate_limit": {
+          "default": false,
+          "description": "When true, abort startup when exposed (non-loopback) listeners lack a rate limiting plugin. When false (default), only a warning is logged. Default: false.",
+          "title": "Require Rate Limit",
+          "type": "boolean"
         },
         "resolver": {
           "anyOf": [
@@ -22111,6 +22117,12 @@
             "object",
             "null"
           ]
+        },
+        "require_rate_limit": {
+          "default": false,
+          "description": "When true, abort startup when exposed (non-loopback) listeners lack a rate limiting plugin. When false (default), only a warning is logged. Default: false.",
+          "title": "Require Rate Limit",
+          "type": "boolean"
         },
         "resolver": {
           "additionalProperties": false,
