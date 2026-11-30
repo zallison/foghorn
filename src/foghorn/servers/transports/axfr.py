@@ -12,6 +12,7 @@ import dns.tsigkeyring
 from dnslib import QTYPE, RR, DNSRecord
 
 from foghorn.security_limits import MAX_AXFR_FRAME_BYTES
+from foghorn.servers.tsig_utils import normalize_tsig_algorithm
 from foghorn.utils import dns_names
 
 from .dot import _build_ssl_context
@@ -31,29 +32,6 @@ class AXFRError(Exception):
     pass
 
 
-def _normalize_tsig_algorithm(algorithm: str) -> str:
-    """Brief: Normalize TSIG algorithm names to canonical short forms.
-
-    Inputs:
-      - algorithm: TSIG algorithm name (e.g. hmac-sha256., HMAC-SHA512).
-
-    Outputs:
-      - str: Canonical algorithm string accepted by dnspython.
-    """
-    alg = str(algorithm or "").strip().rstrip(".").lower()
-    if "hmac-sha512" in alg:
-        return "hmac-sha512"
-    if "hmac-sha384" in alg:
-        return "hmac-sha384"
-    if "hmac-sha256" in alg:
-        return "hmac-sha256"
-    if "hmac-sha1" in alg:
-        return "hmac-sha1"
-    if "hmac-md5" in alg:
-        return "hmac-md5"
-    return alg or "hmac-sha256"
-
-
 def _build_tsig_query_wire(
     zone_qname: str, tsig: dict
 ) -> tuple[bytes, dns.message.Message]:
@@ -70,7 +48,7 @@ def _build_tsig_query_wire(
     key_secret = tsig.get("secret")
     if not key_name or not key_secret:
         raise AXFRError("AXFR TSIG requires 'name' and 'secret'")
-    algorithm = _normalize_tsig_algorithm(tsig.get("algorithm", "hmac-sha256"))
+    algorithm = normalize_tsig_algorithm(tsig.get("algorithm", "hmac-sha256"))
     keyring = dns.tsigkeyring.from_text({str(key_name): str(key_secret)})
     query = dns.message.make_query(zone_qname, dns.rdatatype.AXFR)
     query.use_tsig(

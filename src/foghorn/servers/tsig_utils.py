@@ -44,7 +44,7 @@ def normalize_tsig_algorithm(alg: object) -> str:
       - str: Canonical short name (e.g. 'hmac-sha256').
     """
 
-    a = str(alg or "").rstrip(".").lower()
+    a = str(alg or "").strip().rstrip(".").lower()
     if "hmac-sha512" in a:
         return "hmac-sha512"
     if "hmac-sha384" in a:
@@ -52,8 +52,16 @@ def normalize_tsig_algorithm(alg: object) -> str:
     if "hmac-sha256" in a:
         return "hmac-sha256"
     if "hmac-sha1" in a:
+        logger.warning(
+            "Weak TSIG algorithm 'hmac-sha1' detected (input: %r); consider hmac-sha256 or hmac-sha512",
+            alg,
+        )
         return "hmac-sha1"
     if "hmac-md5" in a:
+        logger.warning(
+            "Weak TSIG algorithm 'hmac-md5' detected (input: %r); consider hmac-sha256 or hmac-sha512",
+            alg,
+        )
         return "hmac-md5"
     return a or "hmac-sha256"
 

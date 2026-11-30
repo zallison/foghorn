@@ -568,8 +568,8 @@ def generate_self_signed_admin_tls(
 
     try:
         os.chmod(key_path, 0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.warning("Failed to chmod %s to 0o600: %s", key_path, exc)
     logger.warning(
         "Generated self-signed admin TLS material for internal use "
         "(not a trust anchor): cert_file=%s key_file=%s cn=%s. "

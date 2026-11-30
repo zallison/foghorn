@@ -1386,3 +1386,19 @@ def test_iter_axfr_messages_forced_identity_match_non_apex_branch_arc_additional
     decoded = [DNSRecord.parse(w) for w in wires]
     assert decoded
     assert all(rec.header.rcode != RCODE.REFUSED for rec in decoded)
+
+
+def test_normalize_tsig_algorithm_weak_logs_warning(caplog) -> None:
+    """Brief: Weak TSIG algorithms log a warning; strong ones do not."""
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="foghorn.servers.tsig_utils"):
+        assert normalize_tsig_algorithm("hmac-sha1") == "hmac-sha1"
+        assert normalize_tsig_algorithm("hmac-md5") == "hmac-md5"
+        assert normalize_tsig_algorithm("hmac-sha256") == "hmac-sha256"
+        assert normalize_tsig_algorithm("hmac-sha512") == "hmac-sha512"
+
+    weak = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(weak) == 2
+    assert "hmac-sha1" in weak[0].message
+    assert "hmac-md5" in weak[1].message

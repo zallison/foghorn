@@ -491,8 +491,8 @@ class FileSecrets(SecretsStore):
             key_path.write_bytes(stored.private_key_pem)
             try:
                 key_path.chmod(0o600)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to chmod %s to 0o600: %s", key_path, exc)
 
     def reload(self) -> None:
         """Brief: Rebuild catalog from original config.
