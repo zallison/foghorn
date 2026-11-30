@@ -32,21 +32,19 @@ def _load_profiles_from_file(path: str) -> Dict[str, Any]:
       - path: Path to a YAML file containing profile definitions.
 
     Outputs:
-      - dict: Profile name → config mapping, empty dictionary on parse errors.
+      - dict: Profile name → config mapping.
 
-    Notes:
-      - Heavily defensive; parse errors log warnings and return empty dict.
+    Raises:
+      - ValueError: when the file cannot be read or parsed, or is not a mapping.
     """
     try:
         with open(path, "r") as f:
             data = yaml.safe_load(f) or {}
     except Exception as exc:
-        logger.warning("Failed to load profile file %s: %s", path, exc)
-        return {}
+        raise ValueError(f"Failed to load profile file {path}: {exc}") from exc
 
     if not isinstance(data, dict):
-        logger.warning("Profile file %s is not a mapping", path)
-        return {}
+        raise ValueError(f"Profile file {path} is not a mapping")
 
     profiles: Dict[str, Any] = {}
 
@@ -92,10 +90,17 @@ def load_builtin_profiles(plugin_type: str = "rate_limit") -> Dict[str, Any]:
             if profile_file.is_file():
                 with profile_file.open("r") as f:
                     profiles = yaml.safe_load(f) or {}
-                if isinstance(profiles, dict):
-                    return profiles
+                if not isinstance(profiles, dict):
+                    raise ValueError(
+                        f"Built-in profile file {profile_file} is not a mapping"
+                    )
+                return profiles
         except (AttributeError, FileNotFoundError, OSError):
             pass
+        except yaml.YAMLError as exc:
+            raise ValueError(
+                f"Failed to parse built-in profile file {profile_file}: {exc}"
+            ) from exc
 
         # Fallback (source tree / editable installs): look relative to the resolve package.
         import foghorn.plugins.resolve as _resolve_pkg
@@ -106,10 +111,18 @@ def load_builtin_profiles(plugin_type: str = "rate_limit") -> Dict[str, Any]:
             profile_path = resolve_dir / f"{plugin_type}_profiles.yaml"
 
             if profile_path.is_file():
-                with open(profile_path, "r") as f:
-                    profiles = yaml.safe_load(f) or {}
-                if isinstance(profiles, dict):
-                    return profiles
+                try:
+                    with open(profile_path, "r") as f:
+                        profiles = yaml.safe_load(f) or {}
+                except yaml.YAMLError as exc:
+                    raise ValueError(
+                        f"Failed to parse built-in profile file {profile_path}: {exc}"
+                    ) from exc
+                if not isinstance(profiles, dict):
+                    raise ValueError(
+                        f"Built-in profile file {profile_path} is not a mapping"
+                    )
+                return profiles
 
         # Additional fallback: resolve relative to this module's package tree.
         try:
@@ -118,13 +131,25 @@ def load_builtin_profiles(plugin_type: str = "rate_limit") -> Dict[str, Any]:
                 base_dir / "plugins" / "resolve" / f"{plugin_type}_profiles.yaml"
             )
             if alt_profile_path.is_file():
-                with open(alt_profile_path, "r") as f:
-                    profiles = yaml.safe_load(f) or {}
-                if isinstance(profiles, dict):
-                    return profiles
+                try:
+                    with open(alt_profile_path, "r") as f:
+                        profiles = yaml.safe_load(f) or {}
+                except yaml.YAMLError as exc:
+                    raise ValueError(
+                        f"Failed to parse built-in profile file {alt_profile_path}: {exc}"
+                    ) from exc
+                if not isinstance(profiles, dict):
+                    raise ValueError(
+                        f"Built-in profile file {alt_profile_path} is not a mapping"
+                    )
+                return profiles
+        except ValueError:
+            raise
         except Exception:
             pass
 
+    except ValueError:
+        raise
     except Exception as exc:
         logger.debug("Failed to load built-in profiles for %s: %s", plugin_type, exc)
 
@@ -141,7 +166,7 @@ def load_user_profiles(profiles_files: List[str]) -> Dict[str, Any]:
       - dict: Merged profile mapping from all files.
 
     Notes:
-      - Files that can't be loaded log warnings and are skipped.
+      - Files that can't be loaded raise ValueError (misconfiguration must not be silent).
     """
     merged: Dict[str, Any] = {}
     for path in profiles_files:

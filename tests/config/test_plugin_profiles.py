@@ -249,3 +249,25 @@ def test_resolve_plugin_profile_namespace_syntax() -> None:
         profiles_files=[],
     )
     assert merged["global_max_rps"] == 50
+
+
+def test_load_user_profiles_raises_on_unreadable_file(tmp_path: Path) -> None:
+    """Brief: load_user_profiles raises ValueError for a missing file."""
+    with pytest.raises(ValueError, match="Failed to load profile file"):
+        load_user_profiles([str(tmp_path / "does-not-exist.yaml")])
+
+
+def test_load_user_profiles_raises_on_invalid_yaml(tmp_path: Path) -> None:
+    """Brief: load_user_profiles raises ValueError for malformed YAML."""
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("key: [unclosed\n")
+    with pytest.raises(ValueError, match="Failed to load profile file"):
+        load_user_profiles([str(bad)])
+
+
+def test_load_user_profiles_raises_on_non_mapping(tmp_path: Path) -> None:
+    """Brief: load_user_profiles raises ValueError when the file is not a mapping."""
+    bad = tmp_path / "list.yaml"
+    bad.write_text("- just\n- a\n- list\n")
+    with pytest.raises(ValueError, match="not a mapping"):
+        load_user_profiles([str(bad)])
