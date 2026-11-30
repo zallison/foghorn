@@ -673,8 +673,7 @@ def cmd_config(args: Any) -> int:
       - int: Exit code.
 
     Notes:
-      - validate: exit 1 only on parse/IO failure; schema validation failure
-        prints a failure message but returns 0.
+      - validate: exit 1 on parse/IO/schema failure; 0 on success.
       - show: dumps effective interpolated config as YAML.
     """
 
@@ -703,7 +702,7 @@ def _cmd_config_validate(args: Any, *, config_path: str) -> int:
       - config_path: Path to YAML config.
 
     Outputs:
-      - int: 1 on parse/IO failure; 0 on schema success or schema failure.
+      - int: 1 on parse/IO/schema failure; 0 on success.
     """
 
     try:
@@ -746,9 +745,8 @@ def _cmd_config_validate(args: Any, *, config_path: str) -> int:
             skip_schema_validation=False,
         )
     except ValueError as exc:
-        # Schema/validation failure: report but do not exit 1.
-        print(f"config validate: FAILED ({exc})")
-        return 0
+        print(f"config validate: FAILED ({exc})", file=sys.stderr)
+        return 1
 
     print(f"config validate: OK path={config_path}")
     return 0

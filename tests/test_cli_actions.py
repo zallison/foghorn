@@ -201,7 +201,7 @@ def test_cmd_init_uses_system_dns_placeholder_when_empty(tmp_path, monkeypatch, 
 
 
 def test_cmd_config_validate_ok_and_schema_fail(tmp_path, capsys):
-    """Brief: validate returns 0 for schema failure; 1 for missing file."""
+    """Brief: validate returns 1 for schema failure; 1 for missing file."""
 
     missing = tmp_path / "missing.yaml"
     rc = cli.cmd_config(
@@ -212,10 +212,10 @@ def test_cmd_config_validate_ok_and_schema_fail(tmp_path, capsys):
     bad = tmp_path / "bad.yaml"
     bad.write_text("server:\n  listen: not-a-mapping\n", encoding="utf-8")
     rc = cli.cmd_config(_ns(action="config", subcommand="validate", config=str(bad)))
-    # Schema/validation failure must not exit 1.
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "FAILED" in out
+    # Schema/validation failure must exit 1.
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "FAILED" in err
 
     good = tmp_path / "good.yaml"
     good.write_text(
