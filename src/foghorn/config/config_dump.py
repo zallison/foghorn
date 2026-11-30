@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import Any
 
 import yaml
@@ -145,10 +146,53 @@ def _fallback_redact_secrets(
     redacted = copy.deepcopy(cfg)
     targets = {str(k) for k in redact_keys if str(k)}
 
+    try:
+        from foghorn.servers.webserver.config_helpers import is_sensitive_key
+    except ImportError:
+
+        def is_sensitive_key(key: Any) -> bool:  # type: ignore[no-redef]
+            text = str(key or "").strip().lower()
+            if not text:
+                return False
+            if text in {
+                "public_key",
+                "public_key_pem",
+                "key_sources",
+                "key_file",
+                "cert_file",
+                "keyname",
+                "key_tag",
+                "key_type",
+                "keyword",
+                "sort_key",
+                "key_id",
+                "keys_dir",
+                "ssh_keys",
+                "tsig_keys",
+                "tsig_key_name",
+                "keyalgorithm",
+                "dnskey",
+                "ssl_keyfile",
+                "udp_keying",
+                "redact_keys",
+                "__schema_validation_config_var_keys",
+                "cookies",
+                "api_key_id",
+            }:
+                return False
+            return bool(
+                re.search(
+                    r"(?:^|[-_])(?:pass(?:word|phrase)?|passwd|secret|token|api[-_]?key|authorization|cookie|session|credential|private[-_]?key|pem)(?:s)?(?:[-_]|$)|(?:^|[-_])key(?:[-_]|$)",
+                    text,
+                    re.IGNORECASE,
+                )
+            )
+
     def _walk(node: Any) -> None:
         if isinstance(node, dict):
             for key, value in list(node.items()):
-                if str(key) in targets:
+                key_text = str(key)
+                if key_text in targets or is_sensitive_key(key_text):
                     node[key] = "***"
                 else:
                     _walk(value)

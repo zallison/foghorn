@@ -553,3 +553,55 @@ def test_expand_server_resolver_defaults_clamps_max_depth() -> None:
     config_dump._expand_server_resolver_defaults(default)
     assert default["resolver"]["max_depth"] == 12
     assert default["resolver"]["use_asyncio"] is True
+
+
+def test_build_effective_config_for_display_redacts_secret_like_keys() -> None:
+    """Brief: secret-like keys are redacted even when not in the explicit list.
+
+    Inputs:
+      - cfg with cert_pem, key_pem, ca_pem, private_key_pem, key, api_key,
+        nested dicts and lists.
+
+    Outputs:
+      - None; asserts secret-like keys are masked while public/non-secret
+        key-like names stay.
+    """
+
+    cfg = {
+        "server": {
+            "http": {
+                "host": "127.0.0.1",
+                "auth": {
+                    "mode": "token",
+                    "cert_pem": "-----BEGIN CERTIFICATE-----",
+                    "key_pem": "-----BEGIN PRIVATE KEY-----",
+                    "ca_pem": "-----BEGIN CERTIFICATE-----",
+                    "private_key_pem": "-----BEGIN PRIVATE KEY-----",
+                    "key": "raw-key",
+                    "api_key": "api-secret",
+                    "public_key": "public-not-secret",
+                    "key_file": "/etc/foghorn/key.pem",
+                    "cert_file": "/etc/foghorn/cert.pem",
+                    "key_sources": ["inline"],
+                    "nested": {"token_secret": "nested-secret", "mode": "x"},
+                    "items": [{"password_secret": "pw"}, {"name": "ok"}],
+                },
+            }
+        }
+    }
+    out = config_dump.build_effective_config_for_display(cfg)
+    auth = out["server"]["http"]["auth"]
+    assert auth["cert_pem"] == "***"
+    assert auth["key_pem"] == "***"
+    assert auth["ca_pem"] == "***"
+    assert auth["private_key_pem"] == "***"
+    assert auth["key"] == "***"
+    assert auth["api_key"] == "***"
+    assert auth["public_key"] == "public-not-secret"
+    assert auth["key_file"] == "/etc/foghorn/key.pem"
+    assert auth["cert_file"] == "/etc/foghorn/cert.pem"
+    assert auth["key_sources"] == ["inline"]
+    assert auth["nested"]["token_secret"] == "***"
+    assert auth["nested"]["mode"] == "x"
+    assert auth["items"][0]["password_secret"] == "***"
+    assert auth["items"][1]["name"] == "ok"

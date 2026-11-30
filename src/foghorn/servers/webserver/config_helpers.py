@@ -17,17 +17,17 @@ import re
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Tuple, Final
+from typing import Any, Dict, Final, List, Tuple
 
 import yaml
 from cachetools import TTLCache
 
+from foghorn.utils.exception_logging import warn_suppressed_exception
 from foghorn.utils.register_caches import (
     registered_cached,
     registered_lru_cache,
     set_cachetools_ttl,
 )
-from foghorn.utils.exception_logging import warn_suppressed_exception
 
 # Short-lived cache for sanitized YAML configuration text returned by /config.
 # The underlying on-disk config rarely changes, so a small TTL avoids repeated
@@ -45,6 +45,60 @@ _YAML_KEY_LINE_RE: Final[re] = re.compile(r"^(\s*)([^:\s][^:]*)\s*:(.*)$")
 # List item that is itself a mapping entry, e.g. "  - suffix: example.com".
 _YAML_LIST_KEY_LINE_RE: Final[re] = re.compile(r"^(\s*)-\s*([^:\s][^:]*)\s*:(.*)$")
 _YAML_LIST_LINE_RE: Final[re] = re.compile(r"^(\s*)-\s*(.*)$")
+
+
+# Regex matching secret-like key names (case-insensitive). Used to redact
+# keys that are not explicitly listed in redact_keys, e.g. cert_pem, key_pem,
+# private_key_pem, api_key, auth_token, cookie_secret.
+_SENSITIVE_KEY_RE: Final[re] = re.compile(
+    r"(?:^|[-_])(?:pass(?:word|phrase)?|passwd|secret|token|api[-_]?key|authorization|cookie|session|credential|private[-_]?key|pem)(?:s)?(?:[-_]|$)|(?:^|[-_])key(?:[-_]|$)",
+    re.IGNORECASE,
+)
+# Keys that look key-like but are not secrets; never redact these.
+_SENSITIVE_KEY_ALLOWLIST: Final[set] = {
+    "public_key",
+    "public_key_pem",
+    "key_sources",
+    "key_file",
+    "cert_file",
+    "keyname",
+    "key_tag",
+    "key_type",
+    "keyword",
+    "sort_key",
+    "key_id",
+    "keys_dir",
+    "ssh_keys",
+    "tsig_keys",
+    "tsig_key_name",
+    "keyalgorithm",
+    "dnskey",
+    "ssl_keyfile",
+    "udp_keying",
+    "redact_keys",
+    "__schema_validation_config_var_keys",
+    "cookies",
+    "api_key_id",
+}
+
+
+def is_sensitive_key(key: Any) -> bool:
+    """Brief: Return True when a key name implies a secret value.
+
+    Inputs:
+      - key: Candidate dictionary key.
+
+    Outputs:
+      - bool: True when the key matches the sensitive-key regex and is not
+        in the allowlist of non-secret key-like names.
+    """
+
+    text = str(key or "").strip()
+    if not text:
+        return False
+    if text.lower() in _SENSITIVE_KEY_ALLOWLIST:
+        return False
+    return bool(_SENSITIVE_KEY_RE.search(text))
 
 
 def _get_web_cfg(config: Dict[str, Any] | None) -> Dict[str, Any]:
@@ -110,9 +164,9 @@ def sanitize_config(
       - New dict with sensitive values replaced by ``"***"``.
 
     Notes:
-      - This implementation intentionally stays simple and conservative: if a
-        top-level key or nested key name matches an entry in ``redact_keys``, its
-        value is replaced with the placeholder.
+      - A key is redacted when it exactly matches an entry in ``redact_keys``
+        or when it matches the sensitive-key regex (see ``is_sensitive_key``),
+        except for allowlisted non-secret key-like names.
 
     Example::
 
@@ -132,7 +186,8 @@ def sanitize_config(
     def _walk(node: Any) -> None:
         if isinstance(node, dict):
             for key, value in list(node.items()):
-                if str(key) in targets:
+                key_text = str(key)
+                if key_text in targets or is_sensitive_key(key_text):
                     node[key] = "***"
                 else:
                     _walk(value)
