@@ -147,7 +147,9 @@ def main(argv: list[str] | None = None) -> int:
         set_config_path(cfg_path)
         apply_data_root_from_config(cfg, config_path=cfg_path)
     except Exception:
-        pass
+        logging.getLogger("foghorn.main").debug(
+            "Failed to apply data_root from config", exc_info=True
+        )
 
     # Initialize logging before any other operations.
     server_cfg, logging_cfg, python_logging_cfg = _extract_server_and_logging_cfg(cfg)
@@ -182,7 +184,9 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 remove_pid_file(pid_file_path)
             except Exception:
-                pass
+                logger.debug(
+                    "Failed to remove PID file %s", pid_file_path, exc_info=True
+                )
 
         atexit.register(_cleanup_pid_file)
     except OSError as exc:
@@ -1518,7 +1522,9 @@ def _detect_docker_container_id() -> str | None:
     except (
         Exception
     ):  # pragma: nocover - best effort: mountinfo format/access varies by runtime and sandbox
-        pass
+        logging.getLogger("foghorn.main").debug(
+            "Failed to parse /proc/self/mountinfo", exc_info=True
+        )
 
     try:
         with open("/proc/self/cgroup", "r", encoding="utf-8") as f:
@@ -1529,7 +1535,9 @@ def _detect_docker_container_id() -> str | None:
     except (
         Exception
     ):  # pragma: nocover - best effort: cgroup layout differs across container/cgroup versions
-        pass
+        logging.getLogger("foghorn.main").debug(
+            "Failed to parse /proc/self/cgroup", exc_info=True
+        )
 
     return None
 
@@ -1556,7 +1564,7 @@ def _log_startup_banner(logger: logging.Logger, *, config_path: str) -> None:
     except (
         Exception
     ):  # pragma: nocover - best effort: startup hash computation must not block process boot
-        pass
+        logger.debug("Failed to compute config sha256", exc_info=True)
     cfg_size_str = (
         f"{cfg_size} bytes ({_format_bytes(cfg_size)})"
         if cfg_size is not None
@@ -2542,7 +2550,9 @@ def _normalize_legacy_cli_argv(argv: list[str] | None) -> list[str] | None:
             if rewritten != list(sys.argv[1:]):
                 sys.argv = [sys.argv[0], *rewritten]
         except Exception:
-            pass
+            logging.getLogger("foghorn.main").debug(
+                "Failed to rewrite sys.argv for legacy config flag", exc_info=True
+            )
         return None
     return _rewrite(list(argv))
 
