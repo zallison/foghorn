@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
+- UnifiHosts `strip_mac_suffix` (default `true`): drop trailing full/partial MAC tails from UniFi client/device names before DNS labels are published (e.g. `Ryan's Laptop 00:FF` → `ryan-s-laptop`); set `false` to keep the previous MAC-in-label behavior.
+- DANE/TLSA operator guide `docs/dane-tlsa-records.md`; RFCs 6698/7671 documented as publish/serve via ZoneRecords + DNSSEC signing (Foghorn is not a DANE TLS client). ZoneRecords and DESCRIPTION note TLSA/SSHFP/OPENPGPKEY and related security RRtypes under auto/offline signing.
 - DNS query input validation (`foghorn.servers.query_validation`): Pydantic `ValidatedQuestion` rejects unsafe/overlong qnames, invalid qtypes, control characters, backslash/octal escapes, and malformed wire messages before gate/cache/upstream work.
 - Resolve-core `Validate` stage after parse returns FORMERR for invalid questions; DoH maps the same failures to HTTP 400 before resolver dispatch.
 - TSIG unknown-key / gate paths validate attacker-controlled key names and omit unsafe names from reflected errors and stats meta.
@@ -52,6 +54,8 @@ All notable changes to this project will be documented in this file.
 - Plugin hook priorities accept bare `int` or `{priority: int}` mapping nodes.
 
 ### Changed
+- Bare `except`/`pass` paths in `foghorn.main` startup helpers (data_root apply, PID cleanup, container id detection, config hash, legacy argv rewrite) and MySqlSecrets (index create fallbacks, extra/meta JSON parse, connection close) now log at DEBUG with `exc_info`.
+- `pyproject.toml` packaging metadata uses SPDX `license = "GPL-3.0-or-later"` and `license-files = ["LICENSE.txt"]` instead of `license = { file = "LICENSE.txt" }`.
 - Admin query-log and cache/table invalid paging and flag params return HTTP 400 via shared Pydantic request models (no silent coerce/clamp of malformed values).
 - Generated admin token auth secrets are printed once to stdout instead of logged at WARNING (avoids token leakage into log files).
 - Plugin profile file load failures (unreadable/unparseable/non-mapping) raise `ValueError` instead of warning and skipping.
