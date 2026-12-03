@@ -16,6 +16,8 @@ This document summarizes how Foghorn’s behavior maps onto major DNS-related RF
 |      4592 | The Role of Wildcards in the Domain Name System | Partial / intentional non-compliance (leading `*` = one-or-more labels)|
 |      5011 | Automated Updates of DNS Security Trust Anchors | Implemented                                                            |
 |      5936 | DNS Zone Transfer Protocol (AXFR/IXFR)          | Partially implemented (AXFR client/server; IXFR server as full AXFR)   |
+|      6698 | The DNS-Based Authentication of Named Entities (DANE) TLSA Protocol | Supported via ZoneRecords TLSA + DNSSEC signing (publish/serve; not a DANE TLS client) |
+|      7671 | The DNS-Based Authentication of Named Entities (DANE) Protocol: Updates and Operational Guidance | Operational guidance applies to published TLSA; Foghorn does not implement DANE client policy |
 |      6891 | Extension Mechanisms for DNS (EDNS(0))          | Partially implemented                                                  |
 |      7766 | DNS over TCP                                    | Implemented                                                            |
 |      7858 | DNS over TLS (DoT)                              | Implemented                                                            |
@@ -237,8 +239,26 @@ ZoneRecords can serve DNSSEC-signed data when clients advertise EDNS(0) with DO=
 
 - Pre-signed zones via `bind_paths` / inline records (helper: `scripts/generate_zone_dnssec.py`).
 - Optional auto-signing via `dnssec_signing` (defaults to enabled when the block is present unless `enabled: false`).
+- Signing covers **all** authoritative RRsets in the zone view, including security
+  types such as **TLSA** (DANE), **SSHFP**, and **OPENPGPKEY**, not only address data.
 - NSEC3 owner indexes are used to speed negative-proof matching when present.
 - Offline/auto signing can emit NSEC3-related material depending on config; see the ZoneRecords guide for current limitations around negative proofs and re-signing on change.
+
+### 4.5 DANE / TLSA – RFC 6698 / RFC 7671 (publish/serve)
+
+Foghorn supports **publishing** DANE TLSA records through ZoneRecords and related
+zone paths:
+
+- Load TLSA from BIND zones (`bind_paths`), pipe-delimited `file_paths` / inline
+  `records`, AXFR-backed zones, and DNS UPDATE when configured.
+- DNSSEC-sign TLSA with offline signing or ZoneRecords `dnssec_signing` so
+  clients that validate DNSSEC can use DANE associations (RFC 6698).
+- Forward and optionally validate upstream TLSA answers like any other RR type
+  under `server.dnssec` `passthrough` / `validate`.
+
+Out of scope: Foghorn is not a DANE TLS *client* (it does not pin outbound DoT/DoH
+or other TLS sessions using TLSA). Operator workflow:
+`docs/dane-tlsa-records.md`.
 
 ---
 
@@ -517,6 +537,10 @@ ZoneRecords can serve DNSSEC-signed records for synthetic zones when:
 
 1. The zone data includes pre-generated DNSKEY and RRSIG records (via `bind_paths` or inline `records`), **or** `dnssec_signing` auto-signing is enabled.
 2. The client query includes EDNS(0) with DO=1.
+
+This includes DANE **TLSA** and other non-address RRtypes present in the zone;
+auto-signing and offline signing attach RRSIGs to those RRsets the same way as
+A/AAAA. See `docs/dane-tlsa-records.md`.
 
 To sign a zone offline, use the provided helper script:
 

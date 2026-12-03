@@ -16,6 +16,8 @@ Typical use cases:
 - Hosting small internal zones or overrides without running a full authoritative server.
 - Serving ACME TXT challenges or other short-lived records alongside existing zones.
 - Overlaying custom records on top of external zones for testing or migration.
+- Publishing **DANE TLSA**, **SSHFP**, **OPENPGPKEY**, and similar security RRsets,
+  optionally DNSSEC-signed via `dnssec_signing` or offline signed zone files.
 
 ## DNS UPDATE defaults quick reference
 
@@ -140,6 +142,30 @@ plugins:
 ZoneRecords supports serving DNSSEC-signed zones when clients advertise EDNS(0)
 with the DO (DNSSEC OK) bit set.
 
+### DANE / TLSA (and related security RRtypes)
+
+ZoneRecords loads and answers **TLSA** (RFC 6698 DANE), **SSHFP**, **OPENPGPKEY**,
+and other RR types from `bind_paths`, `file_paths`, inline `records`, AXFR, and
+DNS UPDATE the same way as A/AAAA data. When DNSSEC signing is enabled (or the
+zone is pre-signed), **every authoritative RRset is signed**, including TLSA, so
+validating clients can use DANE certificate associations over DNSSEC.
+
+Pipe-delimited example:
+
+```text
+_443._tcp.www.example.com|TLSA|300|3 1 1 aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899
+```
+
+BIND example:
+
+```text
+_443._tcp.www IN TLSA 3 1 1 aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899
+```
+
+Operator guide (hash generation, auto-sign config, verification):
+`docs/dane-tlsa-records.md`. SSHFP workflows: `docs/openssh-key-records.md` and
+the `ssh_keys` plugin.
+
 ### Static DNSSEC Signing
 
 DNSSEC signatures can be pre-generated offline using the provided helper script:
@@ -209,9 +235,16 @@ Clients without DO=1 receive only the base RRsets without signatures.
   `true`), ZoneRecords generates **NSEC3PARAM** and **NSEC3** records for
   authoritative zones so that NXDOMAIN/NODATA responses can include
   authenticated denial of existence when clients set DO=1.
+- Auto-signing covers all authoritative RRsets present in the zone view
+  (A/AAAA, TLSA, SSHFP, OPENPGPKEY, MX, TXT, …), not only address records.
 - NSEC (non-hashed) negative proofs are not generated.
-- Foghorn does not validate its own ZoneRecords responses.
-- DNSSEC is static – re-run the signing script when zone data changes.
+- Foghorn does not validate its own ZoneRecords responses as a recursive
+  validator substitute (clients or an upstream validator still perform DANE
+  DNSSEC checks).
+- Foghorn does not implement a DANE TLS *client* that pins outbound connections
+  via TLSA; it publishes and signs TLSA for services you host.
+- Offline-signed zones: re-run the signing script when zone data changes.
+  Auto-signing re-runs on ZoneRecords load/reload when `dnssec_signing` is on.
 
 ## Options
 
