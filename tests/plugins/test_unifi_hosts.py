@@ -296,7 +296,16 @@ def test_sanitize_unifi_name_and_mac_alias():
     """
 
     mod = importlib.import_module("foghorn.plugins.resolve.unifi_hosts")
-    assert mod.sanitize_unifi_name("Ryan's Laptop 00:FF") == "ryan-s-laptop-00-ff"
+    assert mod.strip_trailing_mac_suffix("Ryan's Laptop 00:FF") == "Ryan's Laptop"
+    assert mod.strip_trailing_mac_suffix(f"Cam ({MAC_LAPTOP})") == "Cam"
+    assert mod.strip_trailing_mac_suffix("nas-aabbccddeeff") == "nas"
+    assert mod.strip_trailing_mac_suffix("room-101") == "room-101"
+    assert mod.strip_trailing_mac_suffix(MAC_LAPTOP) == ""
+    assert mod.sanitize_unifi_name("Ryan's Laptop 00:FF") == "ryan-s-laptop"
+    assert (
+        mod.sanitize_unifi_name("Ryan's Laptop 00:FF", strip_mac_suffix=False)
+        == "ryan-s-laptop-00-ff"
+    )
     assert mod.sanitize_unifi_name("nas_box") == "nas-box"
     assert mod.sanitize_unifi_name("") == ""
     assert mod.mac_to_host_alias(MAC_LAPTOP) == "host-aabbccddeeff"
@@ -406,12 +415,13 @@ def test_reload_publishes_clients_devices_suffix_and_dns():
     _wire_fake(plugin, _FakeClient())
     plugin.setup()
     try:
-        host = "ryan-s-laptop-00-ff.unifi.example"
+        host = "ryan-s-laptop.unifi.example"
         assert host in plugin._forward_v4
         assert plugin._forward_v4[host] == [LAPTOP_V4]
         assert "ap-upstairs.unifi.example" in plugin._forward_v4
         assert "offline-ap.unifi.example" not in plugin._forward_v4
-        assert "ryan-s-laptop-00-ff" not in plugin._forward_v4
+        assert "ryan-s-laptop" not in plugin._forward_v4
+        assert "ryan-s-laptop-00-ff.unifi.example" not in plugin._forward_v4
 
         ptr = ipaddress.ip_address(LAPTOP_V4).reverse_pointer
         assert plugin._reverse[ptr] == host
@@ -456,6 +466,7 @@ def test_publish_mac_alias_and_include_types():
     try:
         assert "nas-box" in plugin._forward_v4
         assert "host-112233445566" in plugin._forward_v4
+        assert "ryan-s-laptop" not in plugin._forward_v4
         assert "ryan-s-laptop-00-ff" not in plugin._forward_v4
         assert "vpn-user" not in plugin._forward_v4
     finally:
@@ -541,7 +552,7 @@ def test_cidr_filter_drops_addresses():
     _wire_fake(plugin, _FakeClient())
     plugin.setup()
     try:
-        assert "ryan-s-laptop-00-ff" in plugin._forward_v4
+        assert "ryan-s-laptop" in plugin._forward_v4
         assert "nas-box" not in plugin._forward_v4
     finally:
         plugin.shutdown()
@@ -619,9 +630,33 @@ def test_all_endpoints_fail_keeps_previous_maps():
     )
     _wire_fake(plugin, _FakeClient())
     plugin.setup()
-    assert "ryan-s-laptop-00-ff" in plugin._forward_v4
+    assert "ryan-s-laptop" in plugin._forward_v4
     _wire_fake(plugin, _FakeClient(fail=True))
     plugin._clients = {}
     plugin._reload_from_unifi()
-    assert "ryan-s-laptop-00-ff" in plugin._forward_v4
+    assert "ryan-s-laptop" in plugin._forward_v4
     plugin.shutdown()
+
+
+def test_strip_mac_suffix_can_be_disabled():
+    """Brief: strip_mac_suffix=false keeps trailing MAC octets in labels.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None.
+    """
+
+    plugin = _make_plugin(
+        endpoints=[{"url": "https://udm.lan", "api_key": "k", "verify_tls": False}],
+        reload_interval_second=0,
+        include_devices=False,
+        strip_mac_suffix=False,
+    )
+    _wire_fake(plugin, _FakeClient())
+    plugin.setup()
+    try:
+        assert "ryan-s-laptop-00-ff" in plugin._forward_v4
+        assert "ryan-s-laptop" not in plugin._forward_v4
+    finally:
+        plugin.shutdown()

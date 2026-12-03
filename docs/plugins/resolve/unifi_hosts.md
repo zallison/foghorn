@@ -51,6 +51,7 @@ plugins:
       include_clients: true
       include_devices: true
       publish_mac: false
+      strip_mac_suffix: true
       endpoints:
         # One healthy console is enough; extras are failover only.
         - id: udm
@@ -91,13 +92,17 @@ console each reload. For independent consoles you want merged in DNS, configure
 - `site_ids` / `site_names`: Plugin-level site filters after `GET /v1/sites`
 - `filter`: Optional server-side Integration filter DSL string
 - `publish_mac` (default false): also publish `host-<12 hex mac>` aliases
+- `strip_mac_suffix` (default true): drop trailing full/partial MAC tails from
+  UniFi names before publish (e.g. `Ryan's Laptop 00:FF` → `ryan-s-laptop`).
+  Set false to keep the MAC tail in the DNS label.
 - `include_cidrs` / `exclude_cidrs` / `address_limit`
 - `discovery` / `expose_txt_in_additional` (default false)
 - `suffix`: DNS suffix, e.g. `unifi.example` → `laptop.unifi.example`
 
 ### Behaviour notes
 
-- Names come from the UniFi `name` field after aggressive sanitize (spaces and
+- Names come from the UniFi `name` field after optional MAC-tail strip
+  (`strip_mac_suffix`, default on) and aggressive sanitize (spaces and
   punctuation → hyphens; underscores → hyphens). Invalid names are skipped
   unless `publish_mac` provides a usable alias.
 - When `suffix` is set, only suffixed names are published (same as DockerHosts /

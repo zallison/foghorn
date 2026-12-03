@@ -49,6 +49,7 @@ plugins:
       include_clients: true
       include_devices: true
       publish_mac: false
+      strip_mac_suffix: true
       # include_types:
       #   - wired
       #   - wireless

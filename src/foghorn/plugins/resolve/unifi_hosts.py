@@ -46,6 +46,18 @@ logger = logging.getLogger(__name__)
 _NON_DNS_RE = re.compile(r"[^a-z0-9._-]+")
 _MULTI_DOT_RE = re.compile(r"\.{2,}")
 _MAC_RE = re.compile(r"[^0-9a-f]", re.IGNORECASE)
+# Trailing full/partial MAC: 2–6 colon/dash octets, or bare 12-hex; optional parens.
+_TRAILING_MAC_RE = re.compile(
+    r"(?:\s*\(\s*|[\s._-]+)"
+    r"(?:(?:[0-9a-f]{1,2}[:\-]){1,5}[0-9a-f]{1,2}|[0-9a-f]{12})"
+    r"\s*\)?\s*$",
+    re.IGNORECASE,
+)
+# Entire name is only a MAC (full with separators or 12 hex).
+_PURE_MAC_RE = re.compile(
+    r"^(?:(?:[0-9a-f]{1,2}[:\-]){5}[0-9a-f]{1,2}|[0-9a-f]{12})$",
+    re.IGNORECASE,
+)
 
 _INTEGRATION_SUFFIX = "/proxy/network/integration"
 
@@ -120,6 +132,7 @@ class UnifiHostsConfig(BaseModel):
       - include_vlans / exclude_vlans: VLAN id filters (matched via networks inventory).
       - filter: Optional server-side Integration filter DSL string.
       - publish_mac: Publish host-<mac> aliases when true.
+      - strip_mac_suffix: Drop trailing full/partial MAC tails from names (default True).
       - include_cidrs / exclude_cidrs / address_limit: Address filters.
       - discovery / expose_txt_in_additional / suffix: Shared DynamicHosts options.
 
@@ -153,6 +166,7 @@ class UnifiHostsConfig(BaseModel):
     exclude_vlans: list[str | int] = Field(default_factory=list)
     filter: str | None = None
     publish_mac: bool = False
+    strip_mac_suffix: bool = True
     include_cidrs: list[str] = Field(default_factory=list)
     exclude_cidrs: list[str] = Field(default_factory=list)
     address_limit: int = Field(default=0, ge=0)
@@ -218,20 +232,59 @@ def normalize_integration_base_url(
     return base.rstrip("/")
 
 
-def sanitize_unifi_name(raw: object) -> str:
+def strip_trailing_mac_suffix(raw: object) -> str:
+    """Brief: Remove trailing full/partial MAC-like suffixes from a UniFi name.
+
+    Inputs:
+      - raw: Free-text client/device name (may end with MAC octets).
+
+    Outputs:
+      - Name with trailing MAC tails removed; may be empty when the whole
+        name was a MAC. Non-MAC trailing tokens (e.g. room-101) are kept.
+
+    Example:
+      strip_trailing_mac_suffix("Ryan's Laptop 00:FF") -> "Ryan's Laptop"
+      strip_trailing_mac_suffix("Cam (aa:bb:cc:dd:ee:ff)") -> "Cam"
+      strip_trailing_mac_suffix("nas-aabbccddeeff") -> "nas"
+    """
+
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if _PURE_MAC_RE.match(text):
+        return ""
+    # Loop so nested/repeated tails (e.g. name + partial + full) collapse.
+    for _ in range(4):
+        updated = _TRAILING_MAC_RE.sub("", text).strip(" 	.-_")
+        if updated == text:
+            break
+        text = updated
+        if not text or _PURE_MAC_RE.match(text):
+            return ""
+    return text.strip()
+
+
+def sanitize_unifi_name(raw: object, *, strip_mac_suffix: bool = True) -> str:
     """Brief: Turn a UniFi free-text name into a publishable DNS hostname.
 
     Inputs:
       - raw: Client/device name from the API (may include spaces, MAC tails).
+      - strip_mac_suffix: When True (default), drop trailing full/partial MAC
+        suffixes before sanitizing.
 
     Outputs:
       - Normalized hostname suitable for is_valid_dns_hostname, or "".
 
     Example:
-      sanitize_unifi_name("Ryan's Laptop 00:FF") -> "ryan-s-laptop-00-ff"
+      sanitize_unifi_name("Ryan's Laptop 00:FF") -> "ryan-s-laptop"
+      sanitize_unifi_name("Ryan's Laptop 00:FF", strip_mac_suffix=False)
+        -> "ryan-s-laptop-00-ff"
     """
 
-    text = str(raw or "").strip().lower()
+    text = str(raw or "").strip()
+    if strip_mac_suffix:
+        text = strip_trailing_mac_suffix(text)
+    text = text.lower()
     if not text:
         return ""
     # Prefer shared normalizer first (underscore → hyphen, strip dots).
@@ -525,6 +578,7 @@ class UnifiHosts(DynamicHostsPlugin):
         self._include_clients = bool(self.config.get("include_clients", True))
         self._include_devices = bool(self.config.get("include_devices", True))
         self._publish_mac = bool(self.config.get("publish_mac", False))
+        self._strip_mac_suffix = bool(self.config.get("strip_mac_suffix", True))
         self._api_filter = str(self.config.get("filter") or "").strip() or None
         self._include_cidrs = parse_cidr_list(
             self.config.get("include_cidrs"), option_name="include_cidrs"
@@ -895,7 +949,8 @@ class UnifiHosts(DynamicHostsPlugin):
         """
 
         bases: list[str] = []
-        primary = sanitize_unifi_name(name) if name else ""
+        strip_mac = bool(getattr(self, "_strip_mac_suffix", True))
+        primary = sanitize_unifi_name(name, strip_mac_suffix=strip_mac) if name else ""
         if primary:
             bases.append(primary)
         if self._publish_mac:
