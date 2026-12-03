@@ -1,0 +1,447 @@
+"""Brief: Unit tests for MySqlSecrets backend (mocked driver).
+
+Inputs:
+  - None (pytest fixtures mock the MySQL driver/connection).
+
+Outputs:
+  - None; assertions cover schema, CRUD SQL shape, and helpers.
+"""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from foghorn.plugins.secrets.base import SecretRecord
+from foghorn.plugins.secrets.mysql_mariadb import MySqlSecrets
+
+
+@pytest.fixture
+def mock_driver_info():
+    """Brief: Fake (driver, param_style) tuple.
+
+    Inputs:
+      - None.
+    Outputs:
+      - (MagicMock, "format").
+    """
+
+    return MagicMock(), "format"
+
+
+@pytest.fixture
+def mock_conn():
+    """Brief: Fake DB connection + cursor pair.
+
+    Inputs:
+      - None.
+    Outputs:
+      - (conn, cursor) MagicMocks.
+    """
+
+    conn = MagicMock()
+    cursor = MagicMock()
+    conn.cursor.return_value = cursor
+    return conn, cursor
+
+
+@pytest.fixture
+def mysql_secrets(mock_driver_info, mock_conn):
+    """Brief: Construct MySqlSecrets against mocked driver.connect.
+
+    Inputs:
+      - mock_driver_info / mock_conn fixtures.
+    Outputs:
+      - (secrets, conn, cursor, driver).
+    """
+
+    driver, param_style = mock_driver_info
+    conn, cursor = mock_conn
+
+    with patch(
+        "foghorn.plugins.secrets.mysql_mariadb.import_mysql_driver",
+        return_value=(driver, param_style),
+    ):
+        driver.connect.return_value = conn
+        config = {
+            "host": "localhost",
+            "user": "testuser",
+            "password": "testpassword",
+            "database": "testdb",
+            "table": "test_secrets",
+        }
+        secrets = MySqlSecrets(**config)
+        # Reset call history from __init__/_ensure_schema so per-test asserts are clean.
+        cursor.execute.reset_mock()
+        cursor.fetchone.reset_mock()
+        cursor.fetchall.reset_mock()
+        conn.commit.reset_mock()
+        conn.close.reset_mock()
+        return secrets, conn, cursor, driver
+
+
+def _sample_row(
+    *,
+    sid: str = "sec1",
+    kind: str = "tsig",
+    name: str = "my-tsig",
+    algorithm: str = "hmac-sha256",
+    secret=None,
+    token=None,
+    cert_pem=None,
+    key_pem=None,
+    ca_pem=None,
+    zone=None,
+    key_type=None,
+    private_key_pem=None,
+    extra=None,
+    meta=None,
+    updated_at: float = 123456789.0,
+):
+    """Brief: Build a 15-tuple matching SELECT column order.
+
+    Inputs:
+      - Field overrides for the row tuple.
+    Outputs:
+      - tuple suitable for cursor.fetchone/fetchall.
+    """
+
+    extra_json = json.dumps(extra) if extra is not None else None
+    meta_json = json.dumps(meta) if meta is not None else None
+    return (
+        sid,
+        kind,
+        name,
+        algorithm,
+        secret,
+        token,
+        cert_pem,
+        key_pem,
+        ca_pem,
+        zone,
+        key_type,
+        private_key_pem,
+        extra_json,
+        meta_json,
+        updated_at,
+    )
+
+
+def test_mysql_secrets_init_creates_schema(mock_driver_info, mock_conn):
+    """Brief: __init__ connects and runs CREATE TABLE / index SQL.
+
+    Inputs:
+      - mock fixtures.
+    Outputs:
+      - None.
+    """
+
+    driver, param_style = mock_driver_info
+    conn, cursor = mock_conn
+    with patch(
+        "foghorn.plugins.secrets.mysql_mariadb.import_mysql_driver",
+        return_value=(driver, param_style),
+    ):
+        driver.connect.return_value = conn
+        secrets = MySqlSecrets(
+            host="localhost",
+            user="u",
+            password="p",
+            database="db",
+            table="test_secrets",
+        )
+
+    assert secrets._table == "test_secrets"
+    driver.connect.assert_called_once()
+    connect_kwargs = driver.connect.call_args.kwargs
+    assert connect_kwargs["host"] == "localhost"
+    assert connect_kwargs["database"] == "db"
+    assert connect_kwargs["user"] == "u"
+    assert connect_kwargs["password"] == "p"
+
+    executed_sql = [str(c.args[0]) for c in cursor.execute.call_args_list]
+    assert any("CREATE TABLE IF NOT EXISTS test_secrets" in s for s in executed_sql)
+    assert any("test_secrets_kind_idx" in s for s in executed_sql)
+    assert any("test_secrets_zone_idx" in s for s in executed_sql)
+    assert conn.commit.called
+
+
+def test_mysql_secrets_validate_connection_success(mysql_secrets):
+    """Brief: validate_connection returns True on SELECT 1.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    cursor.fetchone.return_value = (1,)
+    assert secrets.validate_connection() is True
+    cursor.execute.assert_called_with("SELECT 1")
+
+
+def test_mysql_secrets_validate_connection_failure(mysql_secrets):
+    """Brief: validate_connection returns False when execute raises.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    cursor.execute.side_effect = Exception("Connection failed")
+    assert secrets.validate_connection() is False
+
+
+def test_mysql_secrets_get_success(mysql_secrets):
+    """Brief: get maps row fields including JSON extra/meta and blobs.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    row = _sample_row(
+        secret=b"sekrit",
+        token=b"tok",
+        cert_pem=b"CERT",
+        key_pem=b"KEY",
+        ca_pem=b"CA",
+        zone="example.com.",
+        key_type="zsk",
+        private_key_pem=b"PRIV",
+        extra={"foo": "bar"},
+        meta={"meta": "data"},
+    )
+    cursor.fetchone.return_value = row
+
+    record = secrets.get("sec1")
+
+    assert record is not None
+    assert record.id == "sec1"
+    assert record.kind == "tsig"
+    assert record.name == "my-tsig"
+    assert record.algorithm == "hmac-sha256"
+    assert record.secret == "sekrit"
+    assert record.token == "tok"
+    assert record.cert_pem == b"CERT"
+    assert record.key_pem == b"KEY"
+    assert record.ca_pem == b"CA"
+    assert record.zone == "example.com."
+    assert record.key_type == "zsk"
+    assert record.private_key_pem == b"PRIV"
+    assert record.extra == {"foo": "bar"}
+    assert record.meta == {"meta": "data"}
+
+    sql, params = cursor.execute.call_args.args
+    assert "FROM test_secrets WHERE id =" in sql
+    assert "%s" in sql
+    assert params == ("sec1",)
+
+
+def test_mysql_secrets_get_empty_id_short_circuits(mysql_secrets):
+    """Brief: get("") returns None without querying.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    assert secrets.get("") is None
+    assert secrets.get("   ") is None
+    cursor.execute.assert_not_called()
+
+
+def test_mysql_secrets_get_not_found(mysql_secrets):
+    """Brief: get returns None when fetchone is None.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    cursor.fetchone.return_value = None
+    assert secrets.get("nonexistent") is None
+
+
+def test_mysql_secrets_get_malformed_json_yields_empty_dicts(mysql_secrets):
+    """Brief: bad extra/meta JSON becomes empty dicts, not errors.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    row = _sample_row()
+    # Force malformed JSON into the tuple slots.
+    row = list(row)
+    row[12] = "{not-json"
+    row[13] = b"[1,2,3]"  # valid JSON but not a dict
+    cursor.fetchone.return_value = tuple(row)
+
+    record = secrets.get("sec1")
+    assert record is not None
+    assert record.extra == {}
+    assert record.meta == {}
+
+
+def test_mysql_secrets_list_all(mysql_secrets):
+    """Brief: list() SELECTs all rows ORDER BY id.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    cursor.fetchall.return_value = [
+        _sample_row(sid="a"),
+        _sample_row(sid="b", kind="token", name=None, algorithm=None),
+    ]
+
+    records = secrets.list()
+
+    assert [r.id for r in records] == ["a", "b"]
+    sql = cursor.execute.call_args.args[0]
+    assert "FROM test_secrets ORDER BY id" in sql
+    assert "WHERE" not in sql.split("FROM test_secrets", 1)[1]
+
+
+def test_mysql_secrets_list_by_kind(mysql_secrets):
+    """Brief: list(kind=...) filters and lowercases kind param.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    cursor.fetchall.return_value = [_sample_row()]
+
+    records = secrets.list(kind=" TSIG ")
+
+    assert len(records) == 1
+    assert records[0].kind == "tsig"
+    sql, params = cursor.execute.call_args.args
+    assert "WHERE kind =" in sql
+    assert "ORDER BY id" in sql
+    assert params == ("tsig",)
+
+
+def test_mysql_secrets_put_success_payload_shape(mysql_secrets):
+    """Brief: put issues REPLACE INTO with blob/json params and commits.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    record = SecretRecord(
+        id="sec1",
+        kind="TSIG",
+        name="my-tsig",
+        algorithm="hmac-sha256",
+        secret="my-secret",
+        token="tok",
+        cert_pem=b"CERT",
+        key_pem=b"KEY",
+        ca_pem=b"CA",
+        zone="example.com.",
+        key_type="zsk",
+        private_key_pem=b"PRIV",
+        extra={"foo": "bar"},
+        meta={"m": 1},
+    )
+
+    secrets.put(record)
+
+    assert cursor.execute.called
+    assert conn.commit.called
+    sql, params = cursor.execute.call_args.args
+    assert sql.startswith("REPLACE INTO test_secrets (")
+    assert "VALUES (" in sql
+    assert sql.count("%s") == 15
+
+    assert params[0] == "sec1"
+    assert params[1] == "tsig"  # lowercased
+    assert params[2] == "my-tsig"
+    assert params[3] == "hmac-sha256"
+    assert params[4] == b"my-secret"
+    assert params[5] == b"tok"
+    assert params[6] == b"CERT"
+    assert params[7] == b"KEY"
+    assert params[8] == b"CA"
+    assert params[9] == "example.com."
+    assert params[10] == "zsk"
+    assert params[11] == b"PRIV"
+    assert json.loads(params[12]) == {"foo": "bar"}
+    assert json.loads(params[13]) == {"m": 1}
+    assert isinstance(params[14], float)
+
+
+def test_mysql_secrets_put_invalid_id(mysql_secrets):
+    """Brief: put raises when id is empty.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    record = SecretRecord(id="", kind="tsig")
+    with pytest.raises(ValueError, match="SecretRecord.id is required for put()"):
+        secrets.put(record)
+    # No write after the schema-reset fixture state.
+    cursor.execute.assert_not_called()
+    conn.commit.assert_not_called()
+
+
+def test_mysql_secrets_close(mysql_secrets):
+    """Brief: close() closes the underlying connection.
+
+    Inputs:
+      - mysql_secrets fixture.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    secrets.close()
+    assert conn.close.called
+
+
+def test_mysql_secrets_blob_methods():
+    """Brief: _blob / _text_from_blob coerce None/str/bytes.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None.
+    """
+
+    assert MySqlSecrets._blob("hello") == b"hello"
+    assert MySqlSecrets._blob(b"hello") == b"hello"
+    assert MySqlSecrets._blob(None) is None
+
+    assert MySqlSecrets._text_from_blob(b"hello") == "hello"
+    assert MySqlSecrets._text_from_blob("hello") == "hello"
+    assert MySqlSecrets._text_from_blob(None) is None
+    # Invalid UTF-8 falls back to replace rather than raising.
+    assert MySqlSecrets._text_from_blob(bytes([0xFF])) == "�"
