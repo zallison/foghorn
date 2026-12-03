@@ -134,21 +134,35 @@ class MySqlSecrets(SecretsStore):
                     f"CREATE INDEX IF NOT EXISTS {table}_kind_idx ON {table} (kind)"
                 )
             except Exception:
+                logger.debug(
+                    "CREATE INDEX IF NOT EXISTS %s_kind_idx failed; retrying without IF NOT EXISTS",
+                    table,
+                    exc_info=True,
+                )
                 try:
                     cur.execute(f"CREATE INDEX {table}_kind_idx ON {table} (kind)")
                 except Exception:
-                    pass
+                    logger.debug(
+                        "CREATE INDEX %s_kind_idx failed", table, exc_info=True
+                    )
             try:
                 cur.execute(
                     f"CREATE INDEX IF NOT EXISTS {table}_zone_idx ON {table} (zone, key_type)"
                 )
             except Exception:
+                logger.debug(
+                    "CREATE INDEX IF NOT EXISTS %s_zone_idx failed; retrying without IF NOT EXISTS",
+                    table,
+                    exc_info=True,
+                )
                 try:
                     cur.execute(
                         f"CREATE INDEX {table}_zone_idx ON {table} (zone, key_type)"
                     )
                 except Exception:
-                    pass
+                    logger.debug(
+                        "CREATE INDEX %s_zone_idx failed", table, exc_info=True
+                    )
             self._conn.commit()
 
     def _ph(self, n: int = 1) -> str:
@@ -240,7 +254,9 @@ class MySqlSecrets(SecretsStore):
                 if isinstance(parsed, dict):
                     extra = parsed
             except Exception:
-                pass
+                logger.debug(
+                    "Failed to parse extra_json for secret %s", sid, exc_info=True
+                )
         if meta_json:
             try:
                 parsed = json.loads(
@@ -251,7 +267,9 @@ class MySqlSecrets(SecretsStore):
                 if isinstance(parsed, dict):
                     meta = parsed
             except Exception:
-                pass
+                logger.debug(
+                    "Failed to parse meta_json for secret %s", sid, exc_info=True
+                )
 
         return SecretRecord(
             id=str(sid),
@@ -409,4 +427,4 @@ class MySqlSecrets(SecretsStore):
             with self._lock:
                 self._conn.close()
         except Exception:
-            pass
+            logger.debug("MySqlSecrets close failed", exc_info=True)
