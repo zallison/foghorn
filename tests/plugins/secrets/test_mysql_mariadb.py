@@ -103,7 +103,7 @@ def _sample_row(
     """Brief: Build a 15-tuple matching SELECT column order.
 
     Inputs:
-      - Field overrides for the row tuple.
+      - Field overrides for the row tuple (kind is the DB column name).
     Outputs:
       - tuple suitable for cursor.fetchone/fetchall.
     """
@@ -127,6 +127,34 @@ def _sample_row(
         meta_json,
         updated_at,
     )
+
+
+def _make_secrets(mock_driver_info, mock_conn, **overrides):
+    """Brief: Build MySqlSecrets over mocks with extra config overrides.
+
+    Inputs:
+      - mock_driver_info / mock_conn fixtures plus config overrides.
+    Outputs:
+      - (secrets, conn, cursor, driver).
+    """
+
+    driver, param_style = mock_driver_info
+    conn, cursor = mock_conn
+    config = {
+        "host": "localhost",
+        "user": "testuser",
+        "password": "testpassword",
+        "database": "testdb",
+        "table": "test_secrets",
+    }
+    config.update(overrides)
+    with patch(
+        "foghorn.plugins.secrets.mysql_mariadb.import_mysql_driver",
+        return_value=(driver, param_style),
+    ):
+        driver.connect.return_value = conn
+        secrets = MySqlSecrets(**config)
+    return secrets, conn, cursor, driver
 
 
 def test_mysql_secrets_init_creates_schema(mock_driver_info, mock_conn):
@@ -166,6 +194,66 @@ def test_mysql_secrets_init_creates_schema(mock_driver_info, mock_conn):
     assert any("test_secrets_kind_idx" in s for s in executed_sql)
     assert any("test_secrets_zone_idx" in s for s in executed_sql)
     assert conn.commit.called
+
+
+def test_mysql_secrets_init_defaults_and_connect_kwargs(mock_driver_info, mock_conn):
+    """Brief: Missing host/user/database fall back; connect_kwargs merge.
+
+    Inputs:
+      - Minimal config plus connect_kwargs dict.
+    Outputs:
+      - None.
+    """
+
+    driver, _ = mock_driver_info
+    conn, _ = mock_conn
+    secrets, _, _, _ = _make_secrets(
+        mock_driver_info,
+        mock_conn,
+        host=None,
+        user=None,
+        password=None,
+        database=None,
+        table=None,
+        namespace="ns_secrets",
+        port="not-an-int",
+        connect_kwargs={"unix_socket": "/tmp/mysql.sock", "port": 3307},
+    )
+    # namespace used as table name when 'table' is absent.
+    assert secrets._table == "ns_secrets"
+    kwargs = driver.connect.call_args.kwargs
+    assert kwargs["host"] == "127.0.0.1"
+    assert kwargs["database"] == "foghorn_secrets"
+    assert "user" not in kwargs
+    assert "password" not in kwargs
+    # connect_kwargs applied last, overriding the bad port and default 3306.
+    assert kwargs["port"] == 3307
+    assert kwargs["unix_socket"] == "/tmp/mysql.sock"
+
+
+def test_mysql_secrets_schema_index_retry_and_give_up(mock_driver_info, mock_conn):
+    """Brief: Index creation retries without IF NOT EXISTS, then gives up.
+
+    Inputs:
+      - cursor.execute raising for every CREATE INDEX statement.
+    Outputs:
+      - None; both index variants attempted for kind and zone indexes.
+    """
+
+    driver, _ = mock_driver_info
+    conn, cursor = mock_conn
+
+    def _execute(sql, *args, **kwargs):
+        if "CREATE INDEX" in str(sql):
+            raise Exception("index not supported")
+        return None
+
+    cursor.execute.side_effect = _execute
+    _make_secrets(mock_driver_info, mock_conn, table="t_idx")
+
+    sqls = [str(c.args[0]) for c in cursor.execute.call_args_list]
+    assert "CREATE INDEX t_idx_kind_idx ON t_idx (kind)" in sqls
+    assert "CREATE INDEX t_idx_zone_idx ON t_idx (zone, key_type)" in sqls
 
 
 def test_mysql_secrets_validate_connection_success(mysql_secrets):
@@ -225,7 +313,7 @@ def test_mysql_secrets_get_success(mysql_secrets):
 
     assert record is not None
     assert record.id == "sec1"
-    assert record.kind == "tsig"
+    assert record.type == "tsig"
     assert record.name == "my-tsig"
     assert record.algorithm == "hmac-sha256"
     assert record.secret == "sekrit"
@@ -288,13 +376,42 @@ def test_mysql_secrets_get_malformed_json_yields_empty_dicts(mysql_secrets):
     # Force malformed JSON into the tuple slots.
     row = list(row)
     row[12] = "{not-json"
-    row[13] = b"[1,2,3]"  # valid JSON but not a dict
+    row[13] = b"{also-not-json"
     cursor.fetchone.return_value = tuple(row)
 
     record = secrets.get("sec1")
     assert record is not None
     assert record.extra == {}
     assert record.meta == {}
+
+    # Valid JSON that is not a dict also yields empty dicts.
+    row = list(_sample_row())
+    row[12] = b"[1,2,3]"
+    row[13] = '"a string"'
+    cursor.fetchone.return_value = tuple(row)
+    record = secrets.get("sec1")
+    assert record.extra == {}
+    assert record.meta == {}
+
+
+def test_mysql_secrets_get_bytes_json_columns(mysql_secrets):
+    """Brief: bytes extra_json/meta_json decode via the bytes branch.
+
+    Inputs:
+      - Row whose JSON columns are bytes rather than str.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    row = list(_sample_row(extra={"a": 1}, meta={"b": 2}))
+    row[12] = b'{"a": 1}'
+    row[13] = b'{"b": 2}'
+    cursor.fetchone.return_value = tuple(row)
+
+    record = secrets.get("sec1")
+    assert record.extra == {"a": 1}
+    assert record.meta == {"b": 2}
 
 
 def test_mysql_secrets_list_all(mysql_secrets):
@@ -320,8 +437,8 @@ def test_mysql_secrets_list_all(mysql_secrets):
     assert "WHERE" not in sql.split("FROM test_secrets", 1)[1]
 
 
-def test_mysql_secrets_list_by_kind(mysql_secrets):
-    """Brief: list(kind=...) filters and lowercases kind param.
+def test_mysql_secrets_list_by_type(mysql_secrets):
+    """Brief: list(type=...) filters and lowercases the param (kind column).
 
     Inputs:
       - mysql_secrets fixture.
@@ -332,10 +449,10 @@ def test_mysql_secrets_list_by_kind(mysql_secrets):
     secrets, conn, cursor, driver = mysql_secrets
     cursor.fetchall.return_value = [_sample_row()]
 
-    records = secrets.list(kind=" TSIG ")
+    records = secrets.list(type=" TSIG ")
 
     assert len(records) == 1
-    assert records[0].kind == "tsig"
+    assert records[0].type == "tsig"
     sql, params = cursor.execute.call_args.args
     assert "WHERE kind =" in sql
     assert "ORDER BY id" in sql
@@ -354,7 +471,7 @@ def test_mysql_secrets_put_success_payload_shape(mysql_secrets):
     secrets, conn, cursor, driver = mysql_secrets
     record = SecretRecord(
         id="sec1",
-        kind="TSIG",
+        type="TSIG",
         name="my-tsig",
         algorithm="hmac-sha256",
         secret="my-secret",
@@ -405,7 +522,7 @@ def test_mysql_secrets_put_invalid_id(mysql_secrets):
     """
 
     secrets, conn, cursor, driver = mysql_secrets
-    record = SecretRecord(id="", kind="tsig")
+    record = SecretRecord(id="", type="tsig")
     with pytest.raises(ValueError, match="SecretRecord.id is required for put()"):
         secrets.put(record)
     # No write after the schema-reset fixture state.
@@ -427,6 +544,20 @@ def test_mysql_secrets_close(mysql_secrets):
     assert conn.close.called
 
 
+def test_mysql_secrets_close_swallows_errors(mysql_secrets):
+    """Brief: close() does not raise when the connection close fails.
+
+    Inputs:
+      - conn.close raising.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    conn.close.side_effect = Exception("already gone")
+    secrets.close()  # must not raise
+
+
 def test_mysql_secrets_blob_methods():
     """Brief: _blob / _text_from_blob coerce None/str/bytes.
 
@@ -438,10 +569,29 @@ def test_mysql_secrets_blob_methods():
 
     assert MySqlSecrets._blob("hello") == b"hello"
     assert MySqlSecrets._blob(b"hello") == b"hello"
+    assert MySqlSecrets._blob(bytearray(b"bye")) == b"bye"
+    assert MySqlSecrets._blob(memoryview(b"mv")) == b"mv"
     assert MySqlSecrets._blob(None) is None
 
     assert MySqlSecrets._text_from_blob(b"hello") == "hello"
     assert MySqlSecrets._text_from_blob("hello") == "hello"
+    assert MySqlSecrets._text_from_blob(bytearray(b"bye")) == "bye"
+    assert MySqlSecrets._text_from_blob(memoryview(b"mv")) == "mv"
     assert MySqlSecrets._text_from_blob(None) is None
     # Invalid UTF-8 falls back to replace rather than raising.
-    assert MySqlSecrets._text_from_blob(bytes([0xFF])) == "�"
+    assert MySqlSecrets._text_from_blob(bytes([0xFF])) == "\ufffd"
+
+
+def test_mysql_secrets_ph_helper(mysql_secrets):
+    """Brief: _ph builds placeholder lists with a floor of one.
+
+    Inputs:
+      - n = 0, 1 and 3 on a format-style store.
+    Outputs:
+      - None.
+    """
+
+    secrets, conn, cursor, driver = mysql_secrets
+    assert secrets._ph(0) == "%s"
+    assert secrets._ph(1) == "%s"
+    assert secrets._ph(3) == "%s, %s, %s"
