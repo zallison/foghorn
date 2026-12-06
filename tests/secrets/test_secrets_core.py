@@ -64,19 +64,19 @@ def test_file_backend_tsig_token_tls(tmp_path: Path) -> None:
         entries=[
             {
                 "id": "k1",
-                "kind": "tsig",
+                "type": "tsig",
                 "name": "key.example.com.",
                 "algorithm": "hmac-sha256",
                 "secret_file": str(secret_file),
             },
             {
                 "id": "admin-api",
-                "kind": "token",
+                "type": "token",
                 "value_file": str(token_file),
             },
             {
                 "id": "admin-tls",
-                "kind": "tls",
+                "type": "tls",
                 "cert_file": str(cert),
                 "key_file": str(key),
             },
@@ -91,7 +91,7 @@ def test_file_backend_tsig_token_tls(tmp_path: Path) -> None:
     assert tok is not None and tok.token == "super-token"
     tls = store.get("admin-tls")
     assert tls is not None and tls.cert_pem == b"CERT\n" and tls.key_pem == b"KEY\n"
-    assert len(store.list(kind="tsig")) == 1
+    assert len(store.list(type="tsig")) == 1
 
 
 def test_file_backend_rejects_inline_fields(tmp_path: Path) -> None:
@@ -105,14 +105,14 @@ def test_file_backend_rejects_inline_fields(tmp_path: Path) -> None:
     """
 
     with pytest.raises(ValueError, match="module 'inline'"):
-        FileSecrets(entries=[{"id": "t", "kind": "token", "token": "nope"}])
+        FileSecrets(entries=[{"id": "t", "type": "token", "token": "nope"}])
 
     with pytest.raises(ValueError, match="module 'inline'"):
         FileSecrets(
             entries=[
                 {
                     "id": "k",
-                    "kind": "tsig",
+                    "type": "tsig",
                     "name": "k.",
                     "secret": "dGVzdA==",
                 }
@@ -134,15 +134,15 @@ def test_inline_backend_tsig_token_tls() -> None:
         entries=[
             {
                 "id": "k1",
-                "kind": "tsig",
+                "type": "tsig",
                 "name": "key.example.com.",
                 "algorithm": "hmac-sha256",
                 "secret": "dGVzdC1zZWNyZXQ=",
             },
-            {"id": "admin-api", "kind": "token", "token": "super-token"},
+            {"id": "admin-api", "type": "token", "token": "super-token"},
             {
                 "id": "admin-tls",
-                "kind": "tls",
+                "type": "tls",
                 "cert_pem": "CERT",
                 "key_pem": "KEY",
             },
@@ -172,7 +172,7 @@ def test_inline_backend_rejects_file_fields(tmp_path: Path) -> None:
             entries=[
                 {
                     "id": "t",
-                    "kind": "token",
+                    "type": "token",
                     "value_file": str(token_file),
                 }
             ]
@@ -191,15 +191,15 @@ def test_router_requires_backend_and_key() -> None:
 
     a = InlineSecrets(
         entries=[
-            {"id": "shared", "kind": "token", "token": "from-a"},
-            {"id": "server1-tls-cert-secret", "kind": "tls", "cert_pem": "CERT"},
-            {"id": "server1-tls-secret", "kind": "tls", "key_pem": "KEY"},
+            {"id": "shared", "type": "token", "token": "from-a"},
+            {"id": "server1-tls-cert-secret", "type": "tls", "cert_pem": "CERT"},
+            {"id": "server1-tls-secret", "type": "tls", "key_pem": "KEY"},
         ]
     )
     b = InlineSecrets(
         entries=[
-            {"id": "shared", "kind": "token", "token": "from-b"},
-            {"id": "only-b", "kind": "token", "token": "unique"},
+            {"id": "shared", "type": "token", "token": "from-b"},
+            {"id": "only-b", "type": "token", "token": "unique"},
         ]
     )
     router = SecretsRouter()
@@ -252,7 +252,7 @@ def test_load_secrets_router_from_config(tmp_path: Path) -> None:
                     "entries": [
                         {
                             "id": "admin",
-                            "kind": "token",
+                            "type": "token",
                             "value_file": str(token_path),
                         }
                     ]
@@ -263,7 +263,7 @@ def test_load_secrets_router_from_config(tmp_path: Path) -> None:
                 "module": "inline",
                 "config": {
                     "entries": [
-                        {"id": "demo", "kind": "token", "token": "demo-token"},
+                        {"id": "demo", "type": "token", "token": "demo-token"},
                     ]
                 },
             },
@@ -292,7 +292,7 @@ def test_tsig_key_sources_secrets_loader() -> None:
         entries=[
             {
                 "id": "dyn",
-                "kind": "tsig",
+                "type": "tsig",
                 "name": "dyn.key.",
                 "secret": "c2VjcmV0",
                 "algorithm": "hmac-sha256",
@@ -334,18 +334,18 @@ def test_token_and_tls_resolve_helpers(tmp_path: Path) -> None:
         entries=[
             {
                 "id": "server1-tls-cert-secret",
-                "kind": "tls",
+                "type": "tls",
                 "cert_file": str(cert),
             },
             {
                 "id": "server1-tls-secret",
-                "kind": "tls",
+                "type": "tls",
                 "key_file": str(key),
             },
         ]
     )
     tokens = InlineSecrets(
-        entries=[{"id": "tok", "kind": "token", "token": "tok-value"}]
+        entries=[{"id": "tok", "type": "token", "token": "tok-value"}]
     )
     router = SecretsRouter({"admin-tls": files, "inline-tokens": tokens})
     set_active_secrets_router(router)
@@ -406,7 +406,7 @@ def test_secret_record_put_file_backend(tmp_path: Path) -> None:
     store = FileSecrets(keys_dir=str(keys_dir))
     rec = SecretRecord(
         id="example.com-ksk",
-        kind="dnssec",
+        type="dnssec",
         zone="example.com",
         key_type="ksk",
         algorithm="ECDSAP256SHA256",
@@ -429,6 +429,6 @@ def test_inline_put_round_trip() -> None:
     """
 
     store = InlineSecrets(entries=[])
-    store.put(SecretRecord(id="t1", kind="token", token="hello"))
+    store.put(SecretRecord(id="t1", type="token", token="hello"))
     got = store.get("t1")
     assert got is not None and got.token == "hello"
