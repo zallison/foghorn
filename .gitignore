@@ -53,3 +53,4 @@ keys
 
 # Local sqlite artifacts
 *.sqlite3
+node_modules/
