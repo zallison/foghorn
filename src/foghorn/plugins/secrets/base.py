@@ -1,7 +1,7 @@
 """Abstract base for secrets backends.
 
 Brief:
-  Defines SecretRecord kinds and the SecretsStore interface used by file,
+  Defines SecretRecord types and the SecretsStore interface used by file,
   inline, MySQL, and future secret backends. Concrete stores are discovered via
   registry aliases (same pattern as cache/querylog plugins).
 
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-SECRET_KINDS = frozenset({"tls", "tsig", "token", "dnssec", "gnupg"})
+SECRET_TYPES = frozenset({"tls", "tsig", "token", "dnssec", "gnupg"})
 
 
 def secret_aliases(*aliases: str):
@@ -44,9 +44,9 @@ class SecretRecord:
 
     Inputs (fields):
       - id: Secret id within the backend.
-      - kind: tls | tsig | token | dnssec | gnupg.
+      - type: tls | tsig | token | dnssec | gnupg.
       - backend_id: Owning backend instance id (set by router when known).
-      - Kind-specific optional fields (tls PEMs, tsig name/secret, etc.).
+      - Type-specific optional fields (tls PEMs, tsig name/secret, etc.).
       - meta: Optional free-form metadata (never logged as secrets).
 
     Outputs:
@@ -54,7 +54,7 @@ class SecretRecord:
     """
 
     id: str
-    kind: str
+    type: str
     backend_id: str | None = None
     # tls
     cert_pem: bytes | None = None
@@ -151,11 +151,11 @@ class SecretsStore:
 
         raise NotImplementedError("SecretsStore.get() must be implemented")
 
-    def list(self, kind: str | None = None) -> list[SecretRecord]:
-        """Brief: List secrets, optionally filtered by kind.
+    def list(self, type: str | None = None) -> list[SecretRecord]:
+        """Brief: List secrets, optionally filtered by type.
 
         Inputs:
-          - kind: Optional kind filter (tls/tsig/token/dnssec/gnupg).
+          - type: Optional type filter (tls/tsig/token/dnssec/gnupg).
 
         Outputs:
           - list[SecretRecord] (may omit secret material for some backends).
@@ -187,7 +187,7 @@ class SecretsStore:
         Outputs:
           - NotImplementedError when reload is called.
         """
-        raise NotImplementedError("SecretsStore.re;pad() must be implemented")
+        raise NotImplementedError("SecretsStore.reload() must be implemented")
 
     def close(self) -> None:
         """Brief: Release backend resources.
@@ -205,13 +205,13 @@ class SecretsStore:
         self,
         *,
         secret_ids: Sequence[str] | None = None,
-        kind: str | None = "tsig",
+        type: str | None = "tsig",
     ) -> list[dict[str, Any]]:
         """Brief: Return TSIG key dicts from this backend.
 
         Inputs:
-          - secret_ids: Optional explicit ids; when None, list by kind.
-          - kind: Kind filter when listing (default tsig).
+          - secret_ids: Optional explicit ids; when None, list by type.
+          - type: Type filter when listing (default tsig).
 
         Outputs:
           - list of TSIG key config dicts (name/secret/algorithm/...).
@@ -224,10 +224,10 @@ class SecretsStore:
                 if rec is not None:
                     records.append(rec)
         else:
-            records = self.list(kind=kind)
+            records = self.list(type=type)
         out: list[dict[str, Any]] = []
         for rec in records:
-            if str(rec.kind).lower() != "tsig":
+            if str(rec.type).lower() != "tsig":
                 continue
             key = rec.as_tsig_key_dict()
             if key.get("name") and key.get("secret"):
@@ -256,7 +256,7 @@ class SecretsStore:
         zone_n = dns_names.normalize_name(zone)
 
         def _match(rec: SecretRecord, key_type: str) -> bool:
-            if str(rec.kind).lower() != "dnssec":
+            if str(rec.type).lower() != "dnssec":
                 return False
             if str(rec.key_type or "").lower() != key_type:
                 return False
@@ -270,7 +270,7 @@ class SecretsStore:
         if zsk_id:
             zsk = self.get(str(zsk_id))
         if ksk is None or zsk is None:
-            for rec in self.list(kind="dnssec"):
+            for rec in self.list(type="dnssec"):
                 if ksk is None and _match(rec, "ksk"):
                     ksk = rec
                 if zsk is None and _match(rec, "zsk"):

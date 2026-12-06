@@ -226,7 +226,7 @@ class MySqlSecrets(SecretsStore):
 
         (
             sid,
-            kind,
+            kind,  # DB column stays 'kind'; SecretRecord field is 'type'.
             name,
             algorithm,
             secret,
@@ -273,7 +273,7 @@ class MySqlSecrets(SecretsStore):
 
         return SecretRecord(
             id=str(sid),
-            kind=str(kind),
+            type=str(kind),
             backend_id=self.backend_id,
             name=str(name) if name is not None else None,
             algorithm=str(algorithm) if algorithm is not None else None,
@@ -337,11 +337,11 @@ class MySqlSecrets(SecretsStore):
             return None
         return self._row_to_record(row)
 
-    def list(self, kind: str | None = None) -> list[SecretRecord]:
-        """Brief: List secrets, optionally filtered by kind.
+    def list(self, type: str | None = None) -> list[SecretRecord]:
+        """Brief: List secrets, optionally filtered by type.
 
         Inputs:
-          - kind: Optional kind filter.
+          - type: Optional type filter.
 
         Outputs:
           - list[SecretRecord].
@@ -353,11 +353,11 @@ class MySqlSecrets(SecretsStore):
         )
         with self._lock:
             cur = self._conn.cursor()
-            if kind:
+            if type:
                 cur.execute(
                     f"SELECT {cols} FROM {self._table} WHERE kind = {self._placeholder} "
                     f"ORDER BY id",
-                    (str(kind).strip().lower(),),
+                    (str(type).strip().lower(),),
                 )
             else:
                 cur.execute(f"SELECT {cols} FROM {self._table} ORDER BY id")
@@ -379,7 +379,7 @@ class MySqlSecrets(SecretsStore):
         sid = str(record.id).strip()
         if not sid:
             raise ValueError("SecretRecord.id is required for put()")
-        kind = str(record.kind).strip().lower()
+        secret_type = str(record.type).strip().lower()
         now = float(time.time())
         extra_json = json.dumps(record.extra or {}) if record.extra else None
         meta_json = json.dumps(record.meta or {}) if record.meta else None
@@ -393,7 +393,7 @@ class MySqlSecrets(SecretsStore):
         )
         params = (
             sid,
-            kind,
+            secret_type,
             record.name,
             record.algorithm,
             self._blob(record.secret),

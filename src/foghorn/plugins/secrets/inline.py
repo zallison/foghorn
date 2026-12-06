@@ -118,7 +118,7 @@ class InlineSecrets(SecretsStore):
         """Brief: Parse one inline catalog entry into a SecretRecord.
 
         Inputs:
-          - entry: Mapping with id/kind and kind-specific inline fields.
+          - entry: Mapping with id/type and type-specific inline fields.
 
         Outputs:
           - None; stores into self._records.
@@ -126,18 +126,29 @@ class InlineSecrets(SecretsStore):
         Raises:
           - ValueError when file path fields are present or required inline
             material is missing.
+
+        Notes:
+          - The legacy ``kind`` key is still accepted as an alias for
+            ``type``; when both appear ``type`` wins.
         """
 
         sid = str(entry.get("id") or entry.get("name") or "").strip()
-        kind = str(entry.get("kind") or "").strip().lower()
-        if not sid or not kind:
-            logger.warning("Ignoring secrets entry missing id/kind: %r", entry)
+        secret_type = str(entry.get("type") or "").strip().lower()
+        if not secret_type and "kind" in entry:
+            secret_type = str(entry.get("kind") or "").strip().lower()
+            if secret_type:
+                logger.warning(
+                    "secrets entry %r uses deprecated 'kind'; rename it to 'type'",
+                    sid or entry.get("id") or entry.get("name"),
+                )
+        if not sid or not secret_type:
+            logger.warning("Ignoring secrets entry missing id/type: %r", entry)
             return
 
         _reject_file_fields(entry, sid=sid)
-        rec = SecretRecord(id=sid, kind=kind, backend_id=self.backend_id)
+        rec = SecretRecord(id=sid, type=secret_type, backend_id=self.backend_id)
 
-        if kind == "tls":
+        if secret_type == "tls":
             if entry.get("cert_pem"):
                 rec.cert_pem = str(entry.get("cert_pem")).encode("utf-8")
             if entry.get("key_pem"):
@@ -146,16 +157,16 @@ class InlineSecrets(SecretsStore):
                 rec.ca_pem = str(entry.get("ca_pem")).encode("utf-8")
             if rec.cert_pem is None and rec.key_pem is None and rec.ca_pem is None:
                 raise ValueError(
-                    f"inline secrets entry {sid!r} kind=tls requires "
+                    f"inline secrets entry {sid!r} type=tls requires "
                     "cert_pem and/or key_pem and/or ca_pem"
                 )
 
-        elif kind == "tsig":
+        elif secret_type == "tsig":
             rec.name = str(entry.get("name") or sid).strip() or None
             rec.algorithm = str(entry.get("algorithm") or "hmac-sha256").strip()
             if entry.get("secret") is None:
                 raise ValueError(
-                    f"inline secrets entry {sid!r} kind=tsig requires secret"
+                    f"inline secrets entry {sid!r} type=tsig requires secret"
                 )
             rec.secret = str(entry.get("secret"))
             extra: dict[str, Any] = {}
@@ -164,7 +175,7 @@ class InlineSecrets(SecretsStore):
                     extra[k] = entry[k]
             rec.extra = extra
 
-        elif kind == "token":
+        elif secret_type == "token":
             if entry.get("token") is not None:
                 rec.token = str(entry.get("token"))
             elif entry.get("value") is not None:
@@ -173,11 +184,11 @@ class InlineSecrets(SecretsStore):
                 rec.token = str(entry.get("secret"))
             else:
                 raise ValueError(
-                    f"inline secrets entry {sid!r} kind=token requires "
+                    f"inline secrets entry {sid!r} type=token requires "
                     "token, value, or secret"
                 )
 
-        elif kind == "dnssec":
+        elif secret_type == "dnssec":
             from foghorn.utils import dns_names
 
             rec.zone = dns_names.normalize_name(entry.get("zone") or "")
@@ -186,22 +197,24 @@ class InlineSecrets(SecretsStore):
             raw = entry.get("private_key_pem")
             if raw is None:
                 raise ValueError(
-                    f"inline secrets entry {sid!r} kind=dnssec requires private_key_pem"
+                    f"inline secrets entry {sid!r} type=dnssec requires private_key_pem"
                 )
             rec.private_key_pem = (
                 raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8")
             )
 
-        elif kind == "gnupg":
+        elif secret_type == "gnupg":
             # Reserved: accept and store opaque meta only.
             rec.meta = {
                 k: v
                 for k, v in entry.items()
-                if k not in {"id", "name", "kind", "comment"}
+                if k not in {"id", "name", "kind", "type", "comment"}
             }
         else:
             logger.warning(
-                "Unknown secrets kind %r for id %r; storing meta only", kind, sid
+                "Unknown secrets type %r for id %r; storing meta only",
+                secret_type,
+                sid,
             )
             rec.meta = dict(entry)
 
@@ -234,7 +247,7 @@ class InlineSecrets(SecretsStore):
             return None
         return SecretRecord(
             id=rec.id,
-            kind=rec.kind,
+            type=rec.type,
             backend_id=self.backend_id or rec.backend_id,
             cert_pem=rec.cert_pem,
             key_pem=rec.key_pem,
@@ -253,23 +266,23 @@ class InlineSecrets(SecretsStore):
             meta=dict(rec.meta or {}),
         )
 
-    def list(self, kind: str | None = None) -> list[SecretRecord]:
-        """Brief: List secrets optionally filtered by kind.
+    def list(self, type: str | None = None) -> list[SecretRecord]:
+        """Brief: List secrets optionally filtered by type.
 
         Inputs:
-          - kind: Optional kind filter.
+          - type: Optional type filter.
 
         Outputs:
           - list[SecretRecord].
         """
 
-        kind_n = str(kind).strip().lower() if kind else None
+        type_n = str(type).strip().lower() if type else None
         out: list[SecretRecord] = []
         for sid in sorted(self._records.keys()):
             rec = self.get(sid)
             if rec is None:
                 continue
-            if kind_n and str(rec.kind).lower() != kind_n:
+            if type_n and str(rec.type).lower() != type_n:
                 continue
             out.append(rec)
         return out
@@ -293,7 +306,7 @@ class InlineSecrets(SecretsStore):
 
         self._records[sid] = SecretRecord(
             id=sid,
-            kind=str(record.kind).strip().lower(),
+            type=str(record.type).strip().lower(),
             backend_id=self.backend_id,
             cert_pem=record.cert_pem,
             key_pem=record.key_pem,

@@ -271,13 +271,13 @@ class SecretsRouter:
     def list(
         self,
         *,
-        kind: str | None = None,
+        type: str | None = None,
         backend: str | None = None,
     ) -> list[SecretRecord]:
         """Brief: List secrets across one or all backends.
 
         Inputs:
-          - kind: Optional kind filter.
+          - type: Optional type filter.
           - backend: Optional single backend id.
 
         Outputs:
@@ -289,12 +289,12 @@ class SecretsRouter:
             store = self._backends.get(str(backend).strip())
             if store is None:
                 return []
-            for rec in store.list(kind=kind):
+            for rec in store.list(type=type):
                 rec.backend_id = store.backend_id
                 out.append(rec)
             return out
         for bid, store in self._backends.items():
-            for rec in store.list(kind=kind):
+            for rec in store.list(type=type):
                 rec.backend_id = bid
                 out.append(rec)
         return out
@@ -306,7 +306,6 @@ class SecretsRouter:
           - source: Mapping selecting backend and secret keys:
               * backend or id: secrets backend instance id (required)
               * key / keys: secret lookup key(s) within that backend
-              * kind: optional filter when listing all tsig in the backend
 
         Outputs:
           - list of TSIG key config dicts.
@@ -345,7 +344,6 @@ class SecretsRouter:
                 secret_keys.extend(str(x).strip() for x in raw_ids if str(x).strip())
 
         secret_keys = [k for k in secret_keys if k]
-        kind = str(source.get("kind") or "tsig").strip().lower() or "tsig"
 
         if not backend_id_s:
             logger.warning(
@@ -358,10 +356,7 @@ class SecretsRouter:
         if store is None:
             logger.warning("TSIG key source secrets backend %r not found", backend_id_s)
             return []
-        return store.get_tsig_keys(
-            secret_ids=secret_keys or None,
-            kind=None if secret_keys else kind,
-        )
+        return store.get_tsig_keys(secret_ids=secret_keys or None)
 
     def get_dnssec_keys(
         self,

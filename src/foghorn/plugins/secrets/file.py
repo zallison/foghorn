@@ -193,7 +193,7 @@ class FileSecrets(SecretsStore):
         """Brief: Parse one path-backed catalog entry into a SecretRecord.
 
         Inputs:
-          - entry: Mapping with id/kind and kind-specific path fields.
+          - entry: Mapping with id/type and type-specific path fields.
 
         Outputs:
           - None; stores into self._records.
@@ -201,18 +201,29 @@ class FileSecrets(SecretsStore):
         Raises:
           - ValueError when inline value fields are present or required
             path material is missing/unreadable.
+
+        Notes:
+          - The legacy ``kind`` key is still accepted as an alias for
+            ``type``; when both appear ``type`` wins.
         """
 
         sid = str(entry.get("id") or entry.get("name") or "").strip()
-        kind = str(entry.get("kind") or "").strip().lower()
-        if not sid or not kind:
-            logger.warning("Ignoring secrets entry missing id/kind: %r", entry)
+        secret_type = str(entry.get("type") or "").strip().lower()
+        if not secret_type and "kind" in entry:
+            secret_type = str(entry.get("kind") or "").strip().lower()
+            if secret_type:
+                logger.warning(
+                    "secrets entry %r uses deprecated 'kind'; rename it to 'type'",
+                    sid or entry.get("id") or entry.get("name"),
+                )
+        if not sid or not secret_type:
+            logger.warning("Ignoring secrets entry missing id/type: %r", entry)
             return
 
         _reject_inline_fields(entry, sid=sid)
-        rec = SecretRecord(id=sid, kind=kind, backend_id=self.backend_id)
+        rec = SecretRecord(id=sid, type=secret_type, backend_id=self.backend_id)
 
-        if kind == "tls":
+        if secret_type == "tls":
             cert_path = _resolve_path(
                 entry.get("cert_file") or entry.get("cert"), base=self._base
             )
@@ -233,17 +244,17 @@ class FileSecrets(SecretsStore):
                 rec.ca_path = str(ca_path)
             if rec.cert_pem is None and rec.key_pem is None and rec.ca_pem is None:
                 raise ValueError(
-                    f"file secrets entry {sid!r} kind=tls requires readable "
+                    f"file secrets entry {sid!r} type=tls requires readable "
                     "cert_file and/or key_file and/or ca_file"
                 )
 
-        elif kind == "tsig":
+        elif secret_type == "tsig":
             rec.name = str(entry.get("name") or sid).strip() or None
             rec.algorithm = str(entry.get("algorithm") or "hmac-sha256").strip()
             secret_file = _resolve_path(entry.get("secret_file"), base=self._base)
             if not secret_file or not secret_file.is_file():
                 raise ValueError(
-                    f"file secrets entry {sid!r} kind=tsig requires readable secret_file"
+                    f"file secrets entry {sid!r} type=tsig requires readable secret_file"
                 )
             rec.secret = _read_text(secret_file)
             extra: dict[str, Any] = {}
@@ -252,7 +263,7 @@ class FileSecrets(SecretsStore):
                     extra[k] = entry[k]
             rec.extra = extra
 
-        elif kind == "token":
+        elif secret_type == "token":
             value_file = _resolve_path(
                 entry.get("value_file")
                 or entry.get("token_file")
@@ -261,12 +272,12 @@ class FileSecrets(SecretsStore):
             )
             if not value_file or not value_file.is_file():
                 raise ValueError(
-                    f"file secrets entry {sid!r} kind=token requires readable "
+                    f"file secrets entry {sid!r} type=token requires readable "
                     "value_file (or token_file/secret_file)"
                 )
             rec.token = _read_text(value_file)
 
-        elif kind == "dnssec":
+        elif secret_type == "dnssec":
             from foghorn.utils import dns_names
 
             rec.zone = dns_names.normalize_name(entry.get("zone") or "")
@@ -278,21 +289,23 @@ class FileSecrets(SecretsStore):
             )
             if not key_file or not key_file.is_file():
                 raise ValueError(
-                    f"file secrets entry {sid!r} kind=dnssec requires readable "
+                    f"file secrets entry {sid!r} type=dnssec requires readable "
                     "key_file (or private_key_file)"
                 )
             rec.private_key_pem = _read_bytes(key_file)
 
-        elif kind == "gnupg":
+        elif secret_type == "gnupg":
             # Reserved: accept and store opaque meta only (no secret blobs).
             rec.meta = {
                 k: v
                 for k, v in entry.items()
-                if k not in {"id", "name", "kind", "comment"}
+                if k not in {"id", "name", "kind", "type", "comment"}
             }
         else:
             logger.warning(
-                "Unknown secrets kind %r for id %r; storing meta only", kind, sid
+                "Unknown secrets type %r for id %r; storing meta only",
+                secret_type,
+                sid,
             )
             rec.meta = dict(entry)
 
@@ -360,7 +373,7 @@ class FileSecrets(SecretsStore):
                 continue
             self._records[sid] = SecretRecord(
                 id=sid,
-                kind="dnssec",
+                type="dnssec",
                 backend_id=self.backend_id,
                 zone=zone_n,
                 key_type=key_type,
@@ -399,7 +412,7 @@ class FileSecrets(SecretsStore):
         # Return a shallow copy so callers can set backend_id safely.
         return SecretRecord(
             id=rec.id,
-            kind=rec.kind,
+            type=rec.type,
             backend_id=self.backend_id or rec.backend_id,
             cert_pem=rec.cert_pem,
             key_pem=rec.key_pem,
@@ -418,23 +431,23 @@ class FileSecrets(SecretsStore):
             meta=dict(rec.meta or {}),
         )
 
-    def list(self, kind: str | None = None) -> list[SecretRecord]:
-        """Brief: List secrets optionally filtered by kind.
+    def list(self, type: str | None = None) -> list[SecretRecord]:
+        """Brief: List secrets optionally filtered by type.
 
         Inputs:
-          - kind: Optional kind filter.
+          - type: Optional type filter.
 
         Outputs:
           - list[SecretRecord].
         """
 
-        kind_n = str(kind).strip().lower() if kind else None
+        type_n = str(type).strip().lower() if type else None
         out: list[SecretRecord] = []
         for sid in sorted(self._records.keys()):
             rec = self.get(sid)
             if rec is None:
                 continue
-            if kind_n and str(rec.kind).lower() != kind_n:
+            if type_n and str(rec.type).lower() != type_n:
                 continue
             out.append(rec)
         return out
@@ -461,7 +474,7 @@ class FileSecrets(SecretsStore):
 
         stored = SecretRecord(
             id=sid,
-            kind=str(record.kind).strip().lower(),
+            type=str(record.type).strip().lower(),
             backend_id=self.backend_id,
             cert_pem=record.cert_pem,
             key_pem=record.key_pem,
@@ -479,7 +492,7 @@ class FileSecrets(SecretsStore):
         self._records[sid] = stored
 
         if (
-            stored.kind == "dnssec"
+            stored.type == "dnssec"
             and self._keys_dir is not None
             and stored.private_key_pem
             and stored.zone

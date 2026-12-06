@@ -602,7 +602,7 @@ def _persist_dnssec_to_secrets(
 
     rec = SecretRecord(
         id=sid,
-        kind="dnssec",
+        type="dnssec",
         zone=zone_n,
         key_type=key_type,
         algorithm=algorithm,

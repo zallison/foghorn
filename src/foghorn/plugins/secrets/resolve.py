@@ -151,8 +151,8 @@ def resolve_tls_material(
     except Exception as exc:
         logger.warning("Failed resolving TLS secret ref: %s", exc)
         return None
-    if rec is None or str(rec.kind).lower() not in {"tls", "certificate", "cert"}:
-        # Still allow kind-agnostic PEM fields.
+    if rec is None or str(rec.type).lower() not in {"tls", "certificate", "cert"}:
+        # Still allow type-agnostic PEM fields.
         if rec is None:
             return None
     field_l = str(field or "cert").strip().lower()

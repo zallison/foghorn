@@ -9,7 +9,7 @@ Outputs:
 
 from __future__ import annotations
 
-from .base import SECRET_KINDS, SecretRecord, SecretsStore, secret_aliases
+from .base import SECRET_TYPES, SecretRecord, SecretsStore, secret_aliases
 from .registry import discover_secrets_backends, get_secrets_backend_class
 from .router import (
     SecretsRouter,
@@ -19,7 +19,7 @@ from .router import (
 )
 
 __all__ = [
-    "SECRET_KINDS",
+    "SECRET_TYPES",
     "SecretRecord",
     "SecretsStore",
     "SecretsRouter",

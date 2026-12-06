@@ -384,7 +384,7 @@ class TrustAnchorEntry(StrictModel):
     zone: str = Field(default=".", description="Zone apex for this trust anchor.")
     type: Literal["dnskey", "ds", "key"] | None = Field(
         default=None,
-        description="Anchor kind; inferred from public_key vs digest when omitted.",
+        description="Anchor type; inferred from public_key vs digest when omitted.",
     )
     # DNSKEY fields
     flags: int | None = Field(
