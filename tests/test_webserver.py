@@ -3791,6 +3791,106 @@ def test_start_webserver_refuses_public_host_without_auth(monkeypatch, caplog) -
     )
 
 
+def test_start_webserver_accepts_basic_auth_password_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Brief: password_secret counts as configured basic auth on public binds.
+
+    Inputs:
+      - Public host, enable_api=true, mode=basic with username + password_secret
+        resolved via secrets router.
+
+    Outputs:
+      - start_webserver returns a live handle (does not fail closed).
+    """
+
+    import sys
+    import types
+
+    from foghorn.plugins.secrets.base import SecretRecord, SecretsStore
+    from foghorn.plugins.secrets.router import (
+        SecretsRouter,
+        set_active_secrets_router,
+    )
+
+    class _StubStore(SecretsStore):
+        def __init__(self, password: str) -> None:
+            super().__init__()
+            self._password = password
+
+        def validate_connection(self) -> bool:
+            return True
+
+        def get(self, secret_id: str) -> SecretRecord | None:
+            if secret_id != "admin-password":
+                return None
+            return SecretRecord(
+                id=secret_id,
+                type="token",
+                backend_id="inline",
+                token=self._password,
+            )
+
+        def list(self, type: str | None = None) -> list[SecretRecord]:
+            rec = self.get("admin-password")
+            return [rec] if rec is not None else []
+
+    router = SecretsRouter({"inline": _StubStore("s3cret-from-backend")})
+    set_active_secrets_router(router)
+    monkeypatch.setattr(
+        "foghorn.plugins.secrets.resolve.get_active_secrets_router",
+        lambda: router,
+    )
+
+    class DummyConfig:
+        def __init__(self, app, host, port, log_level, **kwargs):
+            self.app = app
+            self.host = host
+            self.port = port
+            self.log_level = log_level
+
+    class DummyServer:
+        def __init__(self, config):
+            self.config = config
+
+        def run(self) -> None:
+            return None
+
+    monkeypatch.setitem(
+        sys.modules,
+        "uvicorn",
+        types.SimpleNamespace(Config=DummyConfig, Server=DummyServer),
+    )
+
+    try:
+        # Non-loopback bind so fail-closed auth checks run.
+        public_host = "0.0.0.0"
+        cfg = {
+            "server": {
+                "http": {
+                    "enabled": True,
+                    "host": public_host,
+                    "port": 0,
+                    "enable_api": True,
+                    "auth": {
+                        "mode": "basic",
+                        "username": "admin",
+                        "password_secret": {
+                            "id": "inline",
+                            "key": "admin-password",
+                        },
+                    },
+                }
+            }
+        }
+        handle = start_webserver(stats=None, config=cfg, log_buffer=RingBuffer())
+        assert isinstance(handle, WebServerHandle)
+        auth = cfg["server"]["http"]["auth"]
+        assert auth.get("password") == "s3cret-from-backend"
+    finally:
+        set_active_secrets_router(None)
+
+
 def test_start_webserver_warns_when_enable_admin_without_enable_api(
     monkeypatch, caplog
 ) -> None:
