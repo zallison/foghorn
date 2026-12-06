@@ -26,7 +26,11 @@ from ...stats import StatsCollector
 from .admin_state import AdminRuntimeState
 from .api_request_audit import ApiRequestAuditLogger
 from .config_helpers import _get_web_cfg
-from .http_helpers import ensure_web_auth_token, validate_web_auth_config
+from .http_helpers import (
+    ensure_web_auth_basic_password,
+    ensure_web_auth_token,
+    validate_web_auth_config,
+)
 from .logging_utils import RingBuffer
 from .runtime import RuntimeState
 from .threaded_handlers import _ThreadedAdminRequestHandler
@@ -460,8 +464,10 @@ def start_webserver(
         raise
 
     # When auth.mode=token and token is missing, generate a temporary token and
-    # log it so operators can still access the admin API.
+    # log it so operators can still access the admin API. For mode=basic, resolve
+    # password_secret into password before the fail-closed bind checks.
     ensure_web_auth_token(web_cfg)
+    ensure_web_auth_basic_password(web_cfg)
 
     # Warn when the API is enabled without effective authentication.
     auth_cfg = web_cfg.get("auth") or {}
@@ -472,7 +478,9 @@ def start_webserver(
     api_enabled = bool(web_cfg.get("enable_api", False))
     admin_enabled = bool(web_cfg.get("enable_admin", False))
     basic_username = str(auth_cfg.get("username") or "").strip()
-    basic_password = str(auth_cfg.get("password") or "")
+    # After ensure_web_auth_basic_password, password is set when password_secret
+    # resolved; unresolved refs fail closed as missing credentials.
+    basic_password = str(auth_cfg.get("password") or "").strip()
     api_auth_missing = (
         auth_mode in {"", "none"}
         or (auth_mode == "token" and not str(auth_token or "").strip())
