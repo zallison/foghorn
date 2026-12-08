@@ -169,6 +169,124 @@ def set_runtime_snapshot():
     return _set
 
 
+def _close_tracked_plugin(plugin: object) -> None:
+    """Brief: Best-effort close() for a plugin that may own background watchers.
+
+    Inputs:
+      - plugin: Plugin instance previously registered by the watchdog fixture.
+
+    Outputs:
+      - None
+    """
+    close_fn = getattr(plugin, "close", None)
+    if not callable(close_fn):
+        return
+    try:
+        close_fn()
+    except Exception:  # pragma: no cover - teardown must not fail the suite
+        pass
+
+
+@pytest.fixture(autouse=True)
+def close_plugin_watchdogs_after_tests(monkeypatch):
+    """Brief: Close ZoneRecords/EtcHosts background watchers after each test.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture used to wrap setup/start helpers.
+
+    Outputs:
+      - None
+
+    Notes:
+      - Many unit tests call ``setup()`` without ``close()``. Default
+        ``watchdog_poll_interval_seconds`` / observer threads then keep running
+        after tmp paths and logging streams are torn down, producing
+        ``ValueError: I/O operation on closed file`` noise.
+      - This fixture tracks plugins that start file watchers, pollers, or AXFR
+        pollers and invokes ``close()`` during teardown.
+      - Defined before ``enforce_test_timeout`` so the per-test alarm is cleared
+        before thread joins run during teardown.
+    """
+    tracked: list[object] = []
+
+    def _track(plugin: object) -> None:
+        if plugin is None:
+            return
+        if plugin not in tracked:
+            tracked.append(plugin)
+
+    def _wrap_instance_setup(orig_setup):
+        def setup(self, *args, **kwargs):
+            result = orig_setup(self, *args, **kwargs)
+            _track(self)
+            return result
+
+        return setup
+
+    def _wrap_plugin_arg(orig_fn):
+        def wrapped(plugin, *args, **kwargs):
+            _track(plugin)
+            return orig_fn(plugin, *args, **kwargs)
+
+        return wrapped
+
+    # ZoneRecords.setup starts watchdog + optional poll/AXFR threads.
+    try:
+        from foghorn.plugins.resolve.zone_records import ZoneRecords
+
+        monkeypatch.setattr(
+            ZoneRecords, "setup", _wrap_instance_setup(ZoneRecords.setup), raising=True
+        )
+    except Exception:  # pragma: no cover - import/environment edge
+        pass
+
+    # EtcHosts.setup starts watchdog + optional poll threads.
+    try:
+        from foghorn.plugins.resolve.etc_hosts import EtcHosts
+
+        monkeypatch.setattr(
+            EtcHosts, "setup", _wrap_instance_setup(EtcHosts.setup), raising=True
+        )
+    except Exception:  # pragma: no cover - import/environment edge
+        pass
+
+    # Direct start_* calls (unit tests that bypass setup defaults).
+    try:
+        from foghorn.plugins.resolve.zone_records import watchdog as zone_watchdog
+
+        monkeypatch.setattr(
+            zone_watchdog,
+            "start_watchdog",
+            _wrap_plugin_arg(zone_watchdog.start_watchdog),
+            raising=True,
+        )
+        monkeypatch.setattr(
+            zone_watchdog,
+            "start_polling",
+            _wrap_plugin_arg(zone_watchdog.start_polling),
+            raising=True,
+        )
+    except Exception:  # pragma: no cover - import/environment edge
+        pass
+
+    try:
+        from foghorn.plugins.resolve.zone_records import axfr_polling
+
+        monkeypatch.setattr(
+            axfr_polling,
+            "start_axfr_polling",
+            _wrap_plugin_arg(axfr_polling.start_axfr_polling),
+            raising=True,
+        )
+    except Exception:  # pragma: no cover - import/environment edge
+        pass
+
+    yield
+
+    for plugin in reversed(tracked):
+        _close_tracked_plugin(plugin)
+
+
 @pytest.fixture(autouse=True)
 def enforce_test_timeout():
     """
