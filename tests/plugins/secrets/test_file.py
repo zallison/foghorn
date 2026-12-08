@@ -96,7 +96,7 @@ def test_reject_inline_fields_helper_and_entry():
     _reject_inline_fields({"secret": None}, sid="s")
 
     with pytest.raises(ValueError, match="has inline fields"):
-        FileSecrets(entries=[{"id": "s", "kind": "token", "token": "inline"}])
+        FileSecrets(entries=[{"id": "s", "type": "token", "token": "inline"}])
 
 
 def test_file_ignores_non_list_entries_and_non_dicts():
@@ -111,25 +111,25 @@ def test_file_ignores_non_list_entries_and_non_dicts():
     for entries in (None, {"id": "s"}, "cert.pem"):
         assert FileSecrets(entries=entries).list() == []
 
-    store = FileSecrets(entries=[None, 42, {"id": "s1", "kind": "gnupg"}])
+    store = FileSecrets(entries=[None, 42, {"id": "s1", "type": "gnupg"}])
     assert [rec.id for rec in store.list()] == ["s1"]
 
 
-def test_file_entry_missing_id_or_kind_ignored(caplog):
-    """Brief: Entries without id or kind are warned and ignored.
+def test_file_entry_missing_id_or_type_ignored(caplog):
+    """Brief: Entries without id or type are warned and ignored.
 
     Inputs:
-      - Entries lacking id/name, lacking kind, and with a blank id, plus one
+      - Entries lacking id/name, lacking type, and with a blank id, plus one
         name-fallback gnupg entry.
     Outputs:
       - Warning log; only the name-fallback entry is stored.
     """
 
     entries = [
-        {"kind": "token", "value_file": "/nonexistent"},
+        {"type": "token", "value_file": "/nonexistent"},
         {"id": "s2", "value_file": "/nonexistent"},
-        {"id": "  ", "kind": "token", "value_file": "/nonexistent"},
-        {"name": "from-name", "kind": "gnupg"},
+        {"id": "  ", "type": "token", "value_file": "/nonexistent"},
+        {"name": "from-name", "type": "gnupg"},
     ]
     with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
         store = FileSecrets(entries=entries)
@@ -137,26 +137,30 @@ def test_file_entry_missing_id_or_kind_ignored(caplog):
     assert [rec.id for rec in store.list()] == ["from-name"]
 
 
-def test_file_entry_type_normalized_and_kind_alias_deprecated(caplog):
-    """Brief: type is trimmed/lowercased; legacy 'kind' still works with a warning.
+def test_file_entry_type_normalized_and_legacy_kind(caplog):
+    """Brief: type is trimmed/lowercased; legacy kind accepted; type wins.
 
     Inputs:
-      - An entry with padded mixed-case kind, and one carrying both keys where
-        'type' must win over 'kind'.
+      - Padded mixed-case type; kind-only entry; conflicting kind+type.
     Outputs:
-      - Records store the normalized type; deprecation warning for kind-only.
+      - Normalized types; deprecation warning for kind-only; type beats kind.
     """
 
-    entries = [
-        {"id": "old", "kind": " GNUPG "},
-        {"id": "both", "kind": "mystery", "type": "gnupg"},
-    ]
     with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
-        store = FileSecrets(entries=entries)
+        store = FileSecrets(
+            entries=[
+                {"id": "old", "type": " GNUPG "},
+                {"id": "kind-only", "kind": "gnupg"},
+                {"id": "both", "type": "gnupg", "kind": "token"},
+            ]
+        )
+    assert "uses deprecated 'kind'" in caplog.text
     assert store.get("old").type == "gnupg"
+    assert store.get("kind-only").type == "gnupg"
     both = store.get("both")
     assert both.type == "gnupg"
-    assert "uses deprecated 'kind'" in caplog.text
+    # kind/type/id are stripped from gnupg meta
+    assert both.meta == {}
 
 
 def test_file_root_base_dir_resolution(tmp_path):
@@ -175,19 +179,19 @@ def test_file_root_base_dir_resolution(tmp_path):
     store = FileSecrets(
         root=str(root),
         base_dir=str(tmp_path),
-        entries=[{"id": "t", "kind": "tls", "cert_file": "cert.pem"}],
+        entries=[{"id": "t", "type": "tls", "cert_file": "cert.pem"}],
     )
     assert store.get("t").cert_pem == b"CERT"
 
     store = FileSecrets(
         base_dir=str(tmp_path),
-        entries=[{"id": "t", "kind": "tls", "cert_file": "other.pem"}],
+        entries=[{"id": "t", "type": "tls", "cert_file": "other.pem"}],
     )
     assert store.get("t").cert_pem == b"OTHER"
 
     store = FileSecrets(
         root="",
-        entries=[{"id": "t", "kind": "tls", "cert_file": str(root / "cert.pem")}],
+        entries=[{"id": "t", "type": "tls", "cert_file": str(root / "cert.pem")}],
     )
     assert store.get("t").cert_pem == b"CERT"
 
@@ -227,7 +231,7 @@ def test_file_tls_reads_pems_paths_and_aliases(tmp_path):
         entries=[
             {
                 "id": "t",
-                "kind": "tls",
+                "type": "tls",
                 "cert": str(cert),
                 "key_file": str(key),
                 "ca_file": str(ca),
@@ -257,7 +261,7 @@ def test_file_tls_missing_material_raises(tmp_path):
             entries=[
                 {
                     "id": "t",
-                    "kind": "tls",
+                    "type": "tls",
                     "cert_file": str(tmp_path / "nope.pem"),
                 }
             ]
@@ -274,7 +278,7 @@ def test_file_tls_empty_file_accepted(tmp_path):
     """
 
     cert = _write(tmp_path / "empty.pem", b"")
-    store = FileSecrets(entries=[{"id": "t", "kind": "tls", "cert_file": str(cert)}])
+    store = FileSecrets(entries=[{"id": "t", "type": "tls", "cert_file": str(cert)}])
     assert store.get("t").cert_pem == b""
 
 
@@ -292,7 +296,7 @@ def test_file_tsig_reads_stripped_secret_and_extras(tmp_path):
         entries=[
             {
                 "id": "k",
-                "kind": "tsig",
+                "type": "tsig",
                 "secret_file": str(sec),
                 "algorithm": "hmac-md5",
                 "allow_names": ["a.example"],
@@ -316,8 +320,8 @@ def test_file_tsig_missing_secret_file_raises(tmp_path):
     """
 
     for entry in (
-        {"id": "k", "kind": "tsig"},
-        {"id": "k", "kind": "tsig", "secret_file": str(tmp_path / "gone")},
+        {"id": "k", "type": "tsig"},
+        {"id": "k", "type": "tsig", "secret_file": str(tmp_path / "gone")},
     ):
         with pytest.raises(ValueError, match="type=tsig requires readable secret_file"):
             FileSecrets(entries=[entry])
@@ -339,13 +343,13 @@ def test_file_token_field_precedence(tmp_path):
         entries=[
             {
                 "id": "a",
-                "kind": "token",
+                "type": "token",
                 "value_file": str(v),
                 "token_file": str(t),
                 "secret_file": str(s),
             },
-            {"id": "b", "kind": "token", "token_file": str(t), "secret_file": str(s)},
-            {"id": "c", "kind": "token", "secret_file": str(s)},
+            {"id": "b", "type": "token", "token_file": str(t), "secret_file": str(s)},
+            {"id": "c", "type": "token", "secret_file": str(s)},
         ]
     )
     assert store.get("a").token == "V"
@@ -363,10 +367,10 @@ def test_file_token_missing_and_empty(tmp_path):
     """
 
     with pytest.raises(ValueError, match="type=token requires readable"):
-        FileSecrets(entries=[{"id": "a", "kind": "token"}])
+        FileSecrets(entries=[{"id": "a", "type": "token"}])
 
     v = _write(tmp_path / "v", b"")
-    store = FileSecrets(entries=[{"id": "b", "kind": "token", "value_file": str(v)}])
+    store = FileSecrets(entries=[{"id": "b", "type": "token", "value_file": str(v)}])
     assert store.get("b").token == ""
 
 
@@ -384,7 +388,7 @@ def test_file_dnssec_reads_key_and_normalizes(tmp_path):
         entries=[
             {
                 "id": "z",
-                "kind": "dnssec",
+                "type": "dnssec",
                 "zone": "Example.COM.",
                 "key_type": " ZSK ",
                 "key_file": str(k),
@@ -408,10 +412,10 @@ def test_file_dnssec_missing_key_raises(tmp_path):
     """
 
     for entry in (
-        {"id": "z", "kind": "dnssec"},
+        {"id": "z", "type": "dnssec"},
         {
             "id": "z",
-            "kind": "dnssec",
+            "type": "dnssec",
             "private_key_file": str(tmp_path / "gone.key"),
         },
     ):
@@ -430,7 +434,7 @@ def test_file_gnupg_meta_only_and_unknown_type(caplog):
 
     store = FileSecrets(
         entries=[
-            {"id": "g", "kind": "gnupg", "comment": "c", "keyserver": "ks"},
+            {"id": "g", "type": "gnupg", "comment": "c", "keyserver": "ks"},
             {"id": "u", "type": "mystery", "foo": "bar"},
         ]
     )
@@ -508,7 +512,7 @@ def test_file_keys_dir_duplicate_sid_entry_wins(tmp_path):
     _write(keys / "domainkey_dup_org.ksk.key", b"KEYSDIR")
     store = FileSecrets(
         keys_dir=str(keys),
-        entries=[{"id": "dup.org-ksk", "kind": "gnupg"}],
+        entries=[{"id": "dup.org-ksk", "type": "gnupg"}],
     )
     rec = store.get("dup.org-ksk")
     assert rec.type == "gnupg"
@@ -557,7 +561,7 @@ def test_file_get_strips_id_and_returns_copy(tmp_path):
     """
 
     v = _write(tmp_path / "v", b"")
-    store = FileSecrets(entries=[{"id": "s1", "kind": "token", "value_file": str(v)}])
+    store = FileSecrets(entries=[{"id": "s1", "type": "token", "value_file": str(v)}])
     store.backend_id = "backend-1"
 
     rec = store.get("  s1  ")
@@ -580,9 +584,9 @@ def test_file_list_sorted_and_type_filtered(tmp_path):
     v = _write(tmp_path / "v", b"tok")
     store = FileSecrets(
         entries=[
-            {"id": "b", "kind": "tsig", "secret_file": str(v)},
-            {"id": "a", "kind": "token", "value_file": str(v)},
-            {"id": "c", "kind": "gnupg"},
+            {"id": "b", "type": "tsig", "secret_file": str(v)},
+            {"id": "a", "type": "token", "value_file": str(v)},
+            {"id": "c", "type": "gnupg"},
         ]
     )
     assert [r.id for r in store.list()] == ["a", "b", "c"]
@@ -708,7 +712,7 @@ def test_file_reload_rebuilds_entries_and_keys_dir(tmp_path):
     store = FileSecrets(
         root=str(root),
         keys_dir=str(keys),
-        entries=[{"id": "t", "kind": "tls", "cert_file": "cert.pem"}],
+        entries=[{"id": "t", "type": "tls", "cert_file": "cert.pem"}],
     )
     assert store.get("t") is not None
     assert store.get("r.org-ksk") is not None
