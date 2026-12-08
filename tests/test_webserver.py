@@ -3797,50 +3797,15 @@ def test_start_webserver_accepts_basic_auth_password_secret(
     """Brief: password_secret counts as configured basic auth on public binds.
 
     Inputs:
-      - Public host, enable_api=true, mode=basic with username + password_secret
-        resolved via secrets router.
+      - Public host, enable_api=true, mode=basic with username + password_secret.
 
     Outputs:
       - start_webserver returns a live handle (does not fail closed).
+      - auth.password is not materialized at startup; password_secret remains.
     """
 
     import sys
     import types
-
-    from foghorn.plugins.secrets.base import SecretRecord, SecretsStore
-    from foghorn.plugins.secrets.router import (
-        SecretsRouter,
-        set_active_secrets_router,
-    )
-
-    class _StubStore(SecretsStore):
-        def __init__(self, password: str) -> None:
-            super().__init__()
-            self._password = password
-
-        def validate_connection(self) -> bool:
-            return True
-
-        def get(self, secret_id: str) -> SecretRecord | None:
-            if secret_id != "admin-password":
-                return None
-            return SecretRecord(
-                id=secret_id,
-                type="token",
-                backend_id="inline",
-                token=self._password,
-            )
-
-        def list(self, type: str | None = None) -> list[SecretRecord]:
-            rec = self.get("admin-password")
-            return [rec] if rec is not None else []
-
-    router = SecretsRouter({"inline": _StubStore("s3cret-from-backend")})
-    set_active_secrets_router(router)
-    monkeypatch.setattr(
-        "foghorn.plugins.secrets.resolve.get_active_secrets_router",
-        lambda: router,
-    )
 
     class DummyConfig:
         def __init__(self, app, host, port, log_level, **kwargs):
@@ -3862,33 +3827,79 @@ def test_start_webserver_accepts_basic_auth_password_secret(
         types.SimpleNamespace(Config=DummyConfig, Server=DummyServer),
     )
 
-    try:
-        # Non-loopback bind so fail-closed auth checks run.
-        public_host = "0.0.0.0"
-        cfg = {
-            "server": {
-                "http": {
-                    "enabled": True,
-                    "host": public_host,
-                    "port": 0,
-                    "enable_api": True,
-                    "auth": {
-                        "mode": "basic",
-                        "username": "admin",
-                        "password_secret": {
-                            "id": "inline",
-                            "key": "admin-password",
-                        },
+    # Non-loopback bind so fail-closed auth checks run.
+    public_host = "0.0.0.0"
+    cfg = {
+        "server": {
+            "http": {
+                "enabled": True,
+                "host": public_host,
+                "port": 0,
+                "enable_api": True,
+                "auth": {
+                    "mode": "basic",
+                    "username": "admin",
+                    "password_secret": {
+                        "id": "inline",
+                        "key": "admin-password",
                     },
-                }
+                },
             }
         }
-        handle = start_webserver(stats=None, config=cfg, log_buffer=RingBuffer())
-        assert isinstance(handle, WebServerHandle)
-        auth = cfg["server"]["http"]["auth"]
-        assert auth.get("password") == "s3cret-from-backend"
-    finally:
-        set_active_secrets_router(None)
+    }
+    handle = start_webserver(stats=None, config=cfg, log_buffer=RingBuffer())
+    assert isinstance(handle, WebServerHandle)
+    auth = cfg["server"]["http"]["auth"]
+    assert auth.get("password") in (None, "")
+    assert auth.get("password_secret") == {
+        "id": "inline",
+        "key": "admin-password",
+    }
+
+
+def test_basic_auth_credentials_configured_accepts_password_secret() -> None:
+    """Brief: basic_auth_credentials_configured accepts password_secret refs.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - Asserts username+password_secret / mapping password count as configured;
+        blank password alone does not.
+    """
+
+    from foghorn.servers.webserver.http_helpers import (
+        basic_auth_credentials_configured,
+    )
+
+    assert basic_auth_credentials_configured(None) is False
+    assert basic_auth_credentials_configured({"username": "admin"}) is False
+    assert (
+        basic_auth_credentials_configured({"username": "admin", "password": "   "})
+        is False
+    )
+    assert (
+        basic_auth_credentials_configured({"username": "admin", "password": "s3cret"})
+        is True
+    )
+    assert (
+        basic_auth_credentials_configured(
+            {
+                "username": "admin",
+                "password_secret": {"id": "inline", "key": "admin-password"},
+            }
+        )
+        is True
+    )
+    assert (
+        basic_auth_credentials_configured(
+            {
+                "username": "admin",
+                "password": {"id": "inline", "key": "admin-password"},
+            }
+        )
+        is True
+    )
 
 
 def test_start_webserver_warns_when_enable_admin_without_enable_api(

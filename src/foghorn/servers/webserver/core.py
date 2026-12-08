@@ -70,7 +70,6 @@ from .config_helpers import (
 from .http_helpers import (
     _build_auth_dependency,
     _json_safe,
-    ensure_web_auth_basic_password,
     ensure_web_auth_token,
     resolve_www_root,
     validate_web_auth_config,
@@ -320,9 +319,7 @@ def create_app(
     validate_web_auth_config(web_cfg)
 
     # When auth.mode=token and no token is configured, generate one and log it.
-    # When mode=basic, resolve password_secret into password for handlers.
     ensure_web_auth_token(web_cfg)
-    ensure_web_auth_basic_password(web_cfg)
 
     auth_dep = _build_auth_dependency(web_cfg)
     admin_auth_dep = _build_auth_dependency(web_cfg, default_mode="token")

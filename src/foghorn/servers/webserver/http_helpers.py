@@ -103,6 +103,39 @@ def resolve_www_root(config: dict[str, Any] | None = None) -> str:
 _AUTO_TOKEN_ALPHABET = string.ascii_letters + string.digits
 
 
+def basic_auth_credentials_configured(auth_cfg: dict[str, Any] | None) -> bool:
+    """Brief: Return True when Basic auth has a username and password material.
+
+    Inputs:
+      - auth_cfg: ``server.http.auth`` mapping (or None).
+
+    Outputs:
+      - bool: True when a non-empty username is set and at least one of:
+          - non-blank string ``password``
+          - mapping-form ``password`` (secret reference)
+          - non-None ``password_secret``
+
+    Notes:
+      - Used by startup fail-closed / warning checks. Does not resolve secrets;
+        request handlers resolve ``password_secret`` at auth time.
+    """
+
+    if not isinstance(auth_cfg, dict):
+        return False
+    username = str(auth_cfg.get("username") or "").strip()
+    if not username:
+        return False
+
+    password = auth_cfg.get("password")
+    if isinstance(password, str) and password.strip():
+        return True
+    if isinstance(password, dict) and password:
+        return True
+    if auth_cfg.get("password_secret") is not None:
+        return True
+    return False
+
+
 def ensure_web_auth_token(
     web_cfg: dict[str, Any] | None,
     *,
@@ -168,61 +201,6 @@ def ensure_web_auth_token(
         f"generated a temporary token (store this securely): {generated}"
     )
     return generated
-
-
-def ensure_web_auth_basic_password(
-    web_cfg: dict[str, Any] | None,
-) -> str | None:
-    """Brief: Ensure server.http.auth.password exists when auth.mode is basic.
-
-    Inputs:
-      - web_cfg: server.http mapping (mutated in place when password is resolved).
-
-    Outputs:
-      - str | None: Password loaded from password_secret when applied; else None.
-
-    Notes:
-      - Acts when auth.mode is 'basic' and inline password is missing/blank.
-      - Resolves auth.password_secret (or a dict-valued password) via secrets
-        backends and stores the result on auth.password for startup checks and
-        request handlers.
-    """
-
-    if not isinstance(web_cfg, dict):
-        return None
-
-    auth_cfg = web_cfg.get("auth")
-    if not isinstance(auth_cfg, dict):
-        return None
-
-    mode = str(auth_cfg.get("mode", "token") or "token").strip().lower()
-    if mode != "basic":
-        return None
-
-    existing = auth_cfg.get("password")
-    if isinstance(existing, str) and existing.strip():
-        return None
-
-    ref: object | None = None
-    if isinstance(existing, dict):
-        ref = existing
-    elif auth_cfg.get("password_secret") is not None:
-        ref = auth_cfg.get("password_secret")
-    if ref is None:
-        return None
-
-    try:
-        from foghorn.plugins.secrets.resolve import resolve_secret_string
-
-        resolved = resolve_secret_string(ref, prefer=("token", "secret"))
-    except Exception:
-        resolved = None
-    if not resolved:
-        return None
-
-    auth_cfg["password"] = str(resolved)
-    web_cfg["auth"] = auth_cfg
-    return str(resolved)
 
 
 # Fixed Basic username accepted in auth.mode=token when allow_basic_token

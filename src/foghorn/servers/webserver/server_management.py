@@ -27,7 +27,7 @@ from .admin_state import AdminRuntimeState
 from .api_request_audit import ApiRequestAuditLogger
 from .config_helpers import _get_web_cfg
 from .http_helpers import (
-    ensure_web_auth_basic_password,
+    basic_auth_credentials_configured,
     ensure_web_auth_token,
     validate_web_auth_config,
 )
@@ -464,10 +464,8 @@ def start_webserver(
         raise
 
     # When auth.mode=token and token is missing, generate a temporary token and
-    # log it so operators can still access the admin API. For mode=basic, resolve
-    # password_secret into password before the fail-closed bind checks.
+    # log it so operators can still access the admin API.
     ensure_web_auth_token(web_cfg)
-    ensure_web_auth_basic_password(web_cfg)
 
     # Warn when the API is enabled without effective authentication.
     auth_cfg = web_cfg.get("auth") or {}
@@ -477,14 +475,10 @@ def start_webserver(
     auth_token = auth_cfg.get("token")
     api_enabled = bool(web_cfg.get("enable_api", False))
     admin_enabled = bool(web_cfg.get("enable_admin", False))
-    basic_username = str(auth_cfg.get("username") or "").strip()
-    # After ensure_web_auth_basic_password, password is set when password_secret
-    # resolved; unresolved refs fail closed as missing credentials.
-    basic_password = str(auth_cfg.get("password") or "").strip()
     api_auth_missing = (
         auth_mode in {"", "none"}
         or (auth_mode == "token" and not str(auth_token or "").strip())
-        or (auth_mode == "basic" and (not basic_username or not basic_password))
+        or (auth_mode == "basic" and not basic_auth_credentials_configured(auth_cfg))
     )
     bind_is_loopback = _is_loopback_bind_host(host)
     schema_enabled = bool(web_cfg.get("enable_schema", False))
@@ -511,7 +505,7 @@ def start_webserver(
         logger.warning(
             "Foghorn API is enabled but authentication is not configured; "
             "set server.http.auth (mode=token with a token, or mode=basic with "
-            "username/password) to protect admin endpoints"
+            "username and password or password_secret) to protect admin endpoints"
         )
     # Fail closed: non-loopback admin API without effective auth is refused even
     # when TLS (including self-signed) is enabled. TLS is not authentication.
@@ -520,7 +514,7 @@ def start_webserver(
             "Refusing to start admin webserver on non-loopback host %s: "
             "enable_api=true requires authentication "
             "(server.http.auth.mode=token with a configured token, or "
-            "mode=basic with username/password). "
+            "mode=basic with username and password or password_secret). "
             "TLS alone is not sufficient.",
             host,
         )
