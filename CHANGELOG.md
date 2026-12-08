@@ -63,11 +63,11 @@ All notable changes to this project will be documented in this file.
 - Weak TSIG algorithms `hmac-sha1` / `hmac-md5` log a WARNING during normalize (AXFR path uses shared normalize helper).
 - Admin query-log/table refresh builds rows in-place again (no off-DOM `DocumentFragment` swap or stale-response request token).
 - Invalid DoH TLS material at startup refuses to start (logs and returns exit code 1) instead of disabling DoH and continuing.
-- Admin Basic `password_secret` (and mapping-form `auth.password` secret refs) are materialized into `auth.password` at webserver/`create_app` startup via `ensure_web_auth_basic_password` so public-bind fail-closed checks see resolved credentials; unresolved refs still fail closed as missing credentials.
+- Admin Basic `password_secret` (and mapping-form `auth.password` secret refs) are resolved at request time during auth checks rather than materialized into `auth.password` at startup; public-bind fail-closed checks still treat `password_secret` / mapping password refs as configured credentials.
 - Admin API routes validate query/body params via shared Pydantic models in `servers/webserver/request_models.py` (FastAPI and threaded handlers).
 - Webserver create_app cache TTL overrides assign `TTLCache.ttl` directly (register_caches mutators remain available elsewhere).
 - ProxmoxHosts HTTPS clients are keyed by endpoint URL (not `token_id`) so token rotation does not leak duplicate clients.
-- Secrets catalog entries and `SecretRecord` use `type` (tls/tsig/token/dnssec/gnupg) instead of `kind`; legacy catalog `kind` is still accepted (with a deprecation warning) and `type` wins when both are set. Store/router `list()` filters take `type=`. MySQL keeps its existing `kind` DB column and maps it to `SecretRecord.type`.
+- Secrets catalog entries and `SecretRecord` use `type` (tls/tsig/token/dnssec/gnupg) instead of `kind`; legacy entry `kind` is still accepted. TSIG `key_sources` filters use `secret_type` because `type` is the source discriminator. MySQL secrets column is `secret_type`.
 - `warn_suppressed_exception` logs exception type/message only (no traceback) so best-effort/cleanup paths stay quiet in operator logs.
 - File secrets backend is path-backed only: inline `value`/`secret`/PEM/body fields are rejected with guidance to use `module: inline`; readable `*_file` paths are required for configured token/TSIG/TLS/DNSSEC entries.
 - DockerHosts multi-endpoint setup normalizes host IP overrides and TTLs through shared `hosts_common` helpers and derives the plugin reload interval from the minimum positive endpoint interval.
