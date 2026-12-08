@@ -33,6 +33,30 @@ def _setup_downloader_for_tests(dl: FileDownloader) -> None:
     dl.setup()
 
 
+@pytest.fixture(autouse=True)
+def _stub_file_downloader_dns(monkeypatch):
+    """Brief: Stub getaddrinfo so URL private-host checks never hit live DNS.
+
+    Inputs:
+      - monkeypatch: Pytest monkeypatch fixture.
+
+    Outputs:
+      - None; socket.getaddrinfo raises gaierror (treated as non-private).
+
+    Notes:
+      - Individual tests may re-patch getaddrinfo to exercise private-IP
+        resolution rejection paths.
+    """
+
+    def _no_live_dns(host, port, *args, **kwargs):  # noqa: ANN001, ARG001
+        raise file_downloader_mod.socket.gaierror(
+            getattr(file_downloader_mod.socket, "EAI_NONAME", -2),
+            f"mocked NXDOMAIN for {host!r}",
+        )
+
+    monkeypatch.setattr(file_downloader_mod.socket, "getaddrinfo", _no_live_dns)
+
+
 @pytest.fixture
 def downloader(tmp_path):
     """Brief: Construct FileDownloader with a temporary download path and no URLs.
