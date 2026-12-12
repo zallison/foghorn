@@ -339,6 +339,59 @@ def _decode_basic_credentials(
     return username, password
 
 
+def _resolve_basic_auth_credentials(
+    auth_cfg: dict[str, Any] | None,
+) -> tuple[str, str] | None:
+    """Brief: Resolve optional Basic username/password from auth config.
+
+    Inputs:
+      - auth_cfg: ``server.http.auth`` mapping (or None).
+
+    Outputs:
+      - Tuple of (username, password) when a non-empty username is set and a
+        non-blank password can be resolved (plain string, secret-reference
+        mapping, or ``password_secret``); None otherwise.
+
+    Notes:
+      - Used by token mode to additionally accept explicitly configured Basic
+        credentials alongside Bearer/X-API-Key, so one server serves both
+        mechanisms at the same time. Secret resolution failures return None
+        (fail closed to 401), never raise.
+    """
+
+    if not isinstance(auth_cfg, dict):
+        return None
+    username = str(auth_cfg.get("username") or "").strip()
+    if not username:
+        return None
+    password_raw = auth_cfg.get("password")
+    if isinstance(password_raw, dict) and password_raw:
+        try:
+            from foghorn.plugins.secrets.resolve import resolve_secret_string
+
+            password_raw = resolve_secret_string(
+                password_raw, prefer=("token", "secret")
+            )
+        except Exception:
+            password_raw = None
+    elif (
+        not isinstance(password_raw, str)
+        and auth_cfg.get("password_secret") is not None
+    ):
+        try:
+            from foghorn.plugins.secrets.resolve import resolve_secret_string
+
+            password_raw = resolve_secret_string(
+                auth_cfg.get("password_secret"), prefer=("token", "secret")
+            )
+        except Exception:
+            password_raw = None
+    password = str(password_raw or "").strip()
+    if not password:
+        return None
+    return username, password
+
+
 def _evaluate_web_auth(
     web_cfg: dict[str, Any] | None,
     *,
@@ -365,7 +418,10 @@ def _evaluate_web_auth(
       - ``mode=none`` allows all requests.
       - ``mode=token`` (default) enforces a static token via Bearer or X-API-Key;
         when ``allow_basic_token`` is true (default), also accepts Basic
-        ``foghorn:<token>`` and advertises Basic on 401.
+        ``foghorn:<token>`` and advertises Basic on 401. When
+        ``auth.username``/``auth.password`` (or ``password_secret``) are also
+        configured, matching Basic credentials are accepted alongside the
+        token, so both mechanisms work at the same time.
       - ``mode=basic`` enforces HTTP Basic credentials
         (``Authorization: Basic base64(user:pass)``).
       - Unknown auth modes fail closed.
@@ -427,6 +483,24 @@ def _evaluate_web_auth(
 
         return True, None, None, None
 
+    # Token mode may additionally accept explicitly configured Basic
+    # credentials (auth.username + auth.password / password_secret), so one
+    # server serves Bearer tokens and Basic logins at the same time. Checked
+    # before token resolution so Basic logins still work if no token is set.
+    basic_creds = _resolve_basic_auth_credentials(auth_cfg)
+    if basic_creds is not None:
+        provided_basic = _decode_basic_credentials(authorization_header)
+        if (
+            provided_basic is not None
+            and hmac.compare_digest(
+                provided_basic[0].encode("utf-8"), basic_creds[0].encode("utf-8")
+            )
+            and hmac.compare_digest(
+                provided_basic[1].encode("utf-8"), basic_creds[1].encode("utf-8")
+            )
+        ):
+            return True, None, None, None
+
     token = auth_cfg.get("token")
     if not token and auth_cfg.get("token_secret") is not None:
         try:
@@ -473,7 +547,9 @@ def _build_auth_dependency(web_cfg: dict[str, Any], *, default_mode: str = "toke
 
     Modes:
       - token (default): require Authorization: Bearer <token> or X-API-Key;
-        with allow_basic_token (default true) also Basic foghorn:<token>.
+        with allow_basic_token (default true) also Basic foghorn:<token>;
+        with auth.username/auth.password (or password_secret) configured,
+        also those Basic credentials — Bearer and Basic work at the same time.
       - none: no authentication.
       - basic: require HTTP Basic credentials (Authorization: Basic base64(user:pass))
         matching server.http.auth.username/password.
