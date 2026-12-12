@@ -77,6 +77,7 @@ class MySqlSecrets(SecretsStore):
         user = config.get("user")
         password = config.get("password")
         database = str(config.get("database") or "foghorn_secrets")
+        self._database = database
 
         kwargs: dict[str, Any] = {
             "host": host,
@@ -112,7 +113,7 @@ class MySqlSecrets(SecretsStore):
                 f"""
                 CREATE TABLE IF NOT EXISTS {table} (
                     id VARCHAR(254) NOT NULL PRIMARY KEY,
-                    kind VARCHAR(32) NOT NULL,
+                    type VARCHAR(32) NOT NULL,
                     name VARCHAR(255) NULL,
                     algorithm VARCHAR(64) NULL,
                     secret LONGBLOB NULL,
@@ -129,21 +130,22 @@ class MySqlSecrets(SecretsStore):
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """
             )
+            self._check_legacy_kind_column(cur)
             try:
                 cur.execute(
-                    f"CREATE INDEX IF NOT EXISTS {table}_kind_idx ON {table} (kind)"
+                    f"CREATE INDEX IF NOT EXISTS {table}_type_idx ON {table} (type)"
                 )
             except Exception:
                 logger.debug(
-                    "CREATE INDEX IF NOT EXISTS %s_kind_idx failed; retrying without IF NOT EXISTS",
+                    "CREATE INDEX IF NOT EXISTS %s_type_idx failed; retrying without IF NOT EXISTS",
                     table,
                     exc_info=True,
                 )
                 try:
-                    cur.execute(f"CREATE INDEX {table}_kind_idx ON {table} (kind)")
+                    cur.execute(f"CREATE INDEX {table}_type_idx ON {table} (type)")
                 except Exception:
                     logger.debug(
-                        "CREATE INDEX %s_kind_idx failed", table, exc_info=True
+                        "CREATE INDEX %s_type_idx failed", table, exc_info=True
                     )
             try:
                 cur.execute(
@@ -164,6 +166,42 @@ class MySqlSecrets(SecretsStore):
                         "CREATE INDEX %s_zone_idx failed", table, exc_info=True
                     )
             self._conn.commit()
+
+    def _check_legacy_kind_column(self, cur: Any) -> None:
+        """Brief: Fail fast when the table still uses the legacy 'kind' column.
+
+        Inputs:
+          - cur: Open DB-API cursor (caller holds the lock).
+
+        Outputs:
+          - None.
+
+        Raises:
+          - RuntimeError: When the table has 'kind' without 'type'. When both
+            columns exist, logs a warning and continues using 'type'.
+        """
+
+        cur.execute(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+            f"WHERE TABLE_SCHEMA = {self._placeholder} "
+            f"AND TABLE_NAME = {self._placeholder}",
+            (self._database, self._table),
+        )
+        columns = {str(row[0]) for row in (cur.fetchall() or [])}
+        if "kind" not in columns:
+            return
+        if "type" not in columns:
+            raise RuntimeError(
+                f"secrets table {self._table!r} uses the legacy 'kind' column; "
+                "rename it to 'type' (and any kind index to type) before "
+                "starting Foghorn"
+            )
+        logger.warning(
+            "secrets table %r has both 'kind' and 'type' columns; using 'type'. "
+            "Drop the stale 'kind' column and %s_kind_idx index after verifying.",
+            self._table,
+            self._table,
+        )
 
     def _ph(self, n: int = 1) -> str:
         """Brief: Build comma-separated SQL placeholders.
@@ -226,7 +264,7 @@ class MySqlSecrets(SecretsStore):
 
         (
             sid,
-            kind,  # DB column stays 'kind'; SecretRecord field is 'type'.
+            secret_type,  # DB column 'type'; SecretRecord field is 'type'.
             name,
             algorithm,
             secret,
@@ -273,7 +311,7 @@ class MySqlSecrets(SecretsStore):
 
         return SecretRecord(
             id=str(sid),
-            type=str(kind),
+            type=str(secret_type),
             backend_id=self.backend_id,
             name=str(name) if name is not None else None,
             algorithm=str(algorithm) if algorithm is not None else None,
@@ -325,7 +363,7 @@ class MySqlSecrets(SecretsStore):
         if not sid:
             return None
         sql = (
-            f"SELECT id, kind, name, algorithm, secret, token, cert_pem, key_pem, "
+            f"SELECT id, type, name, algorithm, secret, token, cert_pem, key_pem, "
             f"ca_pem, zone, key_type, private_key_pem, extra_json, meta_json, updated_at "
             f"FROM {self._table} WHERE id = {self._placeholder}"
         )
@@ -348,14 +386,14 @@ class MySqlSecrets(SecretsStore):
         """
 
         cols = (
-            "id, kind, name, algorithm, secret, token, cert_pem, key_pem, "
+            "id, type, name, algorithm, secret, token, cert_pem, key_pem, "
             "ca_pem, zone, key_type, private_key_pem, extra_json, meta_json, updated_at"
         )
         with self._lock:
             cur = self._conn.cursor()
             if type:
                 cur.execute(
-                    f"SELECT {cols} FROM {self._table} WHERE kind = {self._placeholder} "
+                    f"SELECT {cols} FROM {self._table} WHERE type = {self._placeholder} "
                     f"ORDER BY id",
                     (str(type).strip().lower(),),
                 )
@@ -387,7 +425,7 @@ class MySqlSecrets(SecretsStore):
         ph = self._ph(15)
         sql = (
             f"REPLACE INTO {self._table} ("
-            f"id, kind, name, algorithm, secret, token, cert_pem, key_pem, ca_pem, "
+            f"id, type, name, algorithm, secret, token, cert_pem, key_pem, ca_pem, "
             f"zone, key_type, private_key_pem, extra_json, meta_json, updated_at"
             f") VALUES ({ph})"
         )

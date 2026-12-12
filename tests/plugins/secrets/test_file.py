@@ -137,30 +137,25 @@ def test_file_entry_missing_id_or_type_ignored(caplog):
     assert [rec.id for rec in store.list()] == ["from-name"]
 
 
-def test_file_entry_type_normalized_and_legacy_kind(caplog):
-    """Brief: type is trimmed/lowercased; legacy kind accepted; type wins.
+def test_file_entry_type_normalized():
+    """Brief: type is trimmed/lowercased; identity fields stripped from gnupg meta.
 
     Inputs:
-      - Padded mixed-case type; kind-only entry; conflicting kind+type.
+      - Padded mixed-case type entry and a gnupg entry with extra meta.
     Outputs:
-      - Normalized types; deprecation warning for kind-only; type beats kind.
+      - Normalized type; gnupg meta excludes id/type/comment.
     """
 
-    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
-        store = FileSecrets(
-            entries=[
-                {"id": "old", "type": " GNUPG "},
-                {"id": "kind-only", "kind": "gnupg"},
-                {"id": "both", "type": "gnupg", "kind": "token"},
-            ]
-        )
-    assert "uses deprecated 'kind'" in caplog.text
+    store = FileSecrets(
+        entries=[
+            {"id": "old", "type": " GNUPG "},
+            {"id": "g", "type": "gnupg", "comment": "c", "keyserver": "ks"},
+        ]
+    )
     assert store.get("old").type == "gnupg"
-    assert store.get("kind-only").type == "gnupg"
-    both = store.get("both")
-    assert both.type == "gnupg"
-    # kind/type/id are stripped from gnupg meta
-    assert both.meta == {}
+    g = store.get("g")
+    assert g.type == "gnupg"
+    assert g.meta == {"keyserver": "ks"}
 
 
 def test_file_root_base_dir_resolution(tmp_path):

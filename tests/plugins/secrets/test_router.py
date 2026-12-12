@@ -711,21 +711,23 @@ def test_tsig_source_unknown_backend_warns(router, caplog):
     assert "not found" in caplog.text
 
 
-def test_tsig_source_ignores_legacy_kind_key():
-    """Brief: A legacy kind key in the source is ignored by the router.
+def test_tsig_source_backend_only_lists_all_keys():
+    """Brief: backend without key/keys lists all TSIG secrets from the store.
 
     Inputs:
       - None.
 
     Outputs:
-      - Asserts get_tsig_keys receives only secret_ids.
+      - Asserts get_tsig_keys receives secret_ids=None (list-all).
     """
 
     store = FakeStore(tsig_keys=[{"name": "n.", "secret": "s"}])
     rt = SecretsRouter({"b": store})
-    rt.get_tsig_keys_from_source({"backend": "b", "kind": " TSIG "})
+    out = rt.get_tsig_keys_from_source({"backend": "b"})
+    assert out == store._tsig_keys
     assert store.last_tsig_kwargs == {"secret_ids": None}
-    rt.get_tsig_keys_from_source({"backend": "b"})
+    # Unknown source fields must not change list-all behavior.
+    rt.get_tsig_keys_from_source({"backend": "b", "comment": "ignored"})
     assert store.last_tsig_kwargs == {"secret_ids": None}
 
 

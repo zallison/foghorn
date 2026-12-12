@@ -87,27 +87,31 @@ def test_inline_entry_missing_id_or_type_ignored(caplog):
     assert [rec.id for rec in store.list()] == ["from-name"]
 
 
-def test_inline_entry_legacy_kind_alias_warns_and_type_wins(caplog):
-    """Brief: Legacy 'kind' key is accepted with a warning; 'type' wins.
+def test_inline_entry_type_normalized():
+    """Brief: type is trimmed/lowercased; identity fields stripped from gnupg meta.
 
     Inputs:
-      - An entry using only 'kind', and one with conflicting 'kind'/'type'.
+      - Padded mixed-case type entry and a gnupg entry with extra meta.
 
     Outputs:
-      - Deprecation warning for the 'kind' entry; types from 'kind' and
-        'type' respectively.
+      - Normalized type; gnupg meta excludes id/type/comment.
     """
 
-    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.inline"):
-        store = InlineSecrets(
-            entries=[
-                _entry(id="old", type=None, token=None, kind="gnupg"),
-                _entry(id="both", type="gnupg", token=None, kind="mystery"),
-            ]
-        )
-    assert "uses deprecated 'kind'" in caplog.text
+    store = InlineSecrets(
+        entries=[
+            _entry(id="old", type=" GNUPG ", token=None),
+            {
+                "id": "g",
+                "type": "gnupg",
+                "comment": "c",
+                "keyserver": "ks",
+            },
+        ]
+    )
     assert store.get("old").type == "gnupg"
-    assert store.get("both").type == "gnupg"
+    g = store.get("g")
+    assert g.type == "gnupg"
+    assert g.meta == {"keyserver": "ks"}
 
 
 def test_inline_rejects_file_fields():

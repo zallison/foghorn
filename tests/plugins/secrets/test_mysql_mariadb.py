@@ -10,6 +10,7 @@ Outputs:
 from __future__ import annotations
 
 import json
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -85,7 +86,7 @@ def mysql_secrets(mock_driver_info, mock_conn):
 def _sample_row(
     *,
     sid: str = "sec1",
-    kind: str = "tsig",
+    secret_type: str = "tsig",
     name: str = "my-tsig",
     algorithm: str = "hmac-sha256",
     secret=None,
@@ -103,7 +104,8 @@ def _sample_row(
     """Brief: Build a 15-tuple matching SELECT column order.
 
     Inputs:
-      - Field overrides for the row tuple (kind is the DB column name).
+      - Field overrides for the row tuple (the second slot is the DB 'type'
+        column).
     Outputs:
       - tuple suitable for cursor.fetchone/fetchall.
     """
@@ -112,7 +114,7 @@ def _sample_row(
     meta_json = json.dumps(meta) if meta is not None else None
     return (
         sid,
-        kind,
+        secret_type,
         name,
         algorithm,
         secret,
@@ -191,7 +193,8 @@ def test_mysql_secrets_init_creates_schema(mock_driver_info, mock_conn):
 
     executed_sql = [str(c.args[0]) for c in cursor.execute.call_args_list]
     assert any("CREATE TABLE IF NOT EXISTS test_secrets" in s for s in executed_sql)
-    assert any("test_secrets_kind_idx" in s for s in executed_sql)
+    assert any("type VARCHAR(32) NOT NULL" in s for s in executed_sql)
+    assert any("test_secrets_type_idx" in s for s in executed_sql)
     assert any("test_secrets_zone_idx" in s for s in executed_sql)
     assert conn.commit.called
 
@@ -237,7 +240,7 @@ def test_mysql_secrets_schema_index_retry_and_give_up(mock_driver_info, mock_con
     Inputs:
       - cursor.execute raising for every CREATE INDEX statement.
     Outputs:
-      - None; both index variants attempted for kind and zone indexes.
+      - None; both index variants attempted for type and zone indexes.
     """
 
     driver, _ = mock_driver_info
@@ -252,8 +255,99 @@ def test_mysql_secrets_schema_index_retry_and_give_up(mock_driver_info, mock_con
     _make_secrets(mock_driver_info, mock_conn, table="t_idx")
 
     sqls = [str(c.args[0]) for c in cursor.execute.call_args_list]
-    assert "CREATE INDEX t_idx_kind_idx ON t_idx (kind)" in sqls
+    assert "CREATE INDEX t_idx_type_idx ON t_idx (type)" in sqls
     assert "CREATE INDEX t_idx_zone_idx ON t_idx (zone, key_type)" in sqls
+
+
+def test_mysql_secrets_init_legacy_kind_column_raises(mock_driver_info, mock_conn):
+    """Brief: Legacy 'kind'-only schema aborts with rename guidance.
+
+    Inputs:
+      - information_schema reports id/kind/updated_at but no 'type' column.
+    Outputs:
+      - None; RuntimeError names the legacy 'kind' column and 'type' rename.
+    """
+
+    driver, param_style = mock_driver_info
+    conn, cursor = mock_conn
+    cursor.fetchall.return_value = [("id",), ("kind",), ("updated_at",)]
+    with patch(
+        "foghorn.plugins.secrets.mysql_mariadb.import_mysql_driver",
+        return_value=(driver, param_style),
+    ):
+        driver.connect.return_value = conn
+        with pytest.raises(RuntimeError, match="legacy 'kind' column"):
+            MySqlSecrets(
+                host="localhost",
+                user="u",
+                password="p",
+                database="db",
+                table="test_secrets",
+            )
+
+
+def test_mysql_secrets_init_both_kind_and_type_warns(
+    mock_driver_info, mock_conn, caplog
+):
+    """Brief: Kind+type columns coexist with a warning; 'type' wins.
+
+    Inputs:
+      - information_schema reports id/kind/type/updated_at.
+    Outputs:
+      - None; construction succeeds and a warning is logged.
+    """
+
+    driver, param_style = mock_driver_info
+    conn, cursor = mock_conn
+    cursor.fetchall.return_value = [("id",), ("kind",), ("type",), ("updated_at",)]
+    with caplog.at_level(logging.WARNING):
+        with patch(
+            "foghorn.plugins.secrets.mysql_mariadb.import_mysql_driver",
+            return_value=(driver, param_style),
+        ):
+            driver.connect.return_value = conn
+            secrets = MySqlSecrets(
+                host="localhost",
+                user="u",
+                password="p",
+                database="db",
+                table="test_secrets",
+            )
+
+    assert secrets._table == "test_secrets"
+    assert "both 'kind' and 'type'" in caplog.text
+
+
+def test_mysql_secrets_init_migrated_schema_is_quiet(
+    mock_driver_info, mock_conn, caplog
+):
+    """Brief: Migrated schema (type only) constructs without warnings.
+
+    Inputs:
+      - information_schema reports id/type/updated_at.
+    Outputs:
+      - None; no warning logged about legacy columns.
+    """
+
+    driver, param_style = mock_driver_info
+    conn, cursor = mock_conn
+    cursor.fetchall.return_value = [("id",), ("type",), ("updated_at",)]
+    with caplog.at_level(logging.WARNING):
+        with patch(
+            "foghorn.plugins.secrets.mysql_mariadb.import_mysql_driver",
+            return_value=(driver, param_style),
+        ):
+            driver.connect.return_value = conn
+            secrets = MySqlSecrets(
+                host="localhost",
+                user="u",
+                password="p",
+                database="db",
+                table="test_secrets",
+            )
+
+    assert secrets._table == "test_secrets"
+    assert "both 'kind' and 'type'" not in caplog.text
 
 
 def test_mysql_secrets_validate_connection_success(mysql_secrets):
@@ -426,7 +520,7 @@ def test_mysql_secrets_list_all(mysql_secrets):
     secrets, conn, cursor, driver = mysql_secrets
     cursor.fetchall.return_value = [
         _sample_row(sid="a"),
-        _sample_row(sid="b", kind="token", name=None, algorithm=None),
+        _sample_row(sid="b", secret_type="token", name=None, algorithm=None),
     ]
 
     records = secrets.list()
@@ -438,7 +532,7 @@ def test_mysql_secrets_list_all(mysql_secrets):
 
 
 def test_mysql_secrets_list_by_type(mysql_secrets):
-    """Brief: list(type=...) filters and lowercases the param (kind column).
+    """Brief: list(type=...) filters and lowercases the param (type column).
 
     Inputs:
       - mysql_secrets fixture.
@@ -454,7 +548,7 @@ def test_mysql_secrets_list_by_type(mysql_secrets):
     assert len(records) == 1
     assert records[0].type == "tsig"
     sql, params = cursor.execute.call_args.args
-    assert "WHERE kind =" in sql
+    assert "WHERE type =" in sql
     assert "ORDER BY id" in sql
     assert params == ("tsig",)
 
