@@ -364,6 +364,8 @@ class _UnifiClient:
 
     Inputs:
       - base_url, api_key, TLS settings from endpoint config.
+      - label: Optional operator-facing label (endpoint id) for the
+        insecure-TLS notice; falls back to base_url when unset.
 
     Outputs:
       - JSON helpers via get_json() / list_paginated().
@@ -378,6 +380,7 @@ class _UnifiClient:
         tls_server_name: str | None = None,
         timeout: float = 15.0,
         page_limit: int = 200,
+        label: str | None = None,
     ) -> None:
         root = str(base_url or "").rstrip("/") + "/"
         self.base_url = root
@@ -390,7 +393,8 @@ class _UnifiClient:
         self._session = get_sni_session(sni)
         self._session.verify = verify
         if verify is False:
-            note_insecure_tls(self.base_url, log=logger)
+            # Prefer configured endpoint id over the API URL (k8s parity).
+            note_insecure_tls(label or self.base_url, log=logger)
 
     def close(self) -> None:
         """Brief: Close the underlying HTTP session.
@@ -882,6 +886,7 @@ class UnifiHosts(DynamicHostsPlugin):
                 api_key=str(endpoint["api_key"]),
                 verify=endpoint["verify"],  # type: ignore[arg-type]
                 tls_server_name=endpoint.get("tls_server_name"),  # type: ignore[arg-type]
+                label=label,
             )
         except Exception as exc:
             condition_log.note_condition_failure(
