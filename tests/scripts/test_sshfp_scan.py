@@ -66,7 +66,9 @@ def test_multiple_targets_and_cidrs_are_expanded(
     )
 
     # 192.0.2.0/30 yields usable hosts 192.0.2.1 and 192.0.2.2
+    # Disable reverse PTR so this expansion-focused test never does real DNS.
     argv = [
+        "--no-reverse-ptr",
         "host1.example",  # hostname
         "192.0.2.10",  # single IP
         "192.0.2.0/30",  # CIDR (two usable hosts)
