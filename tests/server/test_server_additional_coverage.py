@@ -175,6 +175,7 @@ def test_ensure_edns_request_preserves_client_do_bit() -> None:
     """
 
     from dnslib import EDNS0
+
     from foghorn.servers.server import _ensure_edns_request
 
     req = DNSRecord.question("edns-do.example", "A")
@@ -902,3 +903,273 @@ def test_send_query_with_failover_servfail_then_ok_udp(monkeypatch):
         qtype=QTYPE.A,
     )
     assert reason == "ok" and used["host"] == "ok"
+
+
+def test_qtype_label_for_stats_unknown_variants(monkeypatch) -> None:
+    """Brief: Unknown or unparseable qtypes collapse to UNKNOWN.
+
+    Inputs:
+      - monkeypatch: Replaces QTYPE with an exploding lookup to reach the
+        defensive UNKNOWN branch.
+
+    Outputs:
+      - None; asserts UNKNOWN labels and the known-A label.
+    """
+
+    assert srv._qtype_label_for_stats(object()) == "UNKNOWN"
+    assert srv._qtype_label_for_stats(99999) == "TYPE99999"
+
+    class _BoomQTYPE:
+        """Brief: QTYPE double whose lookups always raise.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - None; raises KeyError for every item lookup.
+        """
+
+        def __getitem__(self, key: object) -> object:
+            raise KeyError(key)
+
+    monkeypatch.setattr(srv, "QTYPE", _BoomQTYPE())
+    assert srv._qtype_label_for_stats(int(QTYPE.A)) == "UNKNOWN"
+
+
+def test_is_rfc1918_ptr_query_name_branches() -> None:
+    """Brief: RFC1918 PTR detection covers valid, invalid and odd shapes.
+
+    Inputs:
+      - None; in-addr.arpa names in and out of RFC1918 space.
+
+    Outputs:
+      - None; asserts True only for full IPv4 PTR owners in 10/8,
+        172.16/12 and 192.168/16.
+    """
+
+    assert srv._is_rfc1918_ptr_query_name("1.1.168.192.in-addr.arpa") is True
+    assert srv._is_rfc1918_ptr_query_name("1.1.1.10.in-addr.arpa") is True
+    assert srv._is_rfc1918_ptr_query_name("1.1.16.172.in-addr.arpa") is True
+    assert srv._is_rfc1918_ptr_query_name("1.8.8.8.in-addr.arpa") is False
+    assert srv._is_rfc1918_ptr_query_name("1.1.in-addr.arpa") is False
+    assert srv._is_rfc1918_ptr_query_name("1.1.1.1.example.com") is False
+    assert srv._is_rfc1918_ptr_query_name("a.b.c.d.in-addr.arpa") is False
+    assert srv._is_rfc1918_ptr_query_name("256.1.1.1.in-addr.arpa") is False
+    assert srv._is_rfc1918_ptr_query_name("01.1.1.1.in-addr.arpa") is False
+
+
+def test_parse_trusted_ecs_network_branches() -> None:
+    """Brief: ECS CIDR parsing handles raising, empty, valid and bad input.
+
+    Inputs:
+      - None; an object whose __str__ raises, empty text, CIDR and junk.
+
+    Outputs:
+      - None; asserts None for bad inputs and a network for valid CIDR.
+    """
+
+    class _BoomStr:
+        """Brief: Object whose string conversion always raises.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - None; raises on every str() call.
+        """
+
+        def __str__(self) -> str:
+            raise RuntimeError("boom")
+
+    assert srv._parse_trusted_ecs_network(_BoomStr()) is None
+    assert srv._parse_trusted_ecs_network("") is None
+    net = srv._parse_trusted_ecs_network("10.0.0.0/8")
+    assert net is not None
+    assert srv._parse_trusted_ecs_network("not-a-cidr") is None
+
+
+def test_is_listener_trusted_for_ecs_branches() -> None:
+    """Brief: Listener trust checks cover empty lists and secure flags.
+
+    Inputs:
+      - None; listener/secure combinations against trusted-list sets.
+
+    Outputs:
+      - None; asserts False for empty lists and unknown secure states.
+    """
+
+    assert srv._is_listener_trusted_for_ecs(None, None, []) is False
+    assert srv._is_listener_trusted_for_ecs(None, True, ["dot"]) is True
+    assert srv._is_listener_trusted_for_ecs(None, False, ["udp"]) is True
+    assert srv._is_listener_trusted_for_ecs(None, None, ["udp"]) is False
+    assert srv._is_listener_trusted_for_ecs("DoT", None, ["dot", "doh"]) is True
+
+
+def test_is_source_ip_trusted_for_ecs_branches() -> None:
+    """Brief: Source-IP trust handles empty lists, bad IPs and bad CIDRs.
+
+    Inputs:
+      - None; client IPs and CIDR allowlists across guard branches.
+
+    Outputs:
+      - None; asserts True only for IPs inside a valid trusted CIDR.
+    """
+
+    assert srv._is_source_ip_trusted_for_ecs("10.0.0.1", []) is False
+    assert srv._is_source_ip_trusted_for_ecs("not-an-ip", ["10.0.0.0/8"]) is False
+    assert (
+        srv._is_source_ip_trusted_for_ecs("10.1.2.3", ["bad-cidr", "10.0.0.0/8"])
+        is True
+    )
+    assert srv._is_source_ip_trusted_for_ecs("1.2.3.4", ["10.0.0.0/8"]) is False
+
+
+def test_synthesize_ecs_for_source_ip_branches() -> None:
+    """Brief: ECS synthesis covers bad IPs and both address families.
+
+    Inputs:
+      - None; an invalid IP text plus one IPv4 and one IPv6 address.
+
+    Outputs:
+      - None; asserts None for bad input and mappings for valid IPs.
+    """
+
+    assert (
+        srv._synthesize_ecs_for_source_ip(
+            "not-an-ip",
+            source_prefix_v4=24,
+            source_prefix_v6=56,
+            scope_prefix_v4=24,
+            scope_prefix_v6=56,
+        )
+        is None
+    )
+    out6 = srv._synthesize_ecs_for_source_ip(
+        "2001:db8::1",
+        source_prefix_v4=24,
+        source_prefix_v6=56,
+        scope_prefix_v4=24,
+        scope_prefix_v6=56,
+    )
+    assert out6 is not None
+    out4 = srv._synthesize_ecs_for_source_ip(
+        "10.0.0.1",
+        source_prefix_v4=24,
+        source_prefix_v6=56,
+        scope_prefix_v4=24,
+        scope_prefix_v6=56,
+    )
+    assert out4 is not None
+
+
+def test_bg_submit_branches(monkeypatch) -> None:
+    """Brief: Background submit covers acceptance, drop and failure paths.
+
+    Inputs:
+      - monkeypatch: Fakes submit_bg_executor_task per variant.
+
+    Outputs:
+      - None; asserts True for futures, False for None and exceptions.
+    """
+
+    from foghorn.servers import bg_executor
+
+    monkeypatch.setattr(bg_executor, "submit_bg_executor_task", lambda _fn: object())
+    assert srv._bg_submit("k1", lambda: None) is True
+
+    monkeypatch.setattr(bg_executor, "submit_bg_executor_task", lambda _fn: None)
+    assert srv._bg_submit("k2", lambda: None) is False
+
+    def _boom(_fn):
+        raise RuntimeError("no capacity")
+
+    monkeypatch.setattr(bg_executor, "submit_bg_executor_task", _boom)
+    assert srv._bg_submit("k3", lambda: None) is False
+
+
+def test_record_suppressed_query_log_drop_candidate_branches() -> None:
+    """Brief: Suppressed-drop accounting tolerates missing and broken hooks.
+
+    Inputs:
+      - None; stats objects without the hook, with a bad hook, with a raising
+        hook and with a getattr that explodes.
+
+    Outputs:
+      - None; asserts best-effort behavior with no exceptions escaping.
+    """
+
+    srv._record_suppressed_query_log_drop_candidate(object(), rcode=None, status=None)
+
+    class _NonCallable:
+        """Brief: Stats double whose hook attribute is not callable.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - None; attribute access yields an integer.
+        """
+
+        record_suppressed_query_log_drop_candidate = 42
+
+    srv._record_suppressed_query_log_drop_candidate(
+        _NonCallable(), rcode="NOERROR", status="ok"
+    )
+
+    calls: list[tuple[str | None, str | None]] = []
+
+    class _GoodStats:
+        """Brief: Stats double recording suppressed-drop calls.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - None; appends hook arguments to a shared list.
+        """
+
+        def record_suppressed_query_log_drop_candidate(
+            self, rcode: str | None, status: str | None
+        ) -> None:
+            calls.append((rcode, status))
+
+    srv._record_suppressed_query_log_drop_candidate(
+        _GoodStats(), rcode="NOERROR", status="ok"
+    )
+    assert calls == [("NOERROR", "ok")]
+
+    class _RaisingStats:
+        """Brief: Stats double whose hook always raises.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - None; raises on every hook call.
+        """
+
+        def record_suppressed_query_log_drop_candidate(
+            self, rcode: str | None, status: str | None
+        ) -> None:
+            raise RuntimeError("stats gone")
+
+    srv._record_suppressed_query_log_drop_candidate(
+        _RaisingStats(), rcode="SERVFAIL", status="drop"
+    )
+
+    class _BoomGetattr:
+        """Brief: Object whose attribute access always raises.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - None; raises RuntimeError for every getattr.
+        """
+
+        def __getattr__(self, name: str) -> object:
+            raise RuntimeError("boom")
+
+    srv._record_suppressed_query_log_drop_candidate(
+        _BoomGetattr(), rcode=None, status=None
+    )

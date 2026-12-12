@@ -35,6 +35,8 @@ from foghorn.runtime_config import (
     parse_upstream_health_config,
     reload_from_config,
     reload_from_disk,
+    resolve_axfr_tsig_keys,
+    resolve_server_feature_flags,
 )
 
 
@@ -818,3 +820,280 @@ def test_reload_from_config_fails_when_configured_cache_unreachable(
     assert "unreachable" in str(result.error or "")
     assert get_runtime_snapshot().generation == before
     clear_runtime()
+
+
+def test_resolve_server_feature_flags_scalar_bool_coercion() -> None:
+    """Brief: Bool coercion covers int, string and junk values.
+
+    Inputs:
+      - None; feature flags given as ints, truthy/falsy strings and junk.
+
+    Outputs:
+      - None; asserts canonical booleans for each coercion branch.
+    """
+
+    flags = resolve_server_feature_flags(
+        {
+            "features": {
+                "enable_ede": 1,
+                "forward_local": "true",
+                "refuse_any": "OFF",
+            }
+        }
+    )
+    assert flags["enable_ede"] is True
+    assert flags["forward_local"] is True
+    assert flags["refuse_any"] is False
+
+    flags2 = resolve_server_feature_flags({"features": {"enable_ede": "banana"}})
+    assert flags2["enable_ede"] is False
+
+    flags3 = resolve_server_feature_flags(
+        {"features": {"cookies": {"lifetime_seconds": 0.0}}}
+    )
+    assert flags3["cookies_lifetime_seconds"] == 1
+
+    flags4 = resolve_server_feature_flags(
+        {"features": {"cookies": {"lifetime_seconds": object()}}}
+    )
+    assert flags4["cookies_lifetime_seconds"] == 86400
+
+
+def test_resolve_server_feature_flags_ecs_listener_shapes() -> None:
+    """Brief: ECS trusted listeners cover str, list and junk shapes.
+
+    Inputs:
+      - None; trusted_listeners as a string, a list with aliases/blank/junk
+        tokens, and a non-list non-str value.
+
+    Outputs:
+      - None; asserts expanded and deduplicated listener tokens.
+    """
+
+    flags = resolve_server_feature_flags(
+        {"features": {"ecs": {"trusted_listeners": " SECURE "}}}
+    )
+    assert flags["ecs_trusted_listeners"] == ["dot", "doh"]
+
+    flags2 = resolve_server_feature_flags(
+        {"features": {"ecs": {"trusted_listeners": [" unsecure ", "", "udp", "bogus"]}}}
+    )
+    assert flags2["ecs_trusted_listeners"] == ["udp", "tcp"]
+
+    flags3 = resolve_server_feature_flags(
+        {"features": {"ecs": {"trusted_listeners": 42}}}
+    )
+    assert flags3["ecs_trusted_listeners"] == []
+
+
+def test_resolve_server_feature_flags_ecs_cidr_shapes() -> None:
+    """Brief: ECS trusted CIDRs cover str, list and junk shapes.
+
+    Inputs:
+      - None; trusted_client_cidrs as a string, a list with blank/junk/valid
+        entries, and a non-list non-str value.
+
+    Outputs:
+      - None; asserts normalized CIDR text and dropped invalid entries.
+    """
+
+    flags = resolve_server_feature_flags(
+        {"features": {"ecs": {"trusted_client_cidrs": " 10.0.0.0/8 "}}}
+    )
+    assert flags["ecs_trusted_client_cidrs"] == ["10.0.0.0/8"]
+
+    flags2 = resolve_server_feature_flags(
+        {
+            "features": {
+                "ecs": {"trusted_client_cidrs": ["", "not-a-cidr", "192.168.1.0/24"]}
+            }
+        }
+    )
+    assert flags2["ecs_trusted_client_cidrs"] == ["192.168.1.0/24"]
+
+    flags3 = resolve_server_feature_flags(
+        {"features": {"ecs": {"trusted_client_cidrs": 7}}}
+    )
+    assert flags3["ecs_trusted_client_cidrs"] == []
+
+
+def test_resolve_server_feature_flags_cookie_mode() -> None:
+    """Brief: Cookie mode maps require variants and falls back to learn.
+
+    Inputs:
+      - None; cookie mode strings including require variants and junk.
+
+    Outputs:
+      - None; asserts require_udp mapping and learn fallback.
+    """
+
+    flags = resolve_server_feature_flags(
+        {"features": {"cookies": {"mode": "REQUIRE-UDP"}}}
+    )
+    assert flags["cookies_mode"] == "require_udp"
+
+    flags2 = resolve_server_feature_flags({"features": {"cookies": {"mode": "weird"}}})
+    assert flags2["cookies_mode"] == "learn"
+
+
+def test_resolve_server_feature_flags_tsig_shapes(monkeypatch) -> None:
+    """Brief: TSIG feature flags cover modes, keys and list shapes.
+
+    Inputs:
+      - monkeypatch: Resolves raw key entries so non-dict and incomplete
+        entries reach the runtime_config-side skip branches.
+
+    Outputs:
+      - None; asserts tsig mode/keys/allow_clients/listeners normalization.
+    """
+
+    from foghorn.plugins.resolve.zone_records import update_helpers
+
+    raw_entries = [
+        {"name": "k1", "secret": "s1"},
+        "not-a-dict",
+        {"name": "", "secret": "s"},
+        {"name": "k2", "secret": "s2", "algorithm": "HMAC-SHA512"},
+    ]
+    monkeypatch.setattr(
+        update_helpers,
+        "resolve_tsig_key_configs",
+        lambda _cfg, **_kw: list(raw_entries),
+    )
+
+    flags = resolve_server_feature_flags(
+        {
+            "features": {
+                "tsig": {
+                    "mode": "REQUIRED",
+                    "keys": [],
+                    "allow_clients": "10.0.0.1",
+                    "listeners": ["secure", "", "udp"],
+                }
+            }
+        }
+    )
+    assert flags["tsig_mode"] == "require"
+    assert flags["tsig_keys"] == [
+        {"name": "k1", "secret": "s1", "algorithm": "hmac-sha256"},
+        {"name": "k2", "secret": "s2", "algorithm": "hmac-sha512"},
+    ]
+    assert flags["tsig_allow_clients"] == ["10.0.0.1"]
+    assert flags["tsig_listeners"] == ["dot", "doh", "udp"]
+
+    monkeypatch.setattr(
+        update_helpers, "resolve_tsig_key_configs", lambda _cfg, **_kw: []
+    )
+    flags2 = resolve_server_feature_flags(
+        {
+            "features": {
+                "tsig": {
+                    "mode": "pass-through",
+                    "allow_clients": 5,
+                    "listeners": 6,
+                }
+            }
+        }
+    )
+    assert flags2["tsig_mode"] == "passthrough"
+    assert flags2["tsig_allow_clients"] == []
+    assert flags2["tsig_listeners"] == []
+
+
+def test_resolve_axfr_tsig_keys_shapes(monkeypatch) -> None:
+    """Brief: AXFR TSIG resolution covers non-dict input and bad entries.
+
+    Inputs:
+      - monkeypatch: Returns raw resolved entries including non-dict and
+        incomplete dicts to reach the skip branches.
+
+    Outputs:
+      - None; asserts empty result for bad input and inherited feature keys.
+    """
+
+    assert resolve_axfr_tsig_keys(None) == []
+    assert resolve_axfr_tsig_keys("not-a-dict") == []
+
+    from foghorn.plugins.resolve.zone_records import update_helpers
+
+    monkeypatch.setattr(
+        update_helpers,
+        "resolve_tsig_key_configs",
+        lambda _cfg, **_kw: ["junk", {"name": "a", "secret": ""}],
+    )
+    assert resolve_axfr_tsig_keys({"tsig": {"keys": []}}) == []
+
+    inherited = resolve_axfr_tsig_keys(
+        {},
+        feature_keys=[
+            "junk",
+            {"name": "", "secret": "s"},
+            {"name": "k", "secret": "v"},
+        ],
+    )
+    assert inherited == [{"name": "k", "secret": "v", "algorithm": "hmac-sha256"}]
+
+
+def test_analyze_config_change_without_current_cfg(monkeypatch) -> None:
+    """Brief: analyze_config_change falls back to the active snapshot.
+
+    Inputs:
+      - monkeypatch: Exploding snapshot getter to reach the exception fallback.
+
+    Outputs:
+      - None; asserts changed=True against the default snapshot and the
+        empty-cfg fallback when the snapshot getter raises.
+    """
+
+    clear_runtime()
+    result = analyze_config_change({"server": {"listen": [{"udp": "127.0.0.1:5353"}]}})
+    assert result["changed"] is True
+
+    def _boom() -> object:
+        raise RuntimeError("no snapshot")
+
+    monkeypatch.setattr(runtime_config_mod, "get_runtime_snapshot", _boom)
+    result2 = analyze_config_change({"a": 1})
+    assert result2["changed"] is True
+    clear_runtime()
+
+
+def test_reload_from_disk_parse_failure(monkeypatch) -> None:
+    """Brief: reload_from_disk maps parse failures to a failed result.
+
+    Inputs:
+      - monkeypatch: parse_config_file that always raises.
+
+    Outputs:
+      - None; asserts ok=False with the parse-failure error message.
+    """
+
+    def _boom(*_args, **_kwargs):
+        raise ValueError("bad config")
+
+    monkeypatch.setattr(runtime_config_mod, "parse_config_file", _boom)
+    initialize_runtime(snapshot=_default_snapshot(), config_path="/tmp/any-config.yaml")
+    result = reload_from_disk()
+    assert result.ok is False
+    assert "failed to parse/validate config" in str(result.error or "")
+    clear_runtime()
+
+
+def test_clear_runtime_tolerates_data_root_failure(monkeypatch) -> None:
+    """Brief: clear_runtime survives a failing set_data_root.
+
+    Inputs:
+      - monkeypatch: set_data_root that always raises.
+
+    Outputs:
+      - None; asserts no exception escapes and state is cleared.
+    """
+
+    import foghorn.utils.safe_paths as safe_paths_mod
+
+    def _boom(_value: object) -> None:
+        raise RuntimeError("data root locked")
+
+    monkeypatch.setattr(safe_paths_mod, "set_data_root", _boom)
+    clear_runtime()
+    assert runtime_config_mod._ACTIVE is None
