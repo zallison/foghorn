@@ -33,6 +33,7 @@ All notable changes to this project will be documented in this file.
 - Custom trust anchors: root DNSKEY supplements plus non-root DNSKEY/DS islands of trust for local validation.
 - Shared `apply_dnssec_validation_runtime` / `configure_trust_anchors_from_dnssec_cfg` helpers used by `main` and reload snapshot apply.
 - Admin `auth.mode=token` optionally accepts browser-friendly HTTP Basic `foghorn:<token>` via `server.http.auth.allow_basic_token` (default `true`) in addition to Bearer and `X-API-Key`; when enabled, 401 responses advertise `WWW-Authenticate: Bearer, Basic realm="foghorn"`.
+- Admin `auth.mode=token` also accepts configured Basic username/password credentials (inline `password`, mapping-form password refs, or `password_secret`) alongside Bearer/`X-API-Key`/`foghorn:<token>`; secret refs resolve at request time and fail closed if resolution fails.
 - MQTT query-log backend configures a Last Will `log_disconnect` event on the meta topic before connect so brokers can signal unexpected client drops.
 - Config models expose structured fields previously only runtime-known: `server.resolver.search`, DNSSEC trust-anchor knobs, `server.http` logs/CORS/audit/admin_rate_limit/www_root/TTLs, `stats` reporter/ignore blocks, upstream endpoint `id`, and `server.cache.func_caches` (preferred over deprecated `modify`/`decorated_overrides`).
 - KubernetesHosts resolve plugin (`foghorn.plugins.resolve.kubernetes_hosts`): indexes Kubernetes Services and Pods via the API (in-cluster service account, kubeconfig, or explicit api_server + token and/or mTLS), builds forward/reverse maps, and answers matching A/AAAA/PTR/TXT queries in `pre_resolve`. Uses `requests` only (no official Kubernetes client). Supports multi-endpoint config, namespace/label selectors, optional DNS suffix, poll interval, and TXT metadata on answers.
@@ -67,7 +68,8 @@ All notable changes to this project will be documented in this file.
 - Admin API routes validate query/body params via shared Pydantic models in `servers/webserver/request_models.py` (FastAPI and threaded handlers).
 - Webserver create_app cache TTL overrides assign `TTLCache.ttl` directly (register_caches mutators remain available elsewhere).
 - ProxmoxHosts HTTPS clients are keyed by endpoint URL (not `token_id`) so token rotation does not leak duplicate clients.
-- Secrets catalog entries and `SecretRecord` use `type` (tls/tsig/token/dnssec/gnupg) instead of `kind`; legacy entry `kind` is still accepted. TSIG `key_sources` filters use `secret_type` because `type` is the source discriminator. MySQL secrets column is `secret_type`.
+- Secrets catalog entries and `SecretRecord` use `type` (tls/tsig/token/dnssec/gnupg) instead of `kind`; legacy entry `kind` is still accepted with a deprecation warning. TSIG `key_sources` filters use `secret_type` because `type` is the source discriminator. MySQL/MariaDB secrets tables use a `type` column (legacy `kind`-only schemas are refused at startup; both columns warn and use `type`).
+- UnifiHosts insecure-TLS notices prefer an endpoint label (`endpoints[].id` / constructed client label) when available, falling back to the base URL.
 - `warn_suppressed_exception` logs exception type/message only (no traceback) so best-effort/cleanup paths stay quiet in operator logs.
 - File secrets backend is path-backed only: inline `value`/`secret`/PEM/body fields are rejected with guidance to use `module: inline`; readable `*_file` paths are required for configured token/TSIG/TLS/DNSSEC entries.
 - DockerHosts multi-endpoint setup normalizes host IP overrides and TTLs through shared `hosts_common` helpers and derives the plugin reload interval from the minimum positive endpoint interval.
@@ -115,7 +117,7 @@ All notable changes to this project will be documented in this file.
 - etc_hosts reverse maps include IPv6 as well as IPv4 via shared hosts helpers.
 
 ### Documentation
-- Documented multi-backend secrets stores in `docs/plugins/secrets.md`, including the `inline` vs `file` split, with examples `example_configs/secrets_file.yaml`, `example_configs/secrets_inline.yaml`, `example_configs/secrets_mysql_mariadb.yaml`, and `example_configs/secrets_enable_tls.yaml`.
+- Documented multi-backend secrets stores in `docs/plugins/secrets.md`, including the `inline` vs `file` split, `type` catalog field (not `kind`), consumer ref shape (`id`/`backend` + `key`), backend aliases, and MySQL legacy-column behavior, with examples `example_configs/secrets_file.yaml`, `example_configs/secrets_inline.yaml`, `example_configs/secrets_mysql_mariadb.yaml`, and `example_configs/secrets_enable_tls.yaml`.
 - Added example architecture diagram assets under `example_configs/` (`diagram.dot` / `diagram.png` and dark variants) generated from `secrets_enable_tls.yaml`.
 - Added `docs/plugins/resolve/unifi_hosts.md` and documented optional KubernetesHosts/ProxmoxHosts `endpoints[].id` labels in resolve plugin docs and examples.
 - UnifiHosts docs emphasize CIDR allow/block and `address_limit` behavior; trimmed verbose filter/logging sections.
@@ -130,6 +132,10 @@ All notable changes to this project will be documented in this file.
 
 ### Tests
 - Secrets core coverage (`tests/secrets/test_secrets_core.py`): registry aliases, file vs inline backends (path-only vs embedded), cross-mode field rejection, multi-backend router ambiguity, TSIG `key_sources type: secrets`, token/TLS helpers, DNSSEC keys_dir index and put.
+- Secrets backend unit extras: file/inline `type` normalization, MySQL legacy `kind` schema guards, router list-all TSIG sources, registry discovery edge cases (`tests/plugins/secrets/`), and web auth secret-ref helpers (`tests/server/test_http_helpers_extra.py`).
+- Broad coverage-gap packs (`*_extra.py`) across zone_records, hosts/resolve plugins, registries/SQL safety, DNS server/runtime/transports, admin/webserver handlers, stats/query-log backends, caches, config parser/profiles, DNSSEC signer, and core utils (safe_paths, security limits, vars).
+- Runtime/config and server additional coverage expansions for feature-flag coercion, ECS shapes, QTYPE labels, RFC1918 PTR detection, and trusted-network parsing.
+- SSHFP scan tests pass `--no-reverse-ptr` so target-expansion cases stay offline/deterministic.
 - Added `tests/test_tls_enable_flag.py` for `enable_tls` normalization and reject-when-disabled-with-certs validation.
 - Cache registry coverage for `set_cachetools_ttl` / `set_cachetools_maxsize` mutation and clearing after TTL changes; webserver cache override asserts underlying `TTLCache.ttl`.
 - Hosts common coverage for endpoint host-IP/TTL parsing, labels, and minimum positive reload intervals; contract/plugin init fixtures supply required Pydantic config placeholders.
