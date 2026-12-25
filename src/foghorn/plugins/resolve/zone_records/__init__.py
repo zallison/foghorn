@@ -1968,6 +1968,9 @@ class ZoneRecords(BasePlugin):
             self.config.get("watchdog_reject_absolute_paths", False)
         )
         watcher_path_allowlist_cfg = self.config.get("watchdog_data_directories")
+        # Restrictive allowlist only: the watchdog filters plugin.file_paths /
+        # bind_paths (already contained under data_root by normalize_paths),
+        # so entries here can narrow what is watched, never widen it.
         if watcher_path_allowlist_cfg is not None:
             self._watchdog_path_allowlist = helpers.normalize_path_allowlist(
                 watcher_path_allowlist_cfg
@@ -2532,6 +2535,8 @@ class ZoneRecords(BasePlugin):
         if not isinstance(persistence_cfg, dict) or not bool(persistence_cfg.get("enabled", False)):
             return None
         state_dir = persistence_cfg.get("state_dir")
+        if state_dir:
+            state_dir = helpers._enforce_journal_state_dir(state_dir)
         if not state_dir:
             state_dir = getattr(self, "_dns_update_journal_state_dir", None)
         if not state_dir:
@@ -2964,6 +2969,8 @@ class ZoneRecords(BasePlugin):
             return
 
         state_dir = persistence_cfg.get("state_dir")
+        if state_dir:
+            state_dir = helpers._enforce_journal_state_dir(state_dir)
         if not state_dir:
             try:
                 from foghorn.runtime_config import (  # type: ignore[attr-defined]

@@ -153,6 +153,32 @@ def _enforce_zone_file_path(path_text: str) -> str:
     return expanded
 
 
+def _enforce_journal_state_dir(state_dir: object) -> str:
+    """Brief: Contain a DNS UPDATE journal state_dir under server.data_root.
+
+    Inputs:
+      - state_dir: Configured state_dir value (str-like).
+
+    Outputs:
+      - str: Contained absolute path when data_root is set; the raw value
+        otherwise (legacy behavior unchanged). Runtime state dirs are not
+        config-supplied and bypass this helper.
+
+    Raises:
+      - ValueError: When the path escapes server.data_root.
+    """
+    text = str(state_dir)
+    try:
+        from foghorn.utils.safe_paths import enforce_data_root_path, get_data_root
+    except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+        return text
+    if get_data_root() is not None:
+        return enforce_data_root_path(
+            text, kind="ZoneRecords DNS UPDATE journal state_dir"
+        )
+    return text
+
+
 def normalize_paths(
     file_paths: Iterable[str] | None,
     legacy: str | None,

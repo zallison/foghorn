@@ -65,6 +65,31 @@ def _resolve_tsig_source_path(raw: str) -> str:
         raise TsigKeySourcePathError(str(exc)) from exc
 
 
+def _enforce_update_list_file_path(raw: str, kind: str) -> str:
+    """Brief: Enforce server.data_root containment for a DNS UPDATE list file.
+
+    Inputs:
+      - raw: Configured file path from a *_files entry.
+      - kind: Short label naming the field family for error messages.
+
+    Outputs:
+      - str: Contained absolute path when data_root is set; raw otherwise
+        (legacy behavior unchanged).
+
+    Raises:
+      - ValueError when the path escapes server.data_root (fail closed;
+        callers treat it like any other config error instead of loading an
+        empty list).
+    """
+    try:
+        from foghorn.utils.safe_paths import enforce_data_root_path, get_data_root
+    except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+        return raw
+    if get_data_root() is None:
+        return raw
+    return enforce_data_root_path(raw, kind=kind)
+
+
 def _get_file_signature(path: str) -> Tuple[int, int]:
     """Brief: Return a stable file signature for cache-key invalidation.
 
@@ -130,11 +155,15 @@ def load_cidr_list_from_file(path: str) -> List[str]:
     """Brief: Load newline-separated CIDR list from file.
 
     Inputs:
-      - path: File path.
+      - path: File path (enforced under server.data_root when set).
 
     Outputs:
       - List of CIDR strings (comments stripped, blank lines skipped).
+
+    Raises:
+      - ValueError when the path escapes server.data_root.
     """
+    path = _enforce_update_list_file_path(path, "ZoneRecords DNS UPDATE CIDR file")
     return _load_cidr_list_from_file_cached(path, _get_file_signature(path))
 
 
@@ -183,11 +212,15 @@ def load_names_list_from_file(path: str) -> List[str]:
     """Brief: Load newline-separated domain names from file.
 
     Inputs:
-      - path: File path.
+      - path: File path (enforced under server.data_root when set).
 
     Outputs:
       - List of domain names (comments stripped, blank lines skipped).
+
+    Raises:
+      - ValueError when the path escapes server.data_root.
     """
+    path = _enforce_update_list_file_path(path, "ZoneRecords DNS UPDATE names file")
     return _load_names_list_from_file_cached(path, _get_file_signature(path))
 
 

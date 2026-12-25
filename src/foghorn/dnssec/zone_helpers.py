@@ -331,6 +331,26 @@ def auto_sign_zones(
         from foghorn.dnssec import zone_signer as _zs
 
         keys_dir_cfg = dnssec_cfg_raw.get("keys_dir")
+        if keys_dir_cfg is not None:
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    try:
+                        keys_dir_cfg = enforce_data_root_path(
+                            str(keys_dir_cfg), kind="dnssec_signing keys_dir"
+                        )
+                    except ValueError as exc:
+                        # Fail open like every other auto-sign error path: serve
+                        # the zone unsigned, but name the escaping config path
+                        # instead of redacting the cause.
+                        log.warning("DNSSEC auto-sign skipped: %s", exc)
+                        return
         algorithm = dnssec_cfg_raw.get("algorithm") or "ECDSAP256SHA256"
         generate_policy = _normalize_generate_policy(
             dnssec_cfg_raw.get("generate"),
