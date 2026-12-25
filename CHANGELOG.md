@@ -453,7 +453,7 @@ All notable changes to this project will be documented in this file.
 - `docs/API.md` documents HTTP Basic auth (`server.http.auth.mode: basic`) and notes the built-in admin UI is token-oriented.
 - Filter and RateLimit example configs include `time_rules` and `deny_delay` respectively.
 - Operator note: startup backend preflight is fail-closed for configured cache and stats/query-log backends (`docs/README-DEV.md` and README).
-- `AGENTS.md` / `CONTRIBUTING.md` terminology prefers `allowlist` / `blocklist`; project structure paths corrected under `src/foghorn/`.
+- `CONTRIBUTING.md` terminology prefers `allowlist` / `blocklist`; project structure paths corrected under `src/foghorn/`.
 
 ## 0.7.1
 ### Added

@@ -722,7 +722,7 @@ class CatalogSecrets(SecretsStore):
                 # UnicodeDecodeError is a ValueError subclass; it is listed
                 # explicitly so discovered-file skipping covers decode and I/O
                 # failures too (security audit #50). Explicit files always
-                # re-raise: configured secrets paths fail closed (AGENTS.md).
+                # re-raise: configured secrets paths fail closed.
                 if not spec.explicit:
                     logger.warning(
                         "Failed loading catalog secrets file %s; skipping",
