@@ -145,6 +145,18 @@ class FileDownloader(BasePlugin):
         self.download_path: str = str(
             self.config.get("download_path", "./config/var/lists")
         )
+        try:
+            from foghorn.utils.safe_paths import (
+                enforce_data_root_path,
+                get_data_root,
+            )
+        except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+            pass
+        else:
+            if get_data_root() is not None:
+                self.download_path = enforce_data_root_path(
+                    self.download_path, kind="FileDownloader download_path"
+                )
 
         # Global defaults for per-URL options. add_comment may be None to
         # indicate "no header"; headers are only written when the effective
@@ -176,6 +188,19 @@ class FileDownloader(BasePlugin):
         self.url_files: list[str] = [
             str(path) for path in as_list(self.config.get("url_files"), "url_files")
         ]
+        try:
+            from foghorn.utils.safe_paths import (
+                enforce_data_root_path,
+                get_data_root,
+            )
+        except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+            pass
+        else:
+            if get_data_root() is not None:
+                self.url_files = [
+                    enforce_data_root_path(p, kind="FileDownloader url_files")
+                    for p in self.url_files
+                ]
         # interval_days is the primary public setting; interval_seconds remains an
         # internal, seconds-based representation. The legacy config key
         # 'interval_seconds' is still accepted as a deprecated alias.

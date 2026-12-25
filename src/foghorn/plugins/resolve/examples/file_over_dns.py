@@ -240,9 +240,22 @@ class FileOverDns(BasePlugin):
         mappings: Dict[str, FileMapping] = {}
         for entry in cfg_model.files:
             raw_path = os.path.expanduser(entry.file_path)
+            file_path = raw_path
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    file_path = enforce_data_root_path(
+                        raw_path, kind="FileOverDns file_path"
+                    )
             mappings[entry.name.lower()] = FileMapping(
                 name=entry.name.lower(),
-                file_path=raw_path,
+                file_path=file_path,
             )
         self._files_by_name: Dict[str, FileMapping] = mappings
 

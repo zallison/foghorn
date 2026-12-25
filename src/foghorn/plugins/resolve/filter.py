@@ -486,6 +486,19 @@ class Filter(BasePlugin):
         raw_db_path = self.config.get("db_path")
         # None/empty db_path => per-instance in-memory database.
         self.db_path: str = raw_db_path or ":memory:"
+        if self.db_path != ":memory:":
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    self.db_path = enforce_data_root_path(
+                        self.db_path, kind="Filter db_path"
+                    )
         self.strict_file_loading = bool(self.config.get("strict_file_loading", False))
         self.max_domain_labels = max(1, int(self.config.get("max_domain_labels", 32)))
         self.max_pattern_match_domain_length = max(
@@ -1721,12 +1734,23 @@ class Filter(BasePlugin):
         """
         resolved: List[str] = []
         for p in paths:
-            matches = sorted(glob.glob(p))
+            target = p
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    target = enforce_data_root_path(p, kind="Filter list file")
+            matches = sorted(glob.glob(target))
             if matches:
                 resolved.extend(matches)
             else:
-                if os.path.exists(p):
-                    resolved.append(p)
+                if os.path.exists(target):
+                    resolved.append(target)
                 else:
                     if strict:
                         raise FileNotFoundError(

@@ -181,6 +181,18 @@ class SQLite3TTLCache:
 
         db_path = self.db_path
         if db_path != ":memory:":
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    db_path = enforce_data_root_path(
+                        db_path, kind="SQLite cache db_path"
+                    )
             # Normalize paths for on-disk DBs.
             db_path = os.path.abspath(os.path.expanduser(db_path))
             self.db_path = db_path

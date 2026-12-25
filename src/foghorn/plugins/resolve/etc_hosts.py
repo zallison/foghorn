@@ -464,7 +464,22 @@ class EtcHosts(BasePlugin):
         raw = self.config.get("admin_editable_file_paths")
         if isinstance(raw, list) and raw:
             paths = [os.path.expanduser(str(p)) for p in raw if str(p).strip()]
-            return list(dict.fromkeys(paths))
+            paths = list(dict.fromkeys(paths))
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                return paths
+            if get_data_root() is not None:
+                return [
+                    enforce_data_root_path(
+                        p, kind="EtcHosts admin_editable_file_paths"
+                    )
+                    for p in paths
+                ]
+            return paths
         return list(dict.fromkeys(self.file_paths or []))
 
     def _admin_validate_name_and_ip(self, *, name: str, value: str) -> tuple[str, str]:

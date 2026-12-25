@@ -613,6 +613,18 @@ class BasePlugin:
         if isinstance(file_path, str) and file_path.strip():
             path = os.path.abspath(os.path.expanduser(file_path.strip()))
             try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    path = enforce_data_root_path(
+                        file_path.strip(), kind="plugin log file"
+                    )
+            try:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 file_handler = logging.FileHandler(path, mode="a", encoding="utf-8")
                 file_handler.setFormatter(formatter)

@@ -346,6 +346,16 @@ class SshKeys(BasePlugin):
         """
 
         db_path = self._resolve_db_path(self._db_path)
+        try:
+            from foghorn.utils.safe_paths import (
+                enforce_data_root_path,
+                get_data_root,
+            )
+        except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+            pass
+        else:
+            if get_data_root() is not None:
+                db_path = enforce_data_root_path(db_path, kind="SshKeys db_path")
         self._db_path = db_path
         dir_path = os.path.dirname(db_path) or "."
         try:

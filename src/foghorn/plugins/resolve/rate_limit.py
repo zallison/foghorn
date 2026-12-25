@@ -753,6 +753,20 @@ class RateLimit(BasePlugin):
           - The database is bounded via best-effort pruning in _maybe_prune_db().
         """
 
+        if self.db_path and self.db_path != ":memory:":
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    self.db_path = enforce_data_root_path(
+                        self.db_path, kind="RateLimit db_path"
+                    )
+
         dir_path = os.path.dirname(self.db_path)
         if dir_path:
             try:

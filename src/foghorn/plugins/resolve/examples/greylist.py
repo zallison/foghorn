@@ -113,6 +113,19 @@ class GreylistExample(BasePlugin):
         """
         Initializes the sqlite3 database.
         """
+        if self.db_path != ":memory:":
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    self.db_path = enforce_data_root_path(
+                        self.db_path, kind="Greylist db_path"
+                    )
         with self._lock:
             self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self.conn.execute("PRAGMA journal_mode=WAL")

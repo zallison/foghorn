@@ -237,3 +237,70 @@ def test_initialize_statistics_subsystem_warns_without_retention_limits(
         in rec.getMessage()
         for rec in caplog.records
     )
+
+
+def test_log_startup_security_warnings_warns_when_data_root_unset(caplog) -> None:
+    """Brief: Startup helper warns loudly when file-path containment is disabled.
+
+    Inputs:
+      - caplog fixture; server.data_root unset via safe_paths.set_data_root(None).
+
+    Outputs:
+      - None; asserts a warning states containment is disabled and recommends
+        setting server.data_root.
+    """
+    from foghorn.utils import safe_paths
+
+    previous = safe_paths.get_data_root()
+    safe_paths.set_data_root(None)
+    try:
+        with caplog.at_level("WARNING", logger="foghorn.main"):
+            main_mod._log_startup_security_warnings(
+                logger=main_mod.logging.getLogger("foghorn.main"),
+                cfg={},
+                resolver_mode="forward",
+                upstreams=[],
+                doh_cfg={},
+                axfr_enabled=False,
+                axfr_allow_clients=[],
+            )
+    finally:
+        safe_paths.set_data_root(previous)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("data_root is not set" in m for m in messages)
+    assert any("containment is disabled" in m for m in messages)
+    assert any("Set server.data_root" in m for m in messages)
+
+
+def test_log_startup_security_warnings_silent_when_data_root_set(
+    caplog, tmp_path
+) -> None:
+    """Brief: Startup helper stays silent about containment when data_root is set.
+
+    Inputs:
+      - caplog and tmp_path fixtures; server.data_root pointed at tmp_path.
+
+    Outputs:
+      - None; asserts no containment warning is emitted.
+    """
+    from foghorn.utils import safe_paths
+
+    previous = safe_paths.get_data_root()
+    safe_paths.set_data_root(str(tmp_path))
+    try:
+        with caplog.at_level("WARNING", logger="foghorn.main"):
+            main_mod._log_startup_security_warnings(
+                logger=main_mod.logging.getLogger("foghorn.main"),
+                cfg={},
+                resolver_mode="forward",
+                upstreams=[],
+                doh_cfg={},
+                axfr_enabled=False,
+                axfr_allow_clients=[],
+            )
+    finally:
+        safe_paths.set_data_root(previous)
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert not any("data_root is not set" in m for m in messages)

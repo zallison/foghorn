@@ -131,6 +131,28 @@ def _path_is_within_allowlist(
     return False
 
 
+def _enforce_zone_file_path(path_text: str) -> str:
+    """Brief: Expand and contain a zone file path under server.data_root.
+
+    Inputs:
+      - path_text: Raw zone file path string.
+
+    Outputs:
+      - str: Expanded path; contained under data_root when it is set.
+
+    Raises:
+      - ValueError: When the path escapes server.data_root.
+    """
+    expanded = os.path.expanduser(str(path_text))
+    try:
+        from foghorn.utils.safe_paths import enforce_data_root_path, get_data_root
+    except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+        return expanded
+    if get_data_root() is not None:
+        return enforce_data_root_path(expanded, kind="ZoneRecords zone file path")
+    return expanded
+
+
 def normalize_paths(
     file_paths: Iterable[str] | None,
     legacy: str | None,
@@ -167,7 +189,7 @@ def normalize_paths(
                     expanded,
                 )
                 continue
-            paths.append(expanded)
+            paths.append(_enforce_zone_file_path(expanded))
     if legacy:
         expanded = os.path.expanduser(str(legacy))
         if allowlist and not _path_is_within_allowlist(expanded, allowlist):
@@ -176,7 +198,7 @@ def normalize_paths(
                 expanded,
             )
         else:
-            paths.append(expanded)
+            paths.append(_enforce_zone_file_path(expanded))
     if not paths:
         raise ValueError("No paths given")
     # De-duplicate while preserving order
@@ -344,7 +366,13 @@ def normalize_bind_paths(
                 )
                 continue
 
-        entries.append({"path": expanded_path, "origin": origin_norm, "ttl": ttl_norm})
+        entries.append(
+            {
+                "path": _enforce_zone_file_path(expanded_path),
+                "origin": origin_norm,
+                "ttl": ttl_norm,
+            }
+        )
 
     return entries
 

@@ -244,6 +244,28 @@ def _resolve_default_db_path(config_path: str | None) -> Path | None:
     return None
 
 
+def _enforce_audit_db_path(path: Path) -> Path:
+    """Brief: Contain the API audit DB path under server.data_root when set.
+
+    Inputs:
+      - path: Resolved audit database path.
+
+    Outputs:
+      - Path: Contained (absolute) path; unchanged when data_root is unset.
+
+    Raises:
+      - ValueError: When the path escapes server.data_root.
+    """
+
+    try:
+        from foghorn.utils.safe_paths import enforce_data_root_path, get_data_root
+    except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+        return path
+    if get_data_root() is None:
+        return path
+    return Path(enforce_data_root_path(str(path), kind="API audit db_path"))
+
+
 def _resolve_db_path(web_cfg: Dict[str, Any], config_path: str | None) -> Path | None:
     """Brief: Resolve configured SQLite path for API audit logs.
 
@@ -270,8 +292,11 @@ def _resolve_db_path(web_cfg: Dict[str, Any], config_path: str | None) -> Path |
                 p = Path(config_path).expanduser().resolve().parent / p
             else:
                 p = Path.cwd() / p
-        return p.resolve()
-    return _resolve_default_db_path(config_path)
+        return _enforce_audit_db_path(p.resolve())
+    default_path = _resolve_default_db_path(config_path)
+    if default_path is None:
+        return None
+    return _enforce_audit_db_path(default_path)
 
 
 @dataclass

@@ -237,6 +237,20 @@ class SqliteStatsStore(BaseStatsStore):
                 current query_log schema.
         """
 
+        if self._db_path != ":memory:":
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    self._db_path = enforce_data_root_path(
+                        self._db_path, kind="query log SQLite db_path"
+                    )
+
         dir_path = os.path.dirname(self._db_path)
         if dir_path:
             os.makedirs(dir_path, exist_ok=True)

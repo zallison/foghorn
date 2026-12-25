@@ -745,6 +745,24 @@ def _collect_rate_limit_stats(
         db_paths.append(default_db)
 
     for path in db_paths:
+        try:
+            from foghorn.utils.safe_paths import enforce_data_root_path, get_data_root
+        except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+            pass
+        else:
+            if get_data_root() is not None:
+                try:
+                    path = enforce_data_root_path(
+                        path, kind="rate limit dashboard db_path"
+                    )
+                except ValueError as exc:
+                    logger.warning(
+                        "RateLimit dashboard: skipping db_path %s outside "
+                        "data_root: %s",
+                        path,
+                        exc,
+                    )
+                    continue
         lookback_seconds = _coerce_nonnegative_int(db_lookbacks.get(path), default=0)
         limit_settings = db_limit_settings.get(path, {})
         window_seconds = _coerce_nonnegative_int(

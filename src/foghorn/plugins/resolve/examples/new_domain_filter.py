@@ -315,6 +315,19 @@ class NewDomainFilterExample(BasePlugin):
         Outputs:
             None
         """
+        if self.whois_db_path != ":memory:":
+            try:
+                from foghorn.utils.safe_paths import (
+                    enforce_data_root_path,
+                    get_data_root,
+                )
+            except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+                pass
+            else:
+                if get_data_root() is not None:
+                    self.whois_db_path = enforce_data_root_path(
+                        self.whois_db_path, kind="NewDomainFilter whois_db_path"
+                    )
         with self._db_lock:
             self._conn = sqlite3.connect(self.whois_db_path, check_same_thread=False)
             self._conn.execute("PRAGMA journal_mode=WAL")

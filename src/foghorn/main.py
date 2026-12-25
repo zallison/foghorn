@@ -1629,6 +1629,16 @@ def _log_startup_security_warnings(
       - None.
     """
 
+    from foghorn.utils.safe_paths import get_data_root
+
+    if get_data_root() is None:
+        logger.warning(
+            "server.data_root is not set; file-path containment is disabled and "
+            "config-supplied file paths (SQLite databases, list files, zone files, "
+            "log files) are used as given. Set server.data_root to confine all "
+            "config-supplied file paths to a single directory."
+        )
+
     if bool(doh_cfg.get("enabled", False)):
         doh_host = str(doh_cfg.get("host", "127.0.0.1"))
         doh_cert_file = doh_cfg.get("cert_file")
