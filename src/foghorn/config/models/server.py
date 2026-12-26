@@ -786,7 +786,7 @@ class TsigFeatureConfig(StrictModel):
         default=None,
         description=(
             "Minimum accepted TSIG algorithm name; lowers the default sha256 "
-            "floor for legacy peers (e.g. 'hmac-md5'). Unset keeps the default "
+            "floor for legacy peers. Unset keeps the default "
             "floor; unknown names warn and fall back instead of disabling it."
         ),
     )

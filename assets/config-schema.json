@@ -1116,8 +1116,8 @@
       "description": "Brief: DNS-over-HTTPS listener configuration under server.listen.doh.",
       "properties": {
         "allow_threaded_fallback": {
-          "default": true,
-          "description": "Type: boolean. Default: true.",
+          "default": false,
+          "description": "Type: boolean. Default: false.",
           "title": "Allow Threaded Fallback",
           "type": "boolean"
         },
@@ -1684,8 +1684,8 @@
       "description": "Brief: UDP listener configuration under server.listen.udp.\n\nInputs:\n  - enabled/host/port plus in-flight and size limits.\n\nOutputs:\n  - ListenerUdp model.",
       "properties": {
         "allow_threaded_fallback": {
-          "default": true,
-          "description": "Type: boolean. Default: true.",
+          "default": false,
+          "description": "Type: boolean. Default: false.",
           "title": "Allow Threaded Fallback",
           "type": "boolean"
         },
@@ -7993,14 +7993,6 @@
           ],
           "default": null,
           "description": "Type: null."
-        },
-        "tsig_keys": {
-          "description": "Legacy alias for server.axfr.tsig.keys.",
-          "items": {
-            "$ref": "#/$defs/AxfrTsigKey"
-          },
-          "title": "Tsig Keys",
-          "type": "array"
         }
       },
       "title": "ServerAxfrConfig",
@@ -8543,8 +8535,8 @@
           "description": "Type: null."
         },
         "allow_threaded_fallback": {
-          "default": true,
-          "description": "Type: boolean. Default: true.",
+          "default": false,
+          "description": "Type: boolean. Default: false.",
           "title": "Allow Threaded Fallback",
           "type": "boolean"
         },
@@ -9205,12 +9197,11 @@
         },
         "mode": {
           "default": "forward",
-          "description": "Resolver mode: forward | recursive | master (none). Default: \"forward\".",
+          "description": "Resolver mode: forward | recursive | master. Default: \"forward\".",
           "enum": [
             "forward",
             "recursive",
-            "master",
-            "none"
+            "master"
           ],
           "title": "Mode",
           "type": "string"
@@ -9841,7 +9832,7 @@
             }
           ],
           "default": null,
-          "description": "Minimum accepted TSIG algorithm name; lowers the default sha256 floor for legacy peers (e.g. 'hmac-md5'). Unset keeps the default floor; unknown names warn and fall back instead of disabling it.",
+          "description": "Minimum accepted TSIG algorithm name; lowers the default sha256 floor for legacy peers. Unset keeps the default floor; unknown names warn and fall back instead of disabling it.",
           "title": "Min Algorithm"
         },
         "mode": {
@@ -18669,71 +18660,6 @@
                 "object",
                 "null"
               ]
-            },
-            "tsig_keys": {
-              "description": "Legacy alias for server.axfr.tsig.keys.",
-              "items": {
-                "additionalProperties": false,
-                "description": "Brief: One inline AXFR/IXFR TSIG key.",
-                "properties": {
-                  "algorithm": {
-                    "default": "hmac-sha256",
-                    "description": "Type: string. Default: \"hmac-sha256\".",
-                    "title": "Algorithm",
-                    "type": "string"
-                  },
-                  "comment": {
-                    "anyOf": [
-                      {
-                        "description": "Type: string.",
-                        "maxLength": 254,
-                        "type": "string"
-                      },
-                      {
-                        "description": "Type: null.",
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Optional human metadata string (max 254 characters).",
-                    "title": "Comment"
-                  },
-                  "id": {
-                    "anyOf": [
-                      {
-                        "description": "Type: string.",
-                        "maxLength": 254,
-                        "type": "string"
-                      },
-                      {
-                        "description": "Type: null.",
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Optional human metadata string (max 254 characters).",
-                    "title": "Id"
-                  },
-                  "name": {
-                    "description": "Type: string.",
-                    "title": "Name",
-                    "type": "string"
-                  },
-                  "secret": {
-                    "description": "Type: string.",
-                    "title": "Secret",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "name",
-                  "secret"
-                ],
-                "title": "AxfrTsigKey",
-                "type": "object"
-              },
-              "title": "Tsig Keys",
-              "type": "array"
             }
           },
           "type": [
@@ -19906,7 +19832,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "Minimum accepted TSIG algorithm name; lowers the default sha256 floor for legacy peers (e.g. 'hmac-md5'). Unset keeps the default floor; unknown names warn and fall back instead of disabling it.",
+                  "description": "Minimum accepted TSIG algorithm name; lowers the default sha256 floor for legacy peers. Unset keeps the default floor; unknown names warn and fall back instead of disabling it.",
                   "title": "Min Algorithm"
                 },
                 "mode": {
@@ -20037,8 +19963,8 @@
               ]
             },
             "allow_threaded_fallback": {
-              "default": true,
-              "description": "Type: boolean. Default: true.",
+              "default": false,
+              "description": "Type: boolean. Default: false.",
               "title": "Allow Threaded Fallback",
               "type": "boolean"
             },
@@ -20977,8 +20903,8 @@
               "description": "Brief: DNS-over-HTTPS listener configuration under server.listen.doh.",
               "properties": {
                 "allow_threaded_fallback": {
-                  "default": true,
-                  "description": "Type: boolean. Default: true.",
+                  "default": false,
+                  "description": "Type: boolean. Default: false.",
                   "title": "Allow Threaded Fallback",
                   "type": "boolean"
                 },
@@ -21581,8 +21507,8 @@
               "description": "Brief: UDP listener configuration under server.listen.udp.\n\nInputs:\n  - enabled/host/port plus in-flight and size limits.\n\nOutputs:\n  - ListenerUdp model.",
               "properties": {
                 "allow_threaded_fallback": {
-                  "default": true,
-                  "description": "Type: boolean. Default: true.",
+                  "default": false,
+                  "description": "Type: boolean. Default: false.",
                   "title": "Allow Threaded Fallback",
                   "type": "boolean"
                 },
@@ -21878,12 +21804,11 @@
             },
             "mode": {
               "default": "forward",
-              "description": "Resolver mode: forward | recursive | master (none). Default: \"forward\".",
+              "description": "Resolver mode: forward | recursive | master. Default: \"forward\".",
               "enum": [
                 "forward",
                 "recursive",
-                "master",
-                "none"
+                "master"
               ],
               "title": "Mode",
               "type": "string"
@@ -22619,4 +22544,3 @@
   "title": "Foghorn Config",
   "type": "object"
 }
-
