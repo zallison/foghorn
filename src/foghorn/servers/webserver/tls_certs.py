@@ -271,7 +271,7 @@ def enforce_admin_tls_path_allowlist(
     *paths: str | None,
     config_path: str | None = None,
 ) -> None:
-    """Brief: Require admin TLS paths stay under the config directory.
+    """Brief: Require admin TLS paths stay under the config directory or data_root.
 
     Inputs:
       - paths: cert_file/key_file/keys_dir path strings (None ignored).
@@ -279,13 +279,26 @@ def enforce_admin_tls_path_allowlist(
         allowlist is not enforced (no trusted config root is known).
 
     Outputs:
-      - None. Raises ValueError when a path escapes the allowed base directory.
+      - None. Raises ValueError when a path escapes the allowed base directories.
+
+    Notes:
+      - When server.data_root is set, paths under data_root are also allowed:
+        secrets-backend TLS material is staged under data_root for containment
+        (see foghorn.plugins.secrets.resolve.materialize_tls_paths).
     """
 
     if not (config_path and str(config_path).strip()):
         return
 
-    base = _config_base_dir(config_path)
+    bases = [_config_base_dir(config_path)]
+    try:
+        from foghorn.utils.safe_paths import get_data_root
+    except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+        pass
+    else:
+        data_root = get_data_root()
+        if data_root and str(data_root).strip():
+            bases.append(Path(str(data_root)).expanduser().resolve(strict=False))
     for raw in paths:
         if not raw:
             continue
@@ -295,10 +308,11 @@ def enforce_admin_tls_path_allowlist(
             resolved = candidate.resolve(strict=False)
         except Exception as exc:
             raise ValueError(f"invalid admin TLS path {raw!r}: {exc}") from exc
-        if not _is_path_within(resolved, base):
+        if not any(_is_path_within(resolved, base) for base in bases):
             raise ValueError(
                 f"admin TLS path {str(resolved)!r} must be under config directory "
-                f"{str(base)!r} (server.http.cert_file/key_file/keys_dir)"
+                f"{str(bases[0])!r} or server.data_root "
+                f"(server.http.cert_file/key_file/keys_dir)"
             )
 
 

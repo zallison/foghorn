@@ -658,7 +658,7 @@ class CatalogSecrets(SecretsStore):
 
         root_raw = config.get("root", config.get("base_dir"))
         self._base = (
-            Path(str(root_raw)).expanduser().resolve(strict=False)
+            _resolve_path(root_raw, base=None, kind="catalog secrets root")
             if root_raw is not None and str(root_raw).strip()
             else None
         )

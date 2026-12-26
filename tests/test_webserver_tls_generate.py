@@ -622,6 +622,66 @@ def test_tls_path_allowlist_accepts_under_config_dir(tmp_path: Path) -> None:
     assert out == (str(cert), str(key))
 
 
+def test_tls_path_allowlist_accepts_under_data_root(tmp_path: Path) -> None:
+    """Brief: cert/key under server.data_root are accepted when data_root is set.
+
+    Inputs:
+      - tmp_path config file; data_root set to a separate directory holding
+        the cert/key (secrets TLS material staged under data_root).
+
+    Outputs:
+      - Paths returned unchanged; no ValueError.
+    """
+
+    from foghorn.utils.safe_paths import set_data_root
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("server: {}\n", encoding="utf-8")
+    data_root = tmp_path / "data"
+    (data_root / "keys").mkdir(parents=True)
+    cert = data_root / "keys" / "a.pem"
+    key = data_root / "keys" / "a.key"
+    cert.write_text("C", encoding="utf-8")
+    key.write_text("K", encoding="utf-8")
+
+    set_data_root(str(data_root))
+    try:
+        out = ensure_admin_tls_files(
+            {
+                "generate": "no",
+                "cert_file": str(cert),
+                "key_file": str(key),
+            },
+            config_path=str(cfg_path),
+        )
+    finally:
+        set_data_root(None)
+    assert out == (str(cert), str(key))
+
+
+def test_tls_path_allowlist_error_names_data_root(tmp_path: Path) -> None:
+    """Brief: The escape error message mentions server.data_root as an allowed base.
+
+    Inputs:
+      - tmp_path config file and a cert under /etc.
+
+    Outputs:
+      - ValueError whose message names both the config directory and data_root.
+    """
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("server: {}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="server.data_root"):
+        ensure_admin_tls_files(
+            {
+                "generate": "no",
+                "cert_file": "/etc/ssl/cert.pem",
+                "key_file": "/etc/ssl/key.pem",
+            },
+            config_path=str(cfg_path),
+        )
+
+
 def test_enable_admin_false_hides_reload_restart() -> None:
     """Brief: enable_admin=false removes reload/restart control-plane routes.
 

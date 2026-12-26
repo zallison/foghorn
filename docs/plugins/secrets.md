@@ -36,11 +36,13 @@ secrets:
         entries:
           - id: admin-api
             type: token
-            value_file: ./keys/admin.token
-          - id: admin-tls
+            path: ./keys/admin.token
+          - id: admin-tls-cert
             type: tls
-            cert_file: ./keys/admin.crt
-            key_file: ./keys/admin.key
+            path: ./keys/admin.crt
+          - id: admin-tls-key
+            type: tls
+            path: ./keys/admin.key
     - id: tsig-db
       module: mysql
       config:
@@ -52,7 +54,9 @@ secrets:
     - id: dnssec-keys
       module: file
       config:
-        keys_dir: ./keys/dnssec
+        entries:
+          - id: dnssec
+            path: ./keys/dnssec
 ```
 
 Single-backend shorthand (`module` + `config`; optional `id`/`name`, else the
@@ -65,11 +69,11 @@ secrets:
     entries:
       - id: admin-api
         type: token
-        value_file: ./keys/admin.token
+        path: ./keys/admin.token
 ```
 
 Inline material uses a separate backend (`module: inline`); the `file` backend
-rejects in-config PEMs/tokens/secrets and only accepts path fields.
+rejects in-config PEMs/tokens/secrets and only accepts path material.
 
 ## References
 
@@ -81,16 +85,17 @@ Consumers **must** name both:
 When `key` is present, `id` names the backend (same role as `backend`).
 
 ```yaml
-# Combined TLS secret (one entry holding cert + key) under backend local-files
-cert_secret: { id: local-files, key: admin-tls }
-key_secret:  { id: local-files, key: admin-tls }
+# File backend: one path per entry; the referenced id picks the cert/key role
+cert_secret: { id: local-files, key: admin-tls-cert }
+key_secret:  { id: local-files, key: admin-tls-key }
 
-# Separate cert/key secrets in the same backend (also valid)
-# cert_secret: { id: local-files, key: server1-tls-cert-secret }
-# key_secret:  { id: local-files, key: server1-tls-secret }
+# Backends with multi-field entries (catalog/inline/mysql) may also hold
+# cert + key in one entry and reference it from both fields
+# cert_secret: { id: catalog, key: admin-tls }
+# key_secret:  { id: catalog, key: admin-tls }
 
 # Equivalent with explicit backend field
-cert_secret: { backend: local-files, key: admin-tls }
+# cert_secret: { backend: local-files, key: admin-tls-cert }
 
 server:
   http:
@@ -204,15 +209,31 @@ default to `<zone>-ksk` / `<zone>-zsk`.
 
 Aliases: `file`, `files`, `filesystem`, `local`.
 
-- `entries[]`: catalog of secrets (**path fields only**):
-  - token: `value_file` / `token_file` / `secret_file`
-  - tsig: `secret_file` (plus `name` / `algorithm` / allow-list extras)
-  - tls: `cert_file`/`cert`, `key_file`/`key`, `ca_file`/`ca`
-  - dnssec: `key_file` / `private_key_file` (plus `zone` / `key_type`)
+- `entries[]`: catalog of secrets, each with a **single `path`** (one path per
+  entry):
+  - token: `path` to the token file
+  - tsig: `path` to the secret file (plus `name` / `algorithm` / allow-list
+    extras)
+  - tls: `path` to a PEM file; one entry per cert/key/ca (the referenced entry
+    id picks the role — `cert_secret`/`key_secret`/`ca_secret` fall back
+    across the populated PEM slots)
+  - dnssec: `path` to a key file (plus `zone` / `key_type`), or a `path` that
+    is a **directory**: the DNSSEC keys index (`domainkey_<apex>.{ksk,zsk}.key`)
+  - credentials: the sole exception — keeps `username_file`/`user_file` +
+    `password_file` (two-file type)
+- `type` is required on file entries, except directory `path` entries whose
+  type may be omitted (auto-detected as a DNSSEC keys directory)
+- Legacy per-entry field names (`value_file`, `token_file`, `secret_file`,
+  `cert_file`, `cert`, `key_file`, `key`, `ca_file`, `ca`,
+  `private_key_file`) are rejected with an error naming `path`; backend-level
+  `keys_dir` is rejected too — use an entry whose `path` is a directory
 - Inline `token` / `secret` / `*_pem` values are rejected; use `module: inline`
-- `keys_dir`: index DNSSEC PEMs from disk (`domainkey_<apex>.{ksk,zsk}.key`)
 - `root` / `base_dir`: base for relative paths
-- Writable `put()` for DNSSEC generate (writes under `keys_dir` when set)
+- Writable `put()` for DNSSEC generate (writes under the keys directory entry,
+  creating it on demand when its path does not exist yet)
+- When `server.data_root` is set, `root`/`base_dir` and every entry `path`
+  must resolve under that root (same containment as logs/etc_hosts); the
+  backend fails closed on explicit paths that escape
 
 ### `inline`
 
@@ -220,7 +241,8 @@ Aliases: `inline`, `config`, `embedded`, `literal`.
 
 - `entries[]`: in-config material only (`token` / `value` / `secret` /
   `cert_pem` / `key_pem` / `ca_pem` / `private_key_pem` / …)
-- File path fields (`value_file`, `cert_file`, `keys_dir`, `root`, …) are rejected
+- File path fields (`path`, `value_file`, `cert_file`, `keys_dir`, `root`, …)
+  are rejected
 - Intended for fixtures and tightly controlled environments; prefer `file` or
   `mysql` in production
 
@@ -244,7 +266,8 @@ stripper), or YAML (`.yaml` / `.yml` via PyYAML `safe_load`).
 - Document shapes: an array of entries, an object with `entries` /
   `secrets` wrapping the array, a single entry object, or a `{label: entry}`
   mapping (the label becomes the entry id)
-- Entry fields follow the `inline` / `file` conventions:
+- Entry fields (the catalog keeps per-field `*_file` names; the `file` backend
+  uses a single `path` instead):
   - token: `token` / `value` / `secret` (or `value_file` / `token_file` /
     `secret_file`)
   - credentials: `username`/`user` + `password`/`secret` (or

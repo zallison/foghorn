@@ -282,6 +282,36 @@ def test_data_root_blocks_path_escape(
         set_data_root(None)
 
 
+def test_data_root_blocks_catalog_root_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Brief: backend root/base_dir must stay under server.data_root when set.
+
+    Inputs:
+      - tmp_path with a contained root and a catalog file inside it; the
+        backend root points outside the contained root.
+
+    Outputs:
+      - ValueError when the catalog backend root escapes data_root.
+    """
+
+    from foghorn.utils.safe_paths import set_data_root
+
+    root = tmp_path / "contained"
+    root.mkdir()
+    catalog = root / "c.json"
+    catalog.write_text(
+        json.dumps([{"id": "t", "type": "token", "token": "x"}]),
+        encoding="utf-8",
+    )
+    set_data_root(str(root))
+    try:
+        with pytest.raises(ValueError, match="data_root"):
+            CatalogSecrets(files=[str(catalog)], root=str(tmp_path))
+    finally:
+        set_data_root(None)
+
+
 def test_missing_id_type_log_omits_secret_values(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -118,7 +118,8 @@ def test_inline_rejects_file_fields():
     """Brief: File-path fields on inline entries raise ValueError.
 
     Inputs:
-      - Entries carrying cert_file / secret_file / root / keys_dir fields.
+      - Entries carrying cert_file / secret_file / path / root / keys_dir
+        fields.
     Outputs:
       - ValueError listing the offending fields; None-valued fields pass.
     """
@@ -126,10 +127,13 @@ def test_inline_rejects_file_fields():
     with pytest.raises(ValueError, match="has file fields \\['cert_file'\\]"):
         InlineSecrets(entries=[_entry(cert_file="/etc/cert.pem")])
 
+    with pytest.raises(ValueError, match="has file fields \\['path'\\]"):
+        InlineSecrets(entries=[_entry(path="/etc/cert.pem")])
+
     with pytest.raises(ValueError, match="has file fields"):
         InlineSecrets(entries=[_entry(root="/srv", base_dir="/srv", keys_dir="/k")])
 
-    store = InlineSecrets(entries=[_entry(cert_file=None, root=None)])
+    store = InlineSecrets(entries=[_entry(cert_file=None, root=None, path=None)])
     assert store.list()[0].id == "s1"
 
 

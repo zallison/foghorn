@@ -123,9 +123,9 @@ def test_file_entry_missing_id_or_type_ignored(caplog):
     """
 
     entries = [
-        {"type": "token", "value_file": "/nonexistent"},
-        {"id": "s2", "value_file": "/nonexistent"},
-        {"id": "  ", "type": "token", "value_file": "/nonexistent"},
+        {"type": "token", "path": "/nonexistent"},
+        {"id": "s2", "path": "/nonexistent"},
+        {"id": "  ", "type": "token", "path": "/nonexistent"},
         {"name": "from-name", "type": "gnupg"},
     ]
     with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
@@ -155,13 +155,54 @@ def test_file_entry_type_normalized():
     assert g.meta == {"keyserver": "ks"}
 
 
+def test_file_legacy_path_fields_rejected():
+    """Brief: Removed per-entry path field names raise, naming 'path'.
+
+    Inputs:
+      - Entries using each removed field name (value_file/cert_file/...).
+    Outputs:
+      - ValueError naming the removed fields and the single 'path' field.
+    """
+
+    for field in (
+        "value_file",
+        "token_file",
+        "secret_file",
+        "cert_file",
+        "cert",
+        "key_file",
+        "key",
+        "ca_file",
+        "ca",
+        "private_key_file",
+    ):
+        with pytest.raises(ValueError, match=r"uses removed path fields") as excinfo:
+            FileSecrets(entries=[{"id": "t", "type": "tls", field: "/tmp/x.pem"}])
+        assert field in str(excinfo.value)
+        assert "'path'" in str(excinfo.value)
+
+
+def test_file_backend_keys_dir_rejected():
+    """Brief: Backend-level keys_dir raises, pointing at entry 'path'.
+
+    Inputs:
+      - Config with keys_dir set.
+    Outputs:
+      - ValueError naming the entry path replacement.
+    """
+
+    with pytest.raises(ValueError, match="no longer supports config 'keys_dir'") as excinfo:
+        FileSecrets(keys_dir="/tmp/keys")
+    assert "'path'" in str(excinfo.value)
+
+
 def test_file_root_base_dir_resolution(tmp_path):
     """Brief: root wins over base_dir; empty root disables the base.
 
     Inputs:
       - Stores configured with root+base_dir, base_dir only, and root=''.
     Outputs:
-      - Relative cert_file resolves under root, then base_dir, then nowhere.
+      - Relative entry path resolves under root, then base_dir, then nowhere.
     """
 
     root = tmp_path / "root"
@@ -171,35 +212,35 @@ def test_file_root_base_dir_resolution(tmp_path):
     store = FileSecrets(
         root=str(root),
         base_dir=str(tmp_path),
-        entries=[{"id": "t", "type": "tls", "cert_file": "cert.pem"}],
+        entries=[{"id": "t", "type": "tls", "path": "cert.pem"}],
     )
     assert store.get("t").cert_pem == b"CERT"
 
     store = FileSecrets(
         base_dir=str(tmp_path),
-        entries=[{"id": "t", "type": "tls", "cert_file": "other.pem"}],
+        entries=[{"id": "t", "type": "tls", "path": "other.pem"}],
     )
     assert store.get("t").cert_pem == b"OTHER"
 
     store = FileSecrets(
         root="",
-        entries=[{"id": "t", "type": "tls", "cert_file": str(root / "cert.pem")}],
+        entries=[{"id": "t", "type": "tls", "path": str(root / "cert.pem")}],
     )
     assert store.get("t").cert_pem == b"CERT"
 
 
-def test_file_keys_dir_relative_to_root(tmp_path):
-    """Brief: Relative keys_dir resolves against root/base_dir.
+def test_file_dnssec_dir_relative_to_root(tmp_path):
+    """Brief: A directory entry path resolves against root/base_dir.
 
     Inputs:
-      - root set, keys_dir='keys' containing one domainkey_ file.
+      - root set; entry path 'keys' (relative) containing one domainkey_ file.
     Outputs:
-      - The keys_dir record is indexed under its normalized zone id.
+      - The keys directory record is indexed under its normalized zone id.
     """
 
     root = tmp_path / "root"
     _write(root / "keys" / "domainkey_rel_org.ksk.key", b"K1")
-    store = FileSecrets(root=str(root), keys_dir="keys")
+    store = FileSecrets(root=str(root), entries=[{"id": "keys", "path": "keys"}])
     rec = store.get("rel.org-ksk")
     assert rec is not None
     assert rec.private_key_pem == b"K1"
@@ -207,13 +248,13 @@ def test_file_keys_dir_relative_to_root(tmp_path):
     assert rec.key_type == "ksk"
 
 
-def test_file_tls_reads_pems_paths_and_aliases(tmp_path):
-    """Brief: TLS reads cert/key/ca via both field aliases and records paths.
+def test_file_tls_single_path_entries_store_cert_slot(tmp_path):
+    """Brief: Single-path TLS entries store the PEM in the cert slot.
 
     Inputs:
-      - Entry using 'cert'/'key_file'/'ca_file' pointing at real files.
+      - Three tls entries, one path each (cert/key/ca material).
     Outputs:
-      - Bytes PEMs and resolved cert_path/key_path/ca_path on the record.
+      - Bytes PEMs in cert_pem and resolved cert_path on each record.
     """
 
     cert = _write(tmp_path / "c.pem", b"\x00\x01bin")
@@ -221,80 +262,56 @@ def test_file_tls_reads_pems_paths_and_aliases(tmp_path):
     ca = _write(tmp_path / "ca.pem", b"CA")
     store = FileSecrets(
         entries=[
-            {
-                "id": "t",
-                "type": "tls",
-                "cert": str(cert),
-                "key_file": str(key),
-                "ca_file": str(ca),
-            }
+            {"id": "t-cert", "type": "tls", "path": str(cert)},
+            {"id": "t-key", "type": "tls", "path": str(key)},
+            {"id": "t-ca", "type": "tls", "path": str(ca)},
         ]
     )
-    rec = store.get("t")
-    assert rec.cert_pem == b"\x00\x01bin"
-    assert rec.key_pem == b"KEY"
-    assert rec.ca_pem == b"CA"
-    assert Path(rec.cert_path) == cert.resolve()
-    assert Path(rec.key_path) == key.resolve()
-    assert Path(rec.ca_path) == ca.resolve()
+    assert store.get("t-cert").cert_pem == b"\x00\x01bin"
+    assert Path(store.get("t-cert").cert_path) == cert.resolve()
+    assert store.get("t-key").cert_pem == b"KEY"
+    assert Path(store.get("t-key").cert_path) == key.resolve()
+    assert store.get("t-ca").cert_pem == b"CA"
+    assert Path(store.get("t-ca").cert_path) == ca.resolve()
 
 
 def test_file_tls_missing_material_raises(tmp_path):
-    """Brief: TLS entries fail closed on absent explicit paths and no fields.
+    """Brief: TLS entries fail closed on absent or unreadable paths.
 
     Inputs:
-      - Entry with no path fields; cert_file missing; cert present but
-        key_file missing; missing 'cert' alias; path pointing at a directory.
+      - Entry with no path; entry with a missing path file; entry whose path
+        is a directory with an explicit tls type.
     Outputs:
-      - ValueError naming the offending field, or the requires-readable list
-        when no path field is set at all.
+      - ValueError 'type=tls requires readable path' for the first two;
+        ValueError naming the directory conflict for the third.
     """
 
-    with pytest.raises(
-        ValueError,
-        match=(r"type=tls requires readable cert_file and/or key_file and/or ca_file"),
-    ):
+    with pytest.raises(ValueError, match=r"type=tls requires readable path"):
         FileSecrets(entries=[{"id": "t", "type": "tls"}])
 
-    with pytest.raises(ValueError, match=r"cert_file file .* is missing or not readable"):
+    with pytest.raises(ValueError, match=r"type=tls requires readable path"):
         FileSecrets(
             entries=[
                 {
                     "id": "t",
                     "type": "tls",
-                    "cert_file": str(tmp_path / "nope.pem"),
+                    "path": str(tmp_path / "nope.pem"),
                 }
             ]
         )
 
-    cert = _write(tmp_path / "c.pem", b"CERT")
-    with pytest.raises(ValueError, match=r"key_file file .* is missing or not readable"):
-        FileSecrets(
-            entries=[
-                {
-                    "id": "t",
-                    "type": "tls",
-                    "cert_file": str(cert),
-                    "key_file": str(tmp_path / "nope.key"),
-                }
-            ]
-        )
-
-    with pytest.raises(ValueError, match=r"cert file .* is missing or not readable"):
-        FileSecrets(entries=[{"id": "t", "type": "tls", "cert": str(tmp_path / "nope")}])
-
-    # A directory is not a readable file either.
-    with pytest.raises(ValueError, match=r"cert_file file .* is missing or not readable"):
-        FileSecrets(entries=[{"id": "t", "type": "tls", "cert_file": str(tmp_path)}])
+    with pytest.raises(ValueError, match="is a directory"):
+        FileSecrets(entries=[{"id": "t", "type": "tls", "path": str(tmp_path)}])
 
 
 def test_file_tls_unreadable_file_raises_value_error(tmp_path, monkeypatch):
-    """Brief: An existing but unreadable cert file raises ValueError, not OSError.
+    """Brief: An existing but unreadable path raises ValueError, not OSError.
 
     Inputs:
-      - cert_file exists; module _read_bytes patched to raise PermissionError.
+      - TLS entry path exists; module _read_bytes patched to raise
+        PermissionError.
     Outputs:
-      - ValueError naming the entry id and cert_file field.
+      - ValueError naming the entry id and the path.
     """
 
     cert = _write(tmp_path / "c.pem", b"CERT")
@@ -303,19 +320,19 @@ def test_file_tls_unreadable_file_raises_value_error(tmp_path, monkeypatch):
         raise PermissionError("denied")
 
     monkeypatch.setattr("foghorn.plugins.secrets.file._read_bytes", _boom)
-    with pytest.raises(ValueError, match=r"cert_file file .* is not readable"):
-        FileSecrets(entries=[{"id": "t", "type": "tls", "cert_file": str(cert)}])
+    with pytest.raises(ValueError, match=r"type=tls path .* is not readable"):
+        FileSecrets(entries=[{"id": "t", "type": "tls", "path": str(cert)}])
 
 
-def test_file_tls_raise_names_entry_id_and_field(tmp_path):
-    """Brief: TLS failures name the entry id and the offending field.
+def test_file_tls_raise_names_entry_id_and_path(tmp_path):
+    """Brief: TLS failures name the entry id and the path field.
 
     Inputs:
-      - Entry with a distinct id whose explicit cert_file is missing.
+      - Entry with a distinct id whose explicit path is missing.
 
     Outputs:
       - None; asserts the ValueError message contains both the entry id
-        and the cert_file field (never other entries' material).
+        and the path field (never other entries' material).
     """
 
     with pytest.raises(ValueError) as excinfo:
@@ -324,26 +341,26 @@ def test_file_tls_raise_names_entry_id_and_field(tmp_path):
                 {
                     "id": "web-tls",
                     "type": "tls",
-                    "cert_file": str(tmp_path / "nope.pem"),
+                    "path": str(tmp_path / "nope.pem"),
                 }
             ]
         )
     message = str(excinfo.value)
     assert "web-tls" in message
-    assert "cert_file" in message
+    assert "path" in message
 
 
 def test_file_tls_empty_file_accepted(tmp_path):
     """Brief: An existing but empty cert file yields b'' without raising.
 
     Inputs:
-      - TLS entry whose cert_file exists but has zero bytes.
+      - TLS entry whose path exists but has zero bytes.
     Outputs:
       - Record with cert_pem == b'' and no ValueError.
     """
 
     cert = _write(tmp_path / "empty.pem", b"")
-    store = FileSecrets(entries=[{"id": "t", "type": "tls", "cert_file": str(cert)}])
+    store = FileSecrets(entries=[{"id": "t", "type": "tls", "path": str(cert)}])
     assert store.get("t").cert_pem == b""
 
 
@@ -351,7 +368,7 @@ def test_file_tsig_reads_stripped_secret_and_extras(tmp_path):
     """Brief: TSIG reads stripped secret text and collects extra fields.
 
     Inputs:
-      - secret_file with surrounding whitespace; algorithm/allow_names set.
+      - path with surrounding whitespace; algorithm/allow_names set.
     Outputs:
       - Stripped secret, defaults applied, extra dict populated.
     """
@@ -362,7 +379,7 @@ def test_file_tsig_reads_stripped_secret_and_extras(tmp_path):
             {
                 "id": "k",
                 "type": "tsig",
-                "secret_file": str(sec),
+                "path": str(sec),
                 "algorithm": "hmac-md5",
                 "allow_names": ["a.example"],
             }
@@ -375,76 +392,60 @@ def test_file_tsig_reads_stripped_secret_and_extras(tmp_path):
     assert rec.extra == {"allow_names": ["a.example"]}
 
 
-def test_file_tsig_missing_secret_file_raises(tmp_path):
-    """Brief: TSIG without a readable secret_file raises ValueError.
+def test_file_tsig_missing_path_raises(tmp_path):
+    """Brief: TSIG without a readable path raises ValueError.
 
     Inputs:
-      - Entry with no secret_file and one with a missing path.
+      - Entry with no path and one with a missing path.
     Outputs:
-      - ValueError 'type=tsig requires readable secret_file' in both cases.
+      - ValueError 'type=tsig requires readable path' in both cases.
     """
 
     for entry in (
         {"id": "k", "type": "tsig"},
-        {"id": "k", "type": "tsig", "secret_file": str(tmp_path / "gone")},
+        {"id": "k", "type": "tsig", "path": str(tmp_path / "gone")},
     ):
-        with pytest.raises(ValueError, match="type=tsig requires readable secret_file"):
+        with pytest.raises(ValueError, match="type=tsig requires readable path"):
             FileSecrets(entries=[entry])
 
 
-def test_file_token_field_precedence(tmp_path):
-    """Brief: Token prefers value_file, then token_file, then secret_file.
+def test_file_token_reads_path(tmp_path):
+    """Brief: Token entries read their secret from the single path field.
 
     Inputs:
-      - Three entries combining the file fields in different ways.
+      - Token entry with a path to a real file.
     Outputs:
-      - Token read from the highest-precedence existing field.
+      - Token value read from the file.
     """
 
     v = _write(tmp_path / "v", "V")
-    t = _write(tmp_path / "t", "T")
-    s = _write(tmp_path / "s", "S")
-    store = FileSecrets(
-        entries=[
-            {
-                "id": "a",
-                "type": "token",
-                "value_file": str(v),
-                "token_file": str(t),
-                "secret_file": str(s),
-            },
-            {"id": "b", "type": "token", "token_file": str(t), "secret_file": str(s)},
-            {"id": "c", "type": "token", "secret_file": str(s)},
-        ]
-    )
+    store = FileSecrets(entries=[{"id": "a", "type": "token", "path": str(v)}])
     assert store.get("a").token == "V"
-    assert store.get("b").token == "T"
-    assert store.get("c").token == "S"
 
 
 def test_file_token_missing_and_empty(tmp_path):
     """Brief: Token without readable file raises; empty file contents raise.
 
     Inputs:
-      - Entry with no value field, and one whose file is empty.
+      - Entry with no path, and one whose path file is empty.
     Outputs:
       - ValueError for the missing file; ValueError naming the entry id and
-        value_file for empty file contents (fail closed, audit #48).
+        path for empty file contents (fail closed, audit #48).
     """
 
     with pytest.raises(ValueError, match="type=token requires readable"):
         FileSecrets(entries=[{"id": "a", "type": "token"}])
 
     v = _write(tmp_path / "v", b"")
-    with pytest.raises(ValueError, match=r"entry 'b' type=token value_file"):
-        FileSecrets(entries=[{"id": "b", "type": "token", "value_file": str(v)}])
+    with pytest.raises(ValueError, match=r"entry 'b' type=token path"):
+        FileSecrets(entries=[{"id": "b", "type": "token", "path": str(v)}])
 
 
 def test_file_dnssec_reads_key_and_normalizes(tmp_path):
     """Brief: DNSSEC normalizes zone/key_type and reads the key file bytes.
 
     Inputs:
-      - Entry with mixed-case zone, ' ZSK ' key_type, and a key file.
+      - Entry with mixed-case zone, ' ZSK ' key_type, and a key path.
     Outputs:
       - Normalized zone/key_type, default algorithm, bytes PEM.
     """
@@ -457,7 +458,7 @@ def test_file_dnssec_reads_key_and_normalizes(tmp_path):
                 "type": "dnssec",
                 "zone": "Example.COM.",
                 "key_type": " ZSK ",
-                "key_file": str(k),
+                "path": str(k),
             }
         ]
     )
@@ -469,24 +470,43 @@ def test_file_dnssec_reads_key_and_normalizes(tmp_path):
 
 
 def test_file_dnssec_missing_key_raises(tmp_path):
-    """Brief: DNSSEC without a readable key file raises ValueError.
+    """Brief: DNSSEC file entry without a path raises ValueError.
 
     Inputs:
-      - Entry with no key_file and one with a missing private_key_file.
+      - Entry with no path.
     Outputs:
-      - ValueError 'type=dnssec requires readable' in both cases.
+      - ValueError 'type=dnssec requires readable path'.
     """
 
-    for entry in (
-        {"id": "z", "type": "dnssec"},
-        {
-            "id": "z",
-            "type": "dnssec",
-            "private_key_file": str(tmp_path / "gone.key"),
-        },
-    ):
-        with pytest.raises(ValueError, match="type=dnssec requires readable"):
-            FileSecrets(entries=[entry])
+    with pytest.raises(ValueError, match="type=dnssec requires readable path"):
+        FileSecrets(entries=[{"id": "z", "type": "dnssec"}])
+
+
+def test_file_dnssec_missing_path_is_on_demand_keys_dir(tmp_path):
+    """Brief: A dnssec entry with a missing path becomes the keys dir put() creates.
+
+    Inputs:
+      - Entry with explicit type=dnssec and a not-yet-existing path.
+    Outputs:
+      - No records indexed; put() of a dnssec record creates the directory
+        and writes the domainkey file (old backend-level keys_dir behavior).
+    """
+
+    keys = tmp_path / "newkeys"
+    store = FileSecrets(entries=[{"id": "keys", "type": "dnssec", "path": str(keys)}])
+    assert store.list() == []
+    store.put(
+        SecretRecord(
+            id="new.org-ksk",
+            type="dnssec",
+            zone="new.org",
+            key_type="ksk",
+            private_key_pem=b"NEWKEY",
+        )
+    )
+    written = keys / "domainkey_new_org.ksk.key"
+    assert written.read_bytes() == b"NEWKEY"
+    assert written.stat().st_mode & 0o777 == 0o600
 
 
 def test_file_gnupg_meta_only_and_unknown_type(caplog):
@@ -513,12 +533,12 @@ def test_file_gnupg_meta_only_and_unknown_type(caplog):
     assert store2.get("u2").meta == {"foo": "bar"}
 
 
-def test_file_keys_dir_explicit_zones_primary_wins(tmp_path):
+def test_file_dnssec_dir_explicit_zones_primary_wins(tmp_path):
     """Brief: Explicit zones index domainkey_ keys; legacy files are ignored.
 
     Inputs:
-      - keys_dir with primary and legacy KSK; zones list with one zone plus
-        blank entries.
+      - Directory entry path with primary and legacy KSK; zones list with one
+        zone plus blank entries.
     Outputs:
       - Primary KSK indexed; legacy KSK not indexed; blank zones ignored.
     """
@@ -527,7 +547,10 @@ def test_file_keys_dir_explicit_zones_primary_wins(tmp_path):
     _write(keys / "domainkey_example_com.ksk.key", b"PRIMARY-KSK")
     _write(keys / "Kexample_com.ksk.key", b"LEGACY-KSK")
 
-    store = FileSecrets(keys_dir=str(keys), zones=["Example.COM.", "", "   "])
+    store = FileSecrets(
+        entries=[{"id": "keys", "path": str(keys)}],
+        zones=["Example.COM.", "", "   "],
+    )
     ksk = store.get("example.com-ksk")
     assert ksk.private_key_pem == b"PRIMARY-KSK"
     assert ksk.zone == "example.com"
@@ -536,18 +559,22 @@ def test_file_keys_dir_explicit_zones_primary_wins(tmp_path):
 
     # A non-list zones value falls back to scanning the directory; the
     # legacy KSK file is skipped there too.
-    scanned = FileSecrets(keys_dir=str(keys), zones="not-a-list")
+    scanned = FileSecrets(
+        entries=[{"id": "keys", "path": str(keys)}], zones="not-a-list"
+    )
     assert {r.id for r in scanned.list()} == {"example.com-ksk"}
-    absent = FileSecrets(keys_dir=str(keys), zones=["missing.org."])
+    absent = FileSecrets(
+        entries=[{"id": "keys", "path": str(keys)}], zones=["missing.org."]
+    )
     assert absent.list() == []
 
 
-def test_file_keys_dir_explicit_zone_legacy_only_raises(tmp_path):
+def test_file_dnssec_dir_explicit_zone_legacy_only_raises(tmp_path):
     """Brief: An explicitly configured zone with only a legacy key fails closed.
 
     Inputs:
-      - keys_dir containing only the legacy Kexample_com.zsk.key file; the
-        zone is named in the explicit zones list.
+      - Directory entry path containing only the legacy Kexample_com.zsk.key
+        file; the zone is named in the explicit zones list.
 
     Outputs:
       - ValueError naming the legacy file and the migration script; nothing
@@ -558,16 +585,17 @@ def test_file_keys_dir_explicit_zone_legacy_only_raises(tmp_path):
     _write(keys / "Kexample_com.zsk.key", b"LEGACY-ZSK")
 
     with pytest.raises(ValueError, match="Legacy DNSSEC key file") as exc_info:
-        FileSecrets(keys_dir=str(keys), zones=["Example.COM."])
+        FileSecrets(entries=[{"id": "keys", "path": str(keys)}], zones=["Example.COM."])
     assert "migrate_dnssec_key_files" in str(exc_info.value)
 
 
-def test_file_keys_dir_scan_skips_bad_names(tmp_path, caplog):
+def test_file_dnssec_dir_scan_skips_bad_names(tmp_path, caplog):
     """Brief: Scan indexes domainkey_ keys and skips legacy/other names.
 
     Inputs:
-      - keys_dir with a valid key, a legacy K file, lowercase-k/other-prefixed/
-        wrong-suffix files, and a directory named like a key (read failure).
+      - Directory entry path with a valid key, a legacy K file,
+        lowercase-k/other-prefixed/wrong-suffix files, and a directory named
+        like a key (read failure).
     Outputs:
       - Only the valid record indexed; legacy-skip and read-failure warnings
         logged.
@@ -582,53 +610,88 @@ def test_file_keys_dir_scan_skips_bad_names(tmp_path, caplog):
     (keys / "domainkey_bad.ksk.key").mkdir()
 
     with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
-        store = FileSecrets(keys_dir=str(keys))
+        store = FileSecrets(entries=[{"id": "keys", "path": str(keys)}])
     assert "Failed reading DNSSEC key" in caplog.text
     assert "Skipping legacy DNSSEC key file" in caplog.text
     assert {r.id for r in store.list()} == {"scan.org-ksk"}
 
 
-def test_file_keys_dir_duplicate_sid_entry_wins(tmp_path):
-    """Brief: An existing entry id shadows a keys_dir record with same sid.
+def test_file_dnssec_dir_duplicate_sid_entry_wins(tmp_path):
+    """Brief: An existing entry id shadows a keys directory record with same sid.
 
     Inputs:
-      - gnupg entry whose id matches the keys_dir zone-key id.
+      - gnupg entry whose id matches the keys directory zone-key id, in both
+        entry orders.
     Outputs:
-      - The entry record is kept; the keys_dir file is not indexed.
+      - The entry record is kept in either order; the key file is not indexed
+        over it.
     """
 
     keys = tmp_path / "keys"
     _write(keys / "domainkey_dup_org.ksk.key", b"KEYSDIR")
-    store = FileSecrets(
-        keys_dir=str(keys),
-        entries=[{"id": "dup.org-ksk", "type": "gnupg"}],
+
+    entry_first = FileSecrets(
+        entries=[
+            {"id": "dup.org-ksk", "type": "gnupg"},
+            {"id": "keys", "path": str(keys)},
+        ]
     )
-    rec = store.get("dup.org-ksk")
+    rec = entry_first.get("dup.org-ksk")
     assert rec.type == "gnupg"
     assert rec.private_key_pem is None
 
+    dir_first = FileSecrets(
+        entries=[
+            {"id": "keys", "path": str(keys)},
+            {"id": "dup.org-ksk", "type": "gnupg"},
+        ]
+    )
+    rec2 = dir_first.get("dup.org-ksk")
+    assert rec2.type == "gnupg"
+    assert rec2.private_key_pem is None
 
-def test_file_keys_dir_not_a_directory_warns(tmp_path, caplog):
-    """Brief: keys_dir pointing at a file logs a warning and indexes nothing.
+
+def test_file_dnssec_dir_missing_id_warns(tmp_path, caplog):
+    """Brief: A directory entry without an id warns and indexes nothing.
 
     Inputs:
-      - keys_dir set to an existing regular file path.
+      - Directory entry path with no id/name (type omitted).
     Outputs:
-      - 'is not a directory' warning; empty catalog.
+      - 'Ignoring DNSSEC directory entry missing id' warning; empty catalog.
     """
 
-    a_file = _write(tmp_path / "notdir", b"x")
+    keys = tmp_path / "keys"
+    _write(keys / "domainkey_x_org.ksk.key", b"K")
     with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
-        store = FileSecrets(keys_dir=str(a_file))
-    assert "is not a directory" in caplog.text
+        store = FileSecrets(entries=[{"path": str(keys)}])
+    assert "Ignoring DNSSEC directory entry missing id" in caplog.text
     assert store.list() == []
 
 
-def test_file_keys_dir_unreadable_key_warns_and_skips(tmp_path, monkeypatch, caplog):
+def test_file_dnssec_dir_deleted_warns_on_reload(tmp_path, caplog):
+    """Brief: A removed keys directory warns during reload.
+
+    Inputs:
+      - Store over a directory entry; the directory is removed before reload.
+    Outputs:
+      - 'is not a directory' warning on reload.
+    """
+
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    store = FileSecrets(entries=[{"id": "keys", "type": "dnssec", "path": str(keys)}])
+    keys.rmdir()
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
+        store.reload()
+    assert "is not a directory" in caplog.text
+
+
+def test_file_dnssec_dir_unreadable_key_warns_and_skips(tmp_path, monkeypatch, caplog):
     """Brief: Discovery warns and skips unreadable keys; readable ones index.
 
     Inputs:
-      - keys_dir with two domainkey_*.ksk.key files; read_bytes fails for one.
+      - Directory entry path with two domainkey_*.ksk.key files; read_bytes
+        fails for one.
 
     Outputs:
       - The unreadable key is skipped with a warning naming the path; the
@@ -648,7 +711,7 @@ def test_file_keys_dir_unreadable_key_warns_and_skips(tmp_path, monkeypatch, cap
 
     monkeypatch.setattr(Path, "read_bytes", _boom)
     with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
-        store = FileSecrets(keys_dir=str(keys))
+        store = FileSecrets(entries=[{"id": "keys", "path": str(keys)}])
 
     assert store.get("ok.org-ksk") is not None
     assert store.get("bad.org-ksk") is None
@@ -656,15 +719,17 @@ def test_file_keys_dir_unreadable_key_warns_and_skips(tmp_path, monkeypatch, cap
 
 
 def test_file_validate_connection_tolerates_missing_keys_dir(tmp_path, caplog):
-    """Brief: validate_connection returns True and debug-logs a missing keys_dir.
+    """Brief: validate_connection returns True and debug-logs a missing keys dir.
 
     Inputs:
-      - Store whose keys_dir does not exist yet.
+      - Store whose dnssec entry path does not exist yet (on-demand dir).
     Outputs:
       - True; debug message 'does not exist yet'.
     """
 
-    store = FileSecrets(keys_dir=str(tmp_path / "missing"))
+    store = FileSecrets(
+        entries=[{"id": "keys", "type": "dnssec", "path": str(tmp_path / "missing")}]
+    )
     assert store.validate_connection() is True
     with caplog.at_level(logging.DEBUG, logger="foghorn.plugins.secrets.file"):
         store.validate_connection()
@@ -681,7 +746,7 @@ def test_file_get_strips_id_and_returns_copy(tmp_path):
     """
 
     v = _write(tmp_path / "v", b"tok")
-    store = FileSecrets(entries=[{"id": "s1", "type": "token", "value_file": str(v)}])
+    store = FileSecrets(entries=[{"id": "s1", "type": "token", "path": str(v)}])
     store.backend_id = "backend-1"
 
     rec = store.get("  s1  ")
@@ -704,8 +769,8 @@ def test_file_list_sorted_and_type_filtered(tmp_path):
     v = _write(tmp_path / "v", b"tok")
     store = FileSecrets(
         entries=[
-            {"id": "b", "type": "tsig", "secret_file": str(v)},
-            {"id": "a", "type": "token", "value_file": str(v)},
+            {"id": "b", "type": "tsig", "path": str(v)},
+            {"id": "a", "type": "token", "path": str(v)},
             {"id": "c", "type": "gnupg"},
         ]
     )
@@ -736,13 +801,14 @@ def test_file_put_dnssec_writes_keys_dir_with_mode_600(tmp_path):
     """Brief: put() of a dnssec record writes domainkey file chmod 0600.
 
     Inputs:
-      - Store with a not-yet-existing keys_dir; complete dnssec record.
+      - Store with an on-demand keys dir (entry path not existing yet);
+        complete dnssec record.
     Outputs:
-      - File created under keys_dir with PEM bytes and 0o600 permissions.
+      - File created under the keys dir with PEM bytes and 0o600 permissions.
     """
 
     keys = tmp_path / "keys"
-    store = FileSecrets(keys_dir=str(keys))
+    store = FileSecrets(entries=[{"id": "keys", "type": "dnssec", "path": str(keys)}])
     store.put(
         SecretRecord(
             id="new.org-ksk",
@@ -762,14 +828,15 @@ def test_file_put_dnssec_chmod_failure_raises(tmp_path, monkeypatch):
     """Brief: chmod failure while writing a dnssec key is fatal (audit #11).
 
     Inputs:
-      - Path.chmod patched to raise; put() with a dnssec record.
+      - Store over an existing keys dir; Path.chmod patched to raise; put()
+        with a dnssec record.
     Outputs:
       - put() raises OSError naming the chmod failure instead of only warning.
     """
 
     keys = tmp_path / "keys"
     keys.mkdir()
-    store = FileSecrets(keys_dir=str(keys))
+    store = FileSecrets(entries=[{"id": "keys", "type": "dnssec", "path": str(keys)}])
 
     def _boom(self: Path, *args: object, **kwargs: object) -> None:
         raise OSError("chmod denied")
@@ -788,10 +855,10 @@ def test_file_put_dnssec_chmod_failure_raises(tmp_path, monkeypatch):
 
 
 def test_file_put_dnssec_without_keys_dir_or_fields_no_write(tmp_path):
-    """Brief: dnssec put without keys_dir or incomplete fields skips writing.
+    """Brief: dnssec put without a keys dir entry or incomplete fields skips writing.
 
     Inputs:
-      - Store without keys_dir; record missing key_type/pem entirely.
+      - Store without a keys dir entry; record missing key_type/pem entirely.
     Outputs:
       - Records stored in memory; no filesystem side effects.
     """
@@ -814,23 +881,26 @@ def test_file_put_dnssec_without_keys_dir_or_fields_no_write(tmp_path):
 
 
 def test_file_reload_rebuilds_entries_and_keys_dir(tmp_path):
-    """Brief: reload() re-reads config entries and keys_dir, dropping puts.
+    """Brief: reload() re-reads config entries and the keys dir, dropping puts.
 
     Inputs:
-      - Store over root+keys_dir; files modified on disk; a put() record added.
+      - Store over root + directory entry + tls entry; files modified on disk;
+        a put() record added.
     Outputs:
       - After reload: put() record gone, entry and keys re-read from disk.
     """
 
     root = tmp_path / "root"
     _write(root / "cert.pem", b"CERT1")
-    keys = tmp_path / "keys"
+    keys = root / "keys"
     _write(keys / "domainkey_r_org.ksk.key", b"K1")
 
     store = FileSecrets(
         root=str(root),
-        keys_dir=str(keys),
-        entries=[{"id": "t", "type": "tls", "cert_file": "cert.pem"}],
+        entries=[
+            {"id": "t", "type": "tls", "path": "cert.pem"},
+            {"id": "keys", "type": "dnssec", "path": "keys"},
+        ],
     )
     assert store.get("t") is not None
     assert store.get("r.org-ksk") is not None
@@ -849,7 +919,7 @@ def test_file_missing_id_log_omits_secrets(caplog, tmp_path):
     """Brief: Missing id/type logs key names, not path contents.
 
     Inputs:
-      - Entry missing type with a secret_file path.
+      - Entry missing type with a path.
       - caplog at WARNING.
 
     Outputs:
@@ -857,7 +927,7 @@ def test_file_missing_id_log_omits_secrets(caplog, tmp_path):
     """
 
     with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.file"):
-        store = FileSecrets(entries=[{"id": "x", "secret_file": "/tmp/super-secret-token-value"}])
+        store = FileSecrets(entries=[{"id": "x", "path": "/tmp/super-secret-token-value"}])
     assert store.list() == []
     assert "super-secret-token-value" not in caplog.text
     assert "keys=" in caplog.text
@@ -878,3 +948,89 @@ def test_file_unknown_type_meta_strips_secrets():
     assert rec is not None
     assert rec.meta.get("keyserver") == "ks"
     assert "comment" not in rec.meta
+
+
+def test_file_data_root_blocks_entry_path_escape(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Brief: Entry path must stay under server.data_root when set.
+
+    Inputs:
+      - tmp_path with contained root and an outside secret file.
+      - set_data_root points the process data_root at the contained root.
+
+    Outputs:
+      - ValueError when the file backend entry points outside data_root.
+    """
+
+    from foghorn.utils.safe_paths import set_data_root
+
+    root = tmp_path / "contained"
+    root.mkdir()
+    outside = tmp_path / "outside.token"
+    outside.write_text("LEAK", encoding="utf-8")
+
+    set_data_root(str(root))
+    try:
+        with pytest.raises(ValueError, match="data_root"):
+            FileSecrets(
+                root=str(root),
+                entries=[{"id": "t", "type": "token", "path": "../outside.token"}],
+            )
+    finally:
+        set_data_root(None)
+
+
+def test_file_data_root_blocks_root_escape(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Brief: root/base_dir must stay under server.data_root when set.
+
+    Inputs:
+      - tmp_path with contained root; backend root pointing outside it.
+
+    Outputs:
+      - ValueError when the backend root escapes data_root.
+    """
+
+    from foghorn.utils.safe_paths import set_data_root
+
+    root = tmp_path / "contained"
+    root.mkdir()
+
+    set_data_root(str(root))
+    try:
+        with pytest.raises(ValueError, match="data_root"):
+            FileSecrets(root=str(tmp_path))
+    finally:
+        set_data_root(None)
+
+
+def test_file_data_root_blocks_dir_path_escape(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Brief: A DNSSEC keys directory path must stay under server.data_root.
+
+    Inputs:
+      - tmp_path with contained root; directory entry path outside it.
+
+    Outputs:
+      - ValueError when the keys directory path escapes data_root.
+    """
+
+    from foghorn.utils.safe_paths import set_data_root
+
+    root = tmp_path / "contained"
+    root.mkdir()
+    outside = tmp_path / "outside-keys"
+    outside.mkdir()
+
+    set_data_root(str(root))
+    try:
+        with pytest.raises(ValueError, match="data_root"):
+            FileSecrets(
+                root=str(root),
+                entries=[{"id": "keys", "type": "dnssec", "path": str(outside)}],
+            )
+    finally:
+        set_data_root(None)

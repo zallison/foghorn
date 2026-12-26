@@ -821,3 +821,113 @@ def test_resolve_secret_record_delegates(router_with_tls):
     assert resolve_secret_record({"id": "b1", "key": "absent"}, router=rt) is None
     with pytest.raises(KeyError, match="not found in backend"):
         resolve_secret_record({"id": "b1", "key": "absent"}, router=rt, require=True)
+
+
+# ---------------------------------------------------------------------------
+# resolve_tls_material PEM-slot fallback (single-path file entries)
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_tls_material_falls_back_across_pem_slots():
+    """Brief: A populated PEM slot satisfies any requested field.
+
+    Inputs:
+      - Records storing the PEM only in cert (single-path file entries),
+        only in key, and empty everywhere.
+
+    Outputs:
+      - cert-only record resolves for field=key/ca; key-only for field=ca;
+        an empty record resolves to None; a populated requested slot wins.
+    """
+
+    cert_only = FakeStore(
+        records={"t": SecretRecord(id="t", type="tls", cert_pem=b"ONLY-CERT")}
+    )
+    key_only = FakeStore(
+        records={"t": SecretRecord(id="t", type="tls", key_pem=b"ONLY-KEY")}
+    )
+    empty = FakeStore(records={"t": SecretRecord(id="t", type="tls")})
+
+    rt_cert = SecretsRouter({"b1": cert_only})
+    assert resolve_tls_material({"id": "b1", "key": "t"}, router=rt_cert, field="cert") == b"ONLY-CERT"
+    assert resolve_tls_material({"id": "b1", "key": "t"}, router=rt_cert, field="key") == b"ONLY-CERT"
+    assert resolve_tls_material({"id": "b1", "key": "t"}, router=rt_cert, field="ca") == b"ONLY-CERT"
+
+    rt_key = SecretsRouter({"b1": key_only})
+    assert resolve_tls_material({"id": "b1", "key": "t"}, router=rt_key, field="ca") == b"ONLY-KEY"
+
+    rt_empty = SecretsRouter({"b1": empty})
+    assert resolve_tls_material({"id": "b1", "key": "t"}, router=rt_empty, field="key") is None
+
+    # The requested slot wins over the fallback when both are populated.
+    rt_both = SecretsRouter(
+        {"b1": FakeStore(records={"t": SecretRecord(
+            id="t", type="tls", cert_pem=b"C", key_pem=b"K"
+        )})}
+    )
+    assert resolve_tls_material({"id": "b1", "key": "t"}, router=rt_both, field="key") == b"K"
+
+
+def test_materialize_stages_under_data_root(router_with_tls, tmp_path):
+    """Brief: data_root staging wins over config-dir staging.
+
+    Inputs:
+      - server.data_root set to a contained dir; config_path elsewhere;
+        router_with_tls fixture with an inline PEM record.
+
+    Outputs:
+      - Asserts the PEM lands under <data_root>/keys/.foghorn-secrets-tls at
+        0600/0700, and no config-dir keys staging dir is created.
+    """
+
+    from foghorn.utils.safe_paths import set_data_root
+
+    rt, _store = router_with_tls
+    root = tmp_path / "data"
+    root.mkdir()
+    config_path = tmp_path / "conf" / "foghorn.yaml"
+
+    set_data_root(str(root))
+    try:
+        out = materialize_tls_paths(
+            {"cert_secret": {"id": "b1", "key": "tls1"}},
+            router=rt,
+            prefix="fh",
+            config_path=str(config_path),
+        )
+    finally:
+        set_data_root(None)
+
+    staged = Path(out["cert_file"])
+    assert staged == (root / "keys" / ".foghorn-secrets-tls" / "fh-cert.pem")
+    assert staged.read_bytes() == b"CERT"
+    assert staged.stat().st_mode & 0o777 == 0o600
+    assert staged.parent.stat().st_mode & 0o777 == 0o700
+    assert not (tmp_path / "conf" / "keys").exists()
+
+
+def test_materialize_without_data_root_uses_config_dir_staging(
+    router_with_tls, tmp_path
+):
+    """Brief: With data_root unset, staging stays under the config dir.
+
+    Inputs:
+      - data_root unset (process default); config_path under tmp_path.
+
+    Outputs:
+      - Asserts the staged PEM is under <config_dir>/keys/.foghorn-secrets-tls.
+    """
+
+    rt, _store = router_with_tls
+    config_path = tmp_path / "conf" / "foghorn.yaml"
+    out = materialize_tls_paths(
+        {"cert_secret": {"id": "b1", "key": "tls1"}},
+        router=rt,
+        prefix="fh",
+        config_path=str(config_path),
+    )
+    staged = Path(out["cert_file"])
+    assert staged == (
+        tmp_path / "conf" / "keys" / ".foghorn-secrets-tls" / "fh-cert.pem"
+    )
+    assert staged.read_bytes() == b"CERT"

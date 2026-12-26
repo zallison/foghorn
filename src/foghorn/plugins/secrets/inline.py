@@ -44,6 +44,7 @@ _TSIG_EXTRA_KEYS = (
 
 _FILE_FIELD_KEYS = frozenset(
     {
+        "path",
         "cert_file",
         "cert",
         "key_file",

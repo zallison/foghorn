@@ -67,18 +67,22 @@ def test_file_backend_tsig_token_tls(tmp_path: Path) -> None:
                 "type": "tsig",
                 "name": "key.example.com.",
                 "algorithm": "hmac-sha256",
-                "secret_file": str(secret_file),
+                "path": str(secret_file),
             },
             {
                 "id": "admin-api",
                 "type": "token",
-                "value_file": str(token_file),
+                "path": str(token_file),
             },
             {
-                "id": "admin-tls",
+                "id": "admin-tls-cert",
                 "type": "tls",
-                "cert_file": str(cert),
-                "key_file": str(key),
+                "path": str(cert),
+            },
+            {
+                "id": "admin-tls-key",
+                "type": "tls",
+                "path": str(key),
             },
         ]
     )
@@ -89,8 +93,10 @@ def test_file_backend_tsig_token_tls(tmp_path: Path) -> None:
     assert tsig.as_tsig_key_dict()["name"] == "key.example.com."
     tok = store.get("admin-api")
     assert tok is not None and tok.token == "super-token"
-    tls = store.get("admin-tls")
-    assert tls is not None and tls.cert_pem == b"CERT\n" and tls.key_pem == b"KEY\n"
+    tls_cert = store.get("admin-tls-cert")
+    tls_key = store.get("admin-tls-key")
+    assert tls_cert is not None and tls_cert.cert_pem == b"CERT\n"
+    assert tls_key is not None and tls_key.cert_pem == b"KEY\n"
     assert len(store.list(type="tsig")) == 1
 
 
@@ -253,7 +259,7 @@ def test_load_secrets_router_from_config(tmp_path: Path) -> None:
                         {
                             "id": "admin",
                             "type": "token",
-                            "value_file": str(token_path),
+                            "path": str(token_path),
                         }
                     ]
                 },
@@ -335,12 +341,12 @@ def test_token_and_tls_resolve_helpers(tmp_path: Path) -> None:
             {
                 "id": "server1-tls-cert-secret",
                 "type": "tls",
-                "cert_file": str(cert),
+                "path": str(cert),
             },
             {
                 "id": "server1-tls-secret",
                 "type": "tls",
-                "key_file": str(key),
+                "path": str(key),
             },
         ]
     )
@@ -373,7 +379,7 @@ def test_token_and_tls_resolve_helpers(tmp_path: Path) -> None:
 
 
 def test_file_dnssec_keys_dir_index(tmp_path: Path) -> None:
-    """Brief: keys_dir layout is indexed as dnssec secrets.
+    """Brief: A DNSSEC keys directory entry is indexed as dnssec secrets.
 
     Inputs:
       - tmp_path: Pytest temp directory.
@@ -386,14 +392,14 @@ def test_file_dnssec_keys_dir_index(tmp_path: Path) -> None:
     keys_dir.mkdir()
     (keys_dir / "domainkey_example_com.ksk.key").write_bytes(b"KSKPEM")
     (keys_dir / "domainkey_example_com.zsk.key").write_bytes(b"ZSKPEM")
-    store = FileSecrets(keys_dir=str(keys_dir))
+    store = FileSecrets(entries=[{"id": "keys", "path": str(keys_dir)}])
     ksk, zsk = store.get_dnssec_keys_for_zone("example.com.")
     assert ksk is not None and ksk.private_key_pem == b"KSKPEM"
     assert zsk is not None and zsk.private_key_pem == b"ZSKPEM"
 
 
 def test_secret_record_put_file_backend(tmp_path: Path) -> None:
-    """Brief: File backend put stores DNSSEC PEM under keys_dir.
+    """Brief: File backend put stores DNSSEC PEM under the keys directory entry.
 
     Inputs:
       - tmp_path: Pytest temp directory.
@@ -403,7 +409,9 @@ def test_secret_record_put_file_backend(tmp_path: Path) -> None:
     """
 
     keys_dir = tmp_path / "dnssec"
-    store = FileSecrets(keys_dir=str(keys_dir))
+    store = FileSecrets(
+        entries=[{"id": "keys", "type": "dnssec", "path": str(keys_dir)}]
+    )
     rec = SecretRecord(
         id="example.com-ksk",
         type="dnssec",

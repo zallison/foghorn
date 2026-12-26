@@ -1,15 +1,15 @@
 """Filesystem-backed secrets store.
 
 Brief:
-  Loads named secrets from YAML catalog path fields and/or a DNSSEC
-  keys_dir layout compatible with zone_signer
-  (domainkey_<apex>.{ksk,zsk}.key). Inline PEMs/tokens/secrets are not
-  accepted; use the ``inline`` backend for in-config material.
+  Loads named secrets from YAML catalog entries, each with a single ``path``
+  (a file of secret material, or a directory for the DNSSEC keys index in
+  zone_signer layout: domainkey_<apex>.{ksk,zsk}.key). Inline PEMs/tokens/
+  secrets are not accepted; use the ``inline`` backend for in-config material.
 
 Inputs:
-  - config.entries: list of secret entry mappings (path fields only)
-  - config.keys_dir: optional DNSSEC key directory to index
-  - config.root / base_dir: optional path prefix for relative files
+  - config.entries: list of secret entry mappings (single ``path`` per entry;
+    credentials entries keep username_file/password_file)
+  - config.root / base_dir: optional path prefix for relative entry paths
 
 Outputs:
   - FileSecrets instance implementing SecretsStore.
@@ -63,13 +63,21 @@ _INLINE_FIELD_KEYS = frozenset(
     }
 )
 
-# TLS entry path fields: (SecretRecord PEM attribute, accepted config keys in
-# precedence order). Explicit paths fail closed when missing/unreadable; only
-# keys_dir discovery warns and skips.
-_TLS_FILE_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("cert_pem", ("cert_file", "cert")),
-    ("key_pem", ("key_file", "key")),
-    ("ca_pem", ("ca_file", "ca")),
+# Removed per-entry path field names: hard cutover to a single ``path`` per
+# entry. credentials keeps username_file/user_file/password_file (two-file type).
+_LEGACY_PATH_FIELDS = frozenset(
+    {
+        "value_file",
+        "token_file",
+        "secret_file",
+        "cert_file",
+        "cert",
+        "key_file",
+        "key",
+        "ca_file",
+        "ca",
+        "private_key_file",
+    }
 )
 
 
@@ -91,8 +99,31 @@ def _reject_inline_fields(entry: dict[str, Any], *, sid: str) -> None:
     if bad:
         raise ValueError(
             f"file secrets entry {sid!r} has inline fields {bad}; "
-            "use module 'inline' for in-config secrets or path fields "
-            "(value_file/secret_file/cert_file/...) on module 'file'"
+            "use module 'inline' for in-config secrets or a 'path' field "
+            "on module 'file'"
+        )
+
+
+def _reject_legacy_path_fields(entry: dict[str, Any], *, sid: str) -> None:
+    """Brief: Raise when a removed per-entry path field name is present.
+
+    Inputs:
+      - entry: Catalog entry mapping.
+      - sid: Secret id for error text.
+
+    Outputs:
+      - None.
+
+    Raises:
+      - ValueError when any removed path field (value_file/cert_file/...) is
+        present; the single ``path`` field replaces them.
+    """
+
+    bad = sorted(k for k in _LEGACY_PATH_FIELDS if k in entry and entry.get(k) is not None)
+    if bad:
+        raise ValueError(
+            f"file secrets entry {sid!r} uses removed path fields {bad}; "
+            "rename them to a single 'path' field (one path per entry)"
         )
 
 
@@ -215,35 +246,56 @@ class FileSecrets(SecretsStore):
     """Brief: Local filesystem secrets backend.
 
     Inputs (**config):
-      - entries: Optional list of secret entry dicts (path fields only).
-      - keys_dir: Optional DNSSEC key directory (domainkey_ layout).
-      - root / base_dir: Optional base path for relative file fields.
-      - zones: Optional list of zone apexes to index under keys_dir
-        (when omitted, keys_dir is scanned for domainkey_*.ksk.key files).
+      - entries: Optional list of secret entry dicts, each with a single
+        ``path`` (a file of secret material, or a directory for the DNSSEC
+        keys index). A ``type: dnssec`` entry whose path does not exist yet
+        becomes the keys directory that put() creates on demand.
+        credentials entries keep username_file/password_file.
+      - root / base_dir: Optional base path for relative entry paths.
+      - zones: Optional list of zone apexes to index under directory ``path``
+        entries (when omitted, the directory is scanned for domainkey_*.key).
 
     Outputs:
       - FileSecrets instance.
+
+    Notes:
+      - Backend-level ``keys_dir`` is removed; use an entry whose ``path`` is
+        a directory to index DNSSEC keys.
     """
 
     def __init__(self, **config: object) -> None:
-        """Brief: Build in-memory catalog from entries and keys_dir.
+        """Brief: Build in-memory catalog from path-backed entries.
 
         Inputs:
           - **config: See class docstring.
 
         Outputs:
           - None.
+
+        Raises:
+          - ValueError when the removed backend-level ``keys_dir`` is set, or
+            ``root``/``base_dir`` escapes server.data_root.
         """
 
         super().__init__(**config)
+        if config.get("keys_dir") is not None and str(config.get("keys_dir") or "").strip():
+            raise ValueError(
+                "file secrets backend no longer supports config 'keys_dir'; "
+                "use an entry whose 'path' is a directory (e.g. "
+                "{id: dnssec-keys, path: /path/to/keys})"
+            )
         root_raw = config.get("root", config.get("base_dir"))
         self._base = (
-            Path(str(root_raw)).expanduser().resolve(strict=False)
+            _resolve_path(root_raw, base=None, kind="file secrets root")
             if root_raw is not None and str(root_raw).strip()
             else None
         )
         self._records: dict[str, SecretRecord] = {}
-        self._keys_dir = _resolve_path(config.get("keys_dir"), base=self._base)
+        self._keys_dir: Path | None = None
+        zones = config.get("zones")
+        self._zones = (
+            [str(z) for z in zones if str(z).strip()] if isinstance(zones, list) else None
+        )
         self._writable = bool(config.get("writable", True))
 
         entries = config.get("entries")
@@ -252,34 +304,65 @@ class FileSecrets(SecretsStore):
                 if isinstance(item, dict):
                     self._ingest_entry(item)
 
-        if self._keys_dir is not None:
-            zones = config.get("zones")
-            zone_list = (
-                [str(z) for z in zones if str(z).strip()] if isinstance(zones, list) else None
-            )
-            self._index_keys_dir(self._keys_dir, zones=zone_list)
-
     def _ingest_entry(self, entry: dict[str, Any]) -> None:
         """Brief: Parse one path-backed catalog entry into a SecretRecord.
 
         Inputs:
-          - entry: Mapping with id/type and type-specific path fields.
+          - entry: Mapping with id and a single ``path`` (a file of secret
+            material, or a directory for the DNSSEC keys index), plus
+            type-specific fields (credentials username_file/password_file).
 
         Outputs:
-          - None; stores into self._records.
+          - None; stores into self._records, or indexes a directory ``path``.
 
         Raises:
-          - ValueError when the legacy ``kind`` key appears without
-            ``type``, when inline value fields are present, or when required
-            path material is missing/unreadable.
+          - ValueError when the legacy ``kind`` key appears without ``type``,
+            when a removed path field name is present, when inline value
+            fields appear, or when required path material is missing/unreadable.
 
         Notes:
+          - A ``path`` resolving to a directory becomes the DNSSEC keys index
+            (ids ``<zone>-ksk``/``-zsk``); ``type`` may be omitted there.
           - The legacy ``kind`` alias is removed; when both keys appear
             ``type`` wins and a stale ``kind`` is ignored.
         """
 
         sid = str(entry.get("id") or entry.get("name") or "").strip()
+        _reject_legacy_path_fields(entry, sid=sid)
+        _reject_inline_fields(entry, sid=sid)
+
         secret_type = resolve_secret_type(entry, entry_id=sid)
+
+        raw_path = entry.get("path")
+        resolved_path = (
+            _resolve_path(raw_path, base=self._base, kind="file secrets path")
+            if raw_path is not None and str(raw_path).strip()
+            else None
+        )
+
+        # DNSSEC keys directory: an entry whose path is a directory (type may
+        # be omitted), or a missing path with explicit type=dnssec that put()
+        # creates on demand (mirrors the old backend-level keys_dir behavior).
+        if resolved_path is not None and (
+            resolved_path.is_dir()
+            or (secret_type == "dnssec" and not resolved_path.exists())
+        ):
+            if secret_type and secret_type != "dnssec":
+                raise ValueError(
+                    f"file secrets entry {sid!r} path {str(resolved_path)!r} is a "
+                    "directory (DNSSEC keys index); set type 'dnssec' or omit type"
+                )
+            if not sid:
+                logger.warning(
+                    "Ignoring DNSSEC directory entry missing id (keys=%s)",
+                    entry_keys_for_log(entry),
+                )
+                return
+            self._keys_dir = resolved_path
+            if resolved_path.is_dir():
+                self._index_keys_dir(resolved_path, zones=self._zones)
+            return
+
         if not sid or not secret_type:
             logger.warning(
                 "Ignoring secrets entry missing id/type (keys=%s)",
@@ -287,60 +370,38 @@ class FileSecrets(SecretsStore):
             )
             return
 
-        _reject_inline_fields(entry, sid=sid)
         rec = SecretRecord(id=sid, type=secret_type, backend_id=self.backend_id)
 
         if secret_type == "tls":
-            tls_fields: list[tuple[str, str, Path]] = []
-            for pem_attr, config_keys in _TLS_FILE_FIELDS:
-                field_key = next((k for k in config_keys if entry.get(k)), None)
-                if field_key is None:
-                    continue
-                path = _resolve_path(entry.get(field_key), base=self._base)
-                if path is None:
-                    continue
-                if not path.is_file():
-                    raise ValueError(
-                        f"file secrets entry {sid!r} type=tls {field_key} file "
-                        f"{str(path)!r} is missing or not readable"
-                    )
-                tls_fields.append((pem_attr, field_key, path))
-            if not tls_fields:
+            if not resolved_path or not resolved_path.is_file():
                 raise ValueError(
-                    f"file secrets entry {sid!r} type=tls requires readable "
-                    "cert_file and/or key_file and/or ca_file"
+                    f"file secrets entry {sid!r} type=tls requires readable path"
                 )
-            for pem_attr, field_key, path in tls_fields:
-                try:
-                    pem = _read_bytes(path)
-                except OSError as exc:
-                    raise ValueError(
-                        f"file secrets entry {sid!r} type=tls {field_key} file "
-                        f"{str(path)!r} is not readable: {exc}"
-                    ) from exc
-                if pem_attr == "cert_pem":
-                    rec.cert_pem = pem
-                    rec.cert_path = str(path)
-                elif pem_attr == "key_pem":
-                    rec.key_pem = pem
-                    rec.key_path = str(path)
-                else:
-                    rec.ca_pem = pem
-                    rec.ca_path = str(path)
+            try:
+                pem = _read_bytes(resolved_path)
+            except OSError as exc:
+                raise ValueError(
+                    f"file secrets entry {sid!r} type=tls path "
+                    f"{str(resolved_path)!r} is not readable: {exc}"
+                ) from exc
+            # Single-path TLS entries store the PEM in the cert slot; consumers
+            # (cert_secret/key_secret/ca_secret) fall back across PEM slots in
+            # resolve_tls_material, so the referenced entry id picks the role.
+            rec.cert_pem = pem
+            rec.cert_path = str(resolved_path)
 
         elif secret_type == "tsig":
             rec.name = str(entry.get("name") or sid).strip() or None
             rec.algorithm = str(entry.get("algorithm") or "hmac-sha256").strip()
-            secret_file = _resolve_path(entry.get("secret_file"), base=self._base)
-            if not secret_file or not secret_file.is_file():
+            if not resolved_path or not resolved_path.is_file():
                 raise ValueError(
-                    f"file secrets entry {sid!r} type=tsig requires readable secret_file"
+                    f"file secrets entry {sid!r} type=tsig requires readable path"
                 )
-            rec.secret = _read_text(secret_file)
+            rec.secret = _read_text(resolved_path)
             if not rec.secret:
                 raise ValueError(
-                    f"file secrets entry {sid!r} type=tsig secret_file file "
-                    f"{str(secret_file)!r} must be non-empty"
+                    f"file secrets entry {sid!r} type=tsig path "
+                    f"{str(resolved_path)!r} must be non-empty"
                 )
             extra: dict[str, Any] = {}
             for k in _TSIG_EXTRA_KEYS:
@@ -349,22 +410,15 @@ class FileSecrets(SecretsStore):
             rec.extra = extra
 
         elif secret_type == "token":
-            field_key = next(
-                (k for k in ("value_file", "token_file", "secret_file") if entry.get(k)),
-                None,
-            )
-            raw_path = entry.get(field_key) if field_key else None
-            value_file = _resolve_path(raw_path, base=self._base)
-            if not value_file or not value_file.is_file():
+            if not resolved_path or not resolved_path.is_file():
                 raise ValueError(
-                    f"file secrets entry {sid!r} type=token requires readable "
-                    "value_file (or token_file/secret_file)"
+                    f"file secrets entry {sid!r} type=token requires readable path"
                 )
-            rec.token = _read_text(value_file)
+            rec.token = _read_text(resolved_path)
             if not rec.token:
                 raise ValueError(
-                    f"file secrets entry {sid!r} type=token {field_key} file "
-                    f"{str(value_file)!r} must be non-empty"
+                    f"file secrets entry {sid!r} type=token path "
+                    f"{str(resolved_path)!r} must be non-empty"
                 )
 
         elif secret_type == "credentials":
@@ -399,16 +453,11 @@ class FileSecrets(SecretsStore):
             rec.zone = dns_names.normalize_name(entry.get("zone") or "")
             rec.key_type = str(entry.get("key_type") or "").strip().lower() or None
             rec.algorithm = str(entry.get("algorithm") or "ECDSAP256SHA256").strip()
-            key_file = _resolve_path(
-                entry.get("key_file") or entry.get("private_key_file"),
-                base=self._base,
-            )
-            if not key_file or not key_file.is_file():
+            if not resolved_path or not resolved_path.is_file():
                 raise ValueError(
-                    f"file secrets entry {sid!r} type=dnssec requires readable "
-                    "key_file (or private_key_file)"
+                    f"file secrets entry {sid!r} type=dnssec requires readable path"
                 )
-            rec.private_key_pem = _read_bytes(key_file)
+            rec.private_key_pem = _read_bytes(resolved_path)
 
         elif secret_type == "gnupg":
             # Reserved: accept and store opaque meta only (no secret blobs).

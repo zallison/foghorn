@@ -1,12 +1,13 @@
-"""Tests for FileSecrets atomic key writes (audit #11) and fail-closed
-secret-content checks (audit #48).
+"""Tests for FileSecrets atomic key writes (audit #11), fail-closed
+secret-content checks (audit #48), and the credentials two-file exception.
 
 Inputs:
   - None (tmp_path filesystem fixtures; no network).
 
 Outputs:
   - None; assertions cover atomic 0600 key writes, temp-file cleanup on
-    failure, and non-empty secret/token file enforcement.
+    failure, non-empty secret/token file enforcement, and legacy-field
+    rejection on the renamed single-``path`` entries.
 """
 
 from __future__ import annotations
@@ -59,14 +60,15 @@ def test_file_put_dnssec_atomic_write_leaves_no_temp_files(tmp_path):
     """Brief: put() atomically renames into place leaving no temp residue (#11).
 
     Inputs:
-      - Store with a fresh keys_dir; one dnssec put().
+      - Store with an on-demand keys dir (entry path not existing yet); one
+        dnssec put().
 
     Outputs:
       - Asserts only the final domainkey file exists, at 0600 with PEM bytes.
     """
 
     keys = tmp_path / "keys"
-    store = FileSecrets(keys_dir=str(keys))
+    store = FileSecrets(entries=[{"id": "keys", "type": "dnssec", "path": str(keys)}])
     store.put(_dnssec_record("a.org"))
     written = keys / "domainkey_a_org.ksk.key"
     assert sorted(p.name for p in keys.iterdir()) == ["domainkey_a_org.ksk.key"]
@@ -78,15 +80,16 @@ def test_file_put_dnssec_replace_failure_leaves_no_partial_key(tmp_path, monkeyp
     """Brief: A failed rename leaves neither a key file nor a temp file (#11).
 
     Inputs:
-      - os.replace patched to raise; put() with a dnssec record.
+      - Store over an existing keys dir; os.replace patched to raise; put()
+        with a dnssec record.
 
     Outputs:
-      - Asserts put() raises and the keys_dir is left empty.
+      - Asserts put() raises and the keys dir is left empty.
     """
 
     keys = tmp_path / "keys"
     keys.mkdir()
-    store = FileSecrets(keys_dir=str(keys))
+    store = FileSecrets(entries=[{"id": "keys", "type": "dnssec", "path": str(keys)}])
 
     def _boom(src: str, dst: str) -> None:
         raise OSError("rename denied")
@@ -101,15 +104,16 @@ def test_file_put_dnssec_chmod_failure_raises_and_cleans_temp(tmp_path, monkeypa
     """Brief: chmod failure is fatal and no temp file is left behind (#11).
 
     Inputs:
-      - os.chmod patched to raise (mkstemp-level failure); put() with dnssec.
+      - Store over an existing keys dir; os.chmod patched to raise (mkstemp-
+        level failure); put() with dnssec.
 
     Outputs:
-      - Asserts put() raises and the keys_dir holds no files at all.
+      - Asserts put() raises and the keys dir holds no files at all.
     """
 
     keys = tmp_path / "keys"
     keys.mkdir()
-    store = FileSecrets(keys_dir=str(keys))
+    store = FileSecrets(entries=[{"id": "keys", "type": "dnssec", "path": str(keys)}])
 
     def _boom(path: str, mode: int) -> None:
         raise OSError("chmod denied")
@@ -120,56 +124,42 @@ def test_file_put_dnssec_chmod_failure_raises_and_cleans_temp(tmp_path, monkeypa
     assert list(keys.iterdir()) == []
 
 
-def test_file_tsig_secret_file_empty_or_whitespace_raises(tmp_path):
-    """Brief: tsig secret_file with empty/whitespace content fails closed (#48).
+def test_file_tsig_path_empty_or_whitespace_raises(tmp_path):
+    """Brief: tsig path with empty/whitespace content fails closed (#48).
 
     Inputs:
-      - tsig entries whose secret_file is empty or whitespace-only.
+      - tsig entries whose path is empty or whitespace-only.
 
     Outputs:
-      - Asserts ValueError naming the entry id and secret_file field.
+      - Asserts ValueError naming the entry id and the path field.
     """
 
     empty = _write(tmp_path / "empty", b"")
     ws = _write(tmp_path / "ws", b"   \n\t  ")
     for secret_path in (empty, ws):
-        with pytest.raises(ValueError, match=r"entry 'ts' type=tsig secret_file"):
-            FileSecrets(entries=[{"id": "ts", "type": "tsig", "secret_file": str(secret_path)}])
+        with pytest.raises(ValueError, match=r"entry 'ts' type=tsig path"):
+            FileSecrets(entries=[{"id": "ts", "type": "tsig", "path": str(secret_path)}])
 
 
-def test_file_token_alias_fields_empty_content_raise(tmp_path):
-    """Brief: token_file/secret_file aliases enforce non-empty content (#48).
+def test_file_token_path_empty_or_whitespace_raises(tmp_path):
+    """Brief: token path with empty/whitespace content fails closed (#48).
 
     Inputs:
-      - Token entries using token_file or secret_file with empty content.
+      - Token entries whose path is empty or whitespace-only.
 
     Outputs:
-      - Asserts ValueError naming the entry id and the offending field key.
+      - Asserts ValueError naming the entry id and the path field.
     """
 
     empty = _write(tmp_path / "empty", b"")
-    for field in ("token_file", "secret_file"):
-        with pytest.raises(ValueError, match=rf"entry 'tk' type=token {field}"):
-            FileSecrets(entries=[{"id": "tk", "type": "token", field: str(empty)}])
-
-
-def test_file_token_value_file_whitespace_only_raises(tmp_path):
-    """Brief: Whitespace-only token content is stripped and fails closed (#48).
-
-    Inputs:
-      - Token entry whose value_file contains only whitespace.
-
-    Outputs:
-      - Asserts ValueError naming the entry id and value_file field.
-    """
-
     ws = _write(tmp_path / "ws", b" \n\t ")
-    with pytest.raises(ValueError, match=r"entry 'tk' type=token value_file"):
-        FileSecrets(entries=[{"id": "tk", "type": "token", "value_file": str(ws)}])
+    for token_path in (empty, ws):
+        with pytest.raises(ValueError, match=r"entry 'tk' type=token path"):
+            FileSecrets(entries=[{"id": "tk", "type": "token", "path": str(token_path)}])
 
 
 def test_file_tsig_and_token_non_empty_content_accepted(tmp_path):
-    """Brief: Non-empty tsig secret_file and token files still load (happy path).
+    """Brief: Non-empty tsig path and token files still load (happy path).
 
     Inputs:
       - tsig and token entries with real file contents.
@@ -182,8 +172,8 @@ def test_file_tsig_and_token_non_empty_content_accepted(tmp_path):
     tok = _write(tmp_path / "tok", b"token-value\n")
     store = FileSecrets(
         entries=[
-            {"id": "ts", "type": "tsig", "secret_file": str(sec)},
-            {"id": "tk", "type": "token", "value_file": str(tok)},
+            {"id": "ts", "type": "tsig", "path": str(sec)},
+            {"id": "tk", "type": "token", "path": str(tok)},
         ]
     )
     assert store.get("ts").secret == "tsig-secret"
@@ -203,9 +193,63 @@ def test_file_legacy_kind_entry_rejected(tmp_path):
 
     tok = _write(tmp_path / "tok", b"token-value\n")
     with pytest.raises(ValueError, match="legacy 'kind'"):
-        FileSecrets(entries=[{"id": "a", "kind": "token", "value_file": str(tok)}])
+        FileSecrets(entries=[{"id": "a", "kind": "token", "path": str(tok)}])
 
     store = FileSecrets(
-        entries=[{"id": "b", "kind": "gnupg", "type": "token", "value_file": str(tok)}]
+        entries=[{"id": "b", "kind": "gnupg", "type": "token", "path": str(tok)}]
     )
     assert store.get("b").type == "token"
+
+
+def test_file_credentials_keeps_username_password_file_fields(tmp_path):
+    """Brief: credentials is the sole exception keeping *_file entry fields.
+
+    Inputs:
+      - credentials entry with username_file/password_file.
+
+    Outputs:
+      - Record carries username and password from the two files.
+    """
+
+    user = _write(tmp_path / "user", b"alice\n")
+    pw = _write(tmp_path / "pw", b"s3cret\n")
+    store = FileSecrets(
+        entries=[
+            {
+                "id": "c",
+                "type": "credentials",
+                "username_file": str(user),
+                "password_file": str(pw),
+            }
+        ]
+    )
+    rec = store.get("c")
+    assert rec.username == "alice"
+    assert rec.password == "s3cret"
+
+
+def test_file_credentials_missing_files_raise(tmp_path):
+    """Brief: credentials entries fail closed when either file is missing.
+
+    Inputs:
+      - Entry with no username_file; entry with a missing password_file.
+
+    Outputs:
+      - ValueError naming the required file fields.
+    """
+
+    with pytest.raises(ValueError, match="username_file"):
+        FileSecrets(entries=[{"id": "c", "type": "credentials"}])
+
+    user = _write(tmp_path / "user", b"alice\n")
+    with pytest.raises(ValueError, match="password_file"):
+        FileSecrets(
+            entries=[
+                {
+                    "id": "c",
+                    "type": "credentials",
+                    "username_file": str(user),
+                    "password_file": str(tmp_path / "gone"),
+                }
+            ]
+        )

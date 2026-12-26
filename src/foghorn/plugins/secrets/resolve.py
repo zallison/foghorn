@@ -233,11 +233,23 @@ def resolve_tls_material(
             return None
     field_l = str(field or "cert").strip().lower()
     if field_l in {"cert", "certificate", "cert_pem"}:
-        return rec.cert_pem
-    if field_l in {"key", "key_pem", "private_key"}:
-        return rec.key_pem
-    if field_l in {"ca", "ca_pem", "chain"}:
-        return rec.ca_pem
+        requested = "cert"
+    elif field_l in {"key", "key_pem", "private_key"}:
+        requested = "key"
+    elif field_l in {"ca", "ca_pem", "chain"}:
+        requested = "ca"
+    else:
+        return None
+    slots = {"cert": rec.cert_pem, "key": rec.key_pem, "ca": rec.ca_pem}
+    pem = slots[requested]
+    if pem:
+        return pem
+    # Single-path TLS entries store the PEM in the cert slot; fall back across
+    # populated slots so cert_secret/key_secret/ca_secret refs resolve by the
+    # entry id they reference (one path per entry).
+    for name in ("cert", "key", "ca"):
+        if name != requested and slots[name]:
+            return slots[name]
     return None
 
 
@@ -295,9 +307,9 @@ def materialize_tls_paths(
       - cfg: Mapping that may contain cert_file/key_file/ca_file and *_secret refs.
       - router: Optional secrets router.
       - prefix: Temp file name prefix when PEMs must be written.
-      - config_path: Optional config file path; when set, temp PEMs are written
-        under ``<config_dir>/keys/.foghorn-secrets-tls`` so admin TLS path
-        allowlisting accepts them.
+      - config_path: Optional config file path; when set and server.data_root
+        is unset, temp PEMs are written under ``<config_dir>/keys/
+        .foghorn-secrets-tls`` so admin TLS path allowlisting accepts them.
 
     Outputs:
       - Shallow-copied mapping with cert_file/key_file/ca_file filled when
@@ -305,8 +317,11 @@ def materialize_tls_paths(
 
     Notes:
       - Prefers original source paths from file-backed secrets (no copy).
-      - Inline/DB PEMs are written under the config keys dir when possible,
-        otherwise a process temp dir.
+      - When server.data_root is set, inline/DB PEMs are staged under
+        ``<data_root>/keys/.foghorn-secrets-tls`` so writes stay contained
+        (the admin TLS allowlist accepts data_root as well as the config dir).
+      - Otherwise inline/DB PEMs are written under the config keys dir when
+        possible, otherwise a process temp dir.
     """
 
     if not isinstance(cfg, dict):
@@ -323,7 +338,18 @@ def materialize_tls_paths(
     }
 
     staging_dir: Path | None = None
-    if config_path and str(config_path).strip():
+    data_root: str | None = None
+    try:
+        from foghorn.utils.safe_paths import get_data_root
+    except ImportError:  # pragma: no cover - safe_paths ships with foghorn
+        pass
+    else:
+        data_root = get_data_root()
+    if data_root and str(data_root).strip():
+        staging_dir = (
+            Path(str(data_root)).expanduser() / "keys" / ".foghorn-secrets-tls"
+        ).resolve(strict=False)
+    elif config_path and str(config_path).strip():
         try:
             base = Path(str(config_path)).expanduser().resolve(strict=False).parent
             staging_dir = (base / "keys" / ".foghorn-secrets-tls").resolve(strict=False)
