@@ -284,11 +284,13 @@ For local development there is a `Makefile` with a few convenience targets:
 
 At the top level the schema defines these keys:
 
+- `$schema`: optional URI/identifier for the JSON Schema this config validates against.
 - `vars`: key/value variables for interpolation inside the rest of the file.
 - `server`: listener, DNSSEC, resolver, cache, and admin HTTP settings.
 - `upstreams`: how outbound DNS queries are sent.
 - `logging`: global logging level and outputs.
 - `stats`: runtime statistics and query-log persistence.
+- `secrets`: named secrets backends (TLS, TSIG, tokens, DNSSEC keys) referenced by `*_secret` fields.
 - `plugins`: the ordered list of plugins that wrap each query.
 
 Conceptually, a request flows like this:
@@ -315,6 +317,7 @@ Key parts of `server`:
   - `dns.udp` / `dns.tcp`: classic DNS listeners.
   - `dns.dot`: DNS-over-TLS listener.
   - `doh`: DNS-over-HTTPS listener.
+  - UDP hardening: `max_inflight` / `max_inflight_per_ip` / `max_inflight_by_cidr` shed load, `max_query_bytes` / `max_response_bytes` cap message sizes, and `exit_on_asyncio_failure: true` fails closed instead of falling back to the threaded listener when the asyncio listener cannot start. See `example_configs/server_all_options.yaml`.
 - `server.cache`
   - `module`: which cache plugin to use.
   - `config`: plugin-specific cache settings.
@@ -387,10 +390,13 @@ Without `trust-ad`, glibc clears the AD flag before handing answers to applicati
     - `ecs.synthesize_from_client_ip`: synthesize outbound ECS from transport source IP in forward mode.
     - `ecs.trusted_listeners` / `ecs.trusted_client_cidrs`: trust gates for inbound ECS.
     - `ecs.use_for_plugin_targeting`: allow trusted inbound ECS to influence plugin targeting IP selection.
+    - `ecs.source_prefix_v4` / `ecs.source_prefix_v6`: IPv4/IPv6 source-prefix lengths used when synthesizing ECS (defaults `24` / `56`).
+    - `ecs.scope_prefix_v4` / `ecs.scope_prefix_v6`: IPv4/IPv6 scope-prefix lengths used when synthesizing ECS (defaults `0` / `0`).
   - When ECS influences upstream selection/targeting, cache reads/writes are bypassed to avoid cross-subnet contamination.
   - Legacy `server.enable_ede` and `server.forward_local` keys are still accepted as compatibility aliases.
   - Downstream DNS COOKIE (RFC 7873) lives under `server.features.cookies` (`enabled` default `true`, `mode: learn|require_udp`, optional shared `secret` / `secret_old`). See `docs/RFCs.md` and `example_configs/server_all_options.yaml`.
   - Downstream QUERY TSIG (RFC 2845) lives under `server.features.tsig` (`enabled` default `false`, `mode: optional|require|passthrough`, `keys` / `key_sources`). Forward upstream client TSIG is per-endpoint `upstreams.endpoints[].tsig`. Separate from AXFR TSIG under `server.axfr.tsig`. See `docs/RFCs.md`.
+  - `server.features.tsig` tuning: `max_fudge_seconds` (clock-skew tolerance), `allow_clients` / `listeners` (which clients/listeners may sign), and `min_algorithm` — the minimum accepted TSIG algorithm name, which lowers the default sha256 floor for legacy peers; unset keeps the floor, and unknown names warn and fall back rather than disabling it.
   - **TSIG and the DNS cache:** cache keys stay `(qname, qtype)` only. In `optional`/`require`, stored answers are TSIG-free and re-signed per verified client key on the way out (signed and unsigned clients share the same body). In `passthrough`, a request that carries client TSIG **bypasses cache** (no read/write) so per-client MACs never enter the shared store—expect more upstream traffic for those queries. Endpoint `tsig` does not change cache keys. Details in `docs/RFCs.md` §5.4.
 - `server.resolver`
   - Timeouts, recursion depth, and resolver mode:
@@ -401,14 +407,25 @@ Without `trust-ad`, glibc clears the AD flag before handing answers to applicati
 	- `allow_private_destinations` (default `true`): when `false`, skip non-global next-hop glue (private/loopback/link-local/etc.).
 	- `destination_allowlist`: optional IP/CIDR exceptions still accepted when private destinations are blocked.
   - `max_depth` defaults to `12` and is clamped to `1..32`.
+  - Short-name qualification under `server.resolver.search` (search-domain style, applied before resolving):
+	- `search.domain`: search-domain suffix (no trailing dot) appended to short names (default `""`).
+	- `search.qualify_single_label` (default `true`): append the search domain to single-label queries (e.g. `localhost`).
+	- `search.qualify_non_proper_tld` (default `false`): qualify names under non-proper TLDs; `true` qualifies any, a list qualifies only the listed suffixes/names.
+	- `search.non_proper_tld_mode` (default `suffix`): how list entries in `qualify_non_proper_tld` are matched (`suffix` | `exact`).
 - `server.http`
   - Admin web UI / control-plane HTTP listener.
   - Surface gates (all default `false`; enable only what you need):
     - `enable_api`: machine-readable `/api/v1/*` data endpoints.
     - `enable_admin`: control-plane mutations (config save/reload/restart and related write actions).
     - `enable_schema` / `enable_docs`: OpenAPI (`/openapi.json`) and Swagger UI (`/docs`); docs also require schema.
-  - Auth under `server.http.auth`: `mode: none|token|basic` (default `token`). The built-in admin UI is token-oriented; see `docs/API.md`.
-  - Optional admin TLS: `cert_file` / `key_file`, or `generate` / `keys_dir` / `tls_days` for self-signed material.
+  - Auth under `server.http.auth`: `mode: none|token|basic` (default `token`). The built-in admin UI is token-oriented; see `docs/API.md`. Fields: `username`, `password` / `password_secret`, `token` / `token_secret` (prefer the `*_secret` secrets references), and `allow_basic_token` to permit basic auth using a token.
+  - Optional admin TLS: `cert_file` / `key_file`, or `generate` / `keys_dir` / `tls_days` for self-signed material. `cert_secret` / `key_secret` hold secrets references for the cert/key files.
+  - Static admin UI: `www_root` overrides the admin UI root directory; `index` overrides the index document.
+  - Response caching & diagnostics: `config_cache_ttl_seconds`, `stats_snapshot_ttl_seconds`, and `system_info_ttl_seconds` set TTLs for cached snapshots; `system_metrics_detail` exposes detailed system metrics; `debug_timings` adds internal timings to responses; `redact_keys` redacts secret-like keys in API output.
+  - `limit_concurrency` overrides the uvicorn concurrency cap for the admin listener; `logs.buffer_size` sizes the admin log-tail ring buffer.
+  - CORS under `server.http.cors`: `enabled` (default `false`), `allowlist` of origins, and `allow_credentials` (default `false`).
+  - Admin rate limiting under `server.http.admin_rate_limit`: `enabled` (default `true`), `backend` (`plugin` | `memory`), `key_mode` (`client` | `client_action`), `requests_per_window` (60), `window_seconds` (60), `burst`, and `excluded_actions` (actions exempt from limiting).
+  - Admin request audit under `server.http.api_request_audit`: `enabled` (default `true`), `db_path`, and retention knobs `retention_max_records`, `retention_max_db_bytes`, `retention_max_age_seconds`, `retention_prune_every_n_inserts`.
 
 #### Startup backend preflight (fail-closed)
 
@@ -421,6 +438,7 @@ When a **configured** DNS cache (`server.cache`) or stats/query-log backend (`lo
 - `strategy`: `failover` (try in order), `round_robin`, or `random`.
 - `max_concurrent`: maximum simultaneous outstanding upstream queries.
 - `endpoints`: list of `upstream_host` definitions.
+- `health`: upstream health probing for adaptive failover. `probe_percent` / `probe_increase` / `probe_decrease` / `probe_min_percent` / `probe_max_percent` tune the adaptive probe fraction; `max_serv_fail` fails an upstream after consecutive SERVFAIL/malformed responses; `unknown_after_seconds` treats stale upstreams as unknown; `max_recheck` bounds rechecks of recovered upstreams; `profile` selects a named preset. See `example_configs/server_all_options.yaml`.
 
 Notes:
 - If an upstream returns `SERVFAIL`, malformed DNS bytes, or a **mismatched response** (TXID/question), Foghorn treats that upstream as failed for that query and continues failover.
@@ -512,6 +530,10 @@ Important fields include:
   persistent stats store (default `50000` each; `0` disables a given cap).
   Totals and qtype counters are unaffected; only high-cardinality identity keys
   are bounded to limit disk growth under flood traffic.
+- `track_uniques`: track unique client IPs and domains in the in-memory collector (default `true`).
+- `track_latency`: track the query-latency distribution (default `true`).
+- `log_level`: log level used by the periodic stats reporter (default `info`).
+- `sigusr1_resets_stats` / `sigusr2_resets_stats`: reset the in-memory statistics collector on `SIGUSR1` / `SIGUSR2` (default `false`; `SIGUSR1` also reloads config from disk).
 
 Example:
 
@@ -563,6 +585,10 @@ Recommended controls:
 - `logging.query_log_sample_rate`: legacy compatibility alias.
 - `logging.query_log_dedupe.window_seconds`: suppress repeated identical
   query-log rows inside a short window.
+- Flat compatibility aliases mirror the nested keys: `logging.query_log_retention_max_records`,
+  `logging.query_log_retention_days`, `logging.query_log_retention_max_bytes`,
+  `logging.query_log_retention_prune_interval_seconds`, `logging.query_log_retention_prune_every_n_inserts`,
+  `logging.query_log_dedupe_window_seconds`, and `logging.query_log_dedupe_max_entries`.
 - Full hardening profile: `example_configs/logging/query_log_hardening.yaml`.
 - Detailed guide: `docs/query-log-hardening.md`.
 
