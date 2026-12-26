@@ -86,10 +86,34 @@ console each reload. For independent consoles you want merged in DNS, configure
 - `ttl` (default 60)
 - `reload_interval_second` (default 120; `0` disables the poller after initial load)
 - `include_clients` / `include_devices` (default true)
+- `include_kinds` / `exclude_kinds` (default `[]`): kind filters for `client`/
+  `device` rows. `exclude_kinds` wins; when `include_kinds` is non-empty only
+  those kinds pass, otherwise the `include_clients`/`include_devices` shortcuts
+  decide.
 - `include_types` (default `[]` = all): client type allowlist
   (`wired`, `wireless`, `vpn`, …; case-insensitive)
+- `exclude_types` (default `[]`): client type denylist, checked before
+  `include_types`.
 - `device_states` (default `["ONLINE"]`)
+- `include_states` / `exclude_states`: state filters (upper-cased).
+  `include_states` wins over the legacy `device_states` when set;
+  `exclude_states` wins; when the include list is non-empty only matching states
+  pass and rows without a state are dropped. Clients without a state are always
+  allowed.
 - `site_ids` / `site_names`: Plugin-level site filters after `GET /v1/sites`
+- `exclude_site_ids` / `exclude_site_names`: sites dropped regardless of the
+  `site_ids`/`site_names` allowlists (site UUID / lower-cased site name).
+- `include_names` / `exclude_names`: glob patterns (case-insensitive `fnmatch`)
+  matched against the DHCP/display name; `exclude_names` wins.
+- `include_macs` / `exclude_macs`: MAC filters, separator-insensitive
+  (normalized); `exclude_macs` wins. Rows with no MAC pass unless `include_macs`
+  is set.
+- `include_networks` / `exclude_networks`: network id or name filters
+  (case-insensitive exact match or `fnmatch` glob). Rows without network
+  identity fail closed against `include_networks`; exclude-only filters still
+  allow unknown rows.
+- `include_vlans` / `exclude_vlans`: VLAN id filters (string or int,
+  normalized); same fail-closed include behavior as `include_networks`.
 - `filter`: Optional server-side Integration filter DSL string
 - `publish_mac` (default false): also publish `host-<12 hex mac>` aliases
 - `strip_mac_suffix` (default true): drop trailing full/partial MAC tails from

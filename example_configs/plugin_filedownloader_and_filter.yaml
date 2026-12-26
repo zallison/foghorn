@@ -62,6 +62,13 @@ plugins:
       add_comment: true
       hash_filenames: true
       head_check: half_age
+      # SSRF protection: with allow_private_hosts false (the default), URLs
+      # pointing at loopback/link-local/RFC1918 addresses are rejected.
+      # allowlist_hosts bypasses that check for exact hostnames, or for a
+      # domain and its subdomains via '.'-prefixed entries.
+      allow_private_hosts: false
+      allowlist_hosts:
+        - .internal.example
 
   - type: filter
     id: filter_lists

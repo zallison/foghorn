@@ -22,8 +22,6 @@ plugins:
       post_priority: 60
       setup_priority: 60
       targets:
-        - 0.0.0.0/0
-      targets:
         listeners: any
         domains:
           - home.arpa
@@ -58,6 +56,22 @@ plugins:
       # Extra (accepted) option: also serve mDNS data under additional domains
       domains:
         - lan
+
+      # Cache bounds for discovered records held in memory
+      cache_ttl_seconds: 1800        # 0 disables caching
+      cache_prune_interval_seconds: 60
+      cache_max_entries: 20000       # 0 disables the cap
+
+      # Bounds on synthesized response size (0 disables each cap)
+      response_max_rrs: 100          # once reached, the TC flag is set
+      response_max_ips_per_host: 4   # A/AAAA glue records per host
+      response_max_txt_strings: 16
+      response_max_txt_bytes: 1024
+
+      # Answer A/AAAA for DNS-SD service/browse names via cached PTR data
+      enable_rrtype_fallback: false
+      # Attach A/AAAA additional-section glue for service hosts
+      enable_additional_glue: true
 
 server:
   listen:

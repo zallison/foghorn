@@ -121,6 +121,11 @@ plugins:
   - minimum interval between prune passes
 - `db_path_allowlist` (list[str], default: `["./config/var", "./var", "./data", "."]`)
   - allowed base directories for `db_path`
+- `initial_scan_background` (bool, default: `true`)
+  - run the startup scan in a daemon thread so DNS service startup is not
+    blocked by it; set `false` to scan synchronously during setup
+- `initial_scan_deadline_seconds` (float, default: `120.0`)
+  - wall-clock budget for the initial scan; `0` disables the deadline
 
 ### Behaviour
 - SSHFP-only plugin: default qtype target is `SSHFP`.

@@ -50,13 +50,34 @@ plugins:
       include_devices: true
       publish_mac: false
       strip_mac_suffix: true
+      # Entity filters (exclude_* wins; a non-empty include_* keeps only matches):
+      # include_kinds: [client, device]     # kinds: client | device
+      # exclude_kinds: []
       # include_types:
       #   - wired
       #   - wireless
+      # exclude_types: []
       # device_states:
       #   - ONLINE
+      # include_states: [ONLINE]            # wins over device_states when set
+      # exclude_states: []
       # site_names:
       #   - default
+      # exclude_site_ids: []                # sites dropped regardless of site_ids
+      # exclude_site_names: []
+      # include_names:                      # case-insensitive glob on DHCP/display name
+      #   - "ryan-*"
+      # exclude_names:
+      #   - "*-printer"
+      # include_macs: []                    # separator-insensitive MAC filters
+      # exclude_macs:
+      #   - "00:00:00:00:00:01"
+      # include_networks: []                # network id/name (case-insensitive glob)
+      # exclude_networks:
+      #   - guest
+      # include_vlans: []                   # VLAN ids (string or int)
+      # exclude_vlans:
+      #   - 99
       # Drop guest/VPN noise by CIDR when needed:
       # include_cidrs:
       #   - 10.0.0.0/8

@@ -81,6 +81,14 @@ plugins:
 	  add_comment: false               # default: no header line
 	  hash_filenames: true             # store as base-hash.ext instead of base.ext
 	  head_check: stale             # always|half_age|stale|never
+
+	  # SSRF protection: when allow_private_hosts is false (the default), URLs
+	  # pointing at loopback/link-local/RFC1918 addresses are rejected.
+	  # allowlist_hosts bypasses that check for exact hostnames, or for a
+	  # domain and its subdomains via '.'-prefixed entries.
+	  allow_private_hosts: false
+	  allowlist_hosts:
+		- .internal.example
 ```
 
 ## Options
@@ -114,6 +122,17 @@ plugins:
 	- `false` (default): derive filenames directly from the URL path/netloc
 	  (`AdguardDNS.txt`, `list1.txt`, `example.com`, ...).
 	- `true`: include a short SHA-1 hash suffix: `<base>-<hash12><ext>`.
+- `allow_private_hosts: bool`
+  - Default `false`. When `false`, a download URL that points at a loopback,
+	link-local, or RFC1918 private address — either literally or via DNS
+	resolution — is rejected during URL validation. Set `true` to allow such
+	targets (e.g. fetching lists from an internal server).
+- `allowlist_hosts: list[str] | null`
+  - Optional list of hostnames to permit. Entries match exactly, or an entry
+	starting with `.` matches that domain and any subdomain (e.g.
+	`.internal.example`). Allowlisted hosts bypass the private-host check, so
+	you can explicitly permit internal list servers even while
+	`allow_private_hosts` is `false`.
 - `head_check: str`
   - When to issue upstream `HEAD` requests:
 	- `always`: always `HEAD` when files are not considered fresh.
