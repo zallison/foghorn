@@ -14,6 +14,7 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,6 +51,8 @@ _SENSITIVE_HEADER_NAMES = {
 _DEFAULT_AUDIT_RETENTION_MAX_RECORDS = 100_000
 _DEFAULT_AUDIT_RETENTION_MAX_DB_BYTES = 128 * 1024 * 1024
 _DEFAULT_AUDIT_RETENTION_PRUNE_EVERY_N_INSERTS = 100
+_WAL_CHECKPOINT_MAX_ATTEMPTS = 3
+_WAL_CHECKPOINT_RETRY_DELAY_SECONDS = 0.05
 
 
 def is_api_request_path(path: str) -> bool:
@@ -367,9 +370,7 @@ class ApiRequestAuditLogger:
         retention_max_records: int | None = int(_DEFAULT_AUDIT_RETENTION_MAX_RECORDS)
         retention_max_age_seconds: float | None = None
         retention_max_db_bytes: int | None = int(_DEFAULT_AUDIT_RETENTION_MAX_DB_BYTES)
-        retention_prune_every_n_inserts = int(
-            _DEFAULT_AUDIT_RETENTION_PRUNE_EVERY_N_INSERTS
-        )
+        retention_prune_every_n_inserts = int(_DEFAULT_AUDIT_RETENTION_PRUNE_EVERY_N_INSERTS)
 
         if isinstance(audit_cfg, dict):
             raw_max_records = audit_cfg.get("retention_max_records")
@@ -492,15 +493,11 @@ class ApiRequestAuditLogger:
         )
         control_cols = {
             str(row[1])
-            for row in conn.execute(
-                "PRAGMA table_info(api_request_audit_control)"
-            ).fetchall()
+            for row in conn.execute("PRAGMA table_info(api_request_audit_control)").fetchall()
             if isinstance(row, tuple) and len(row) > 1
         }
         if "created_at" not in control_cols:
-            conn.execute(
-                "ALTER TABLE api_request_audit_control ADD COLUMN created_at TEXT"
-            )
+            conn.execute("ALTER TABLE api_request_audit_control ADD COLUMN created_at TEXT")
         control_created_at = _iso_utc_now()
         conn.execute(
             """
@@ -606,9 +603,7 @@ class ApiRequestAuditLogger:
                     exc,
                 )
 
-    def _set_allow_delete_for_prune(
-        self, conn: sqlite3.Connection, *, enabled: bool
-    ) -> None:
+    def _set_allow_delete_for_prune(self, conn: sqlite3.Connection, *, enabled: bool) -> None:
         """Brief: Toggle internal retention prune delete gate for current connection.
 
         Inputs:
@@ -624,9 +619,37 @@ class ApiRequestAuditLogger:
             (1 if bool(enabled) else 0,),
         )
 
-    def _apply_retention_prune(
-        self, conn: sqlite3.Connection, *, now_ts: float
-    ) -> None:
+    def _wal_checkpoint_best_effort(self, conn: sqlite3.Connection) -> None:
+        """Brief: WAL checkpoint with bounded retry/backoff for transient locks.
+
+        Inputs:
+          - conn: Open sqlite connection.
+
+        Outputs:
+          - None. Failed attempts log at debug while retries remain; exhausting
+            the attempts logs one warning and gives up (best effort).
+        """
+        for attempt in range(1, _WAL_CHECKPOINT_MAX_ATTEMPTS + 1):
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                return
+            except Exception as exc:
+                if attempt >= _WAL_CHECKPOINT_MAX_ATTEMPTS:
+                    warn_suppressed_exception(
+                        "best-effort operation failed in servers/webserver/api_request_audit.py:_wal_checkpoint_best_effort",
+                        logger=logger,
+                    )
+                    return
+                logger.debug(
+                    "WAL checkpoint attempt %d/%d failed (%s: %s); retrying",
+                    attempt,
+                    _WAL_CHECKPOINT_MAX_ATTEMPTS,
+                    type(exc).__name__,
+                    exc,
+                )
+                time.sleep(_WAL_CHECKPOINT_RETRY_DELAY_SECONDS * attempt)
+
+    def _apply_retention_prune(self, conn: sqlite3.Connection, *, now_ts: float) -> None:
         """Brief: Apply retention pruning for age/row-count and best-effort db size.
 
         Inputs:
@@ -673,13 +696,12 @@ class ApiRequestAuditLogger:
                 # Best effort: first flush WAL pages, then trim oldest rows if
                 # size remains above bound. This may not reclaim bytes
                 # immediately on all sqlite modes/filesystems.
-                try:
-                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                except Exception:
-                    warn_suppressed_exception(
-                        "best-effort operation failed in servers/webserver/api_request_audit.py:_apply_retention_prune",
-                        logger=logger,
-                    )
+                # A TRUNCATE checkpoint over an open write transaction fails
+                # with "database table is locked", so close the delete gate
+                # and commit the prune work atomically before checkpointing.
+                self._set_allow_delete_for_prune(conn, enabled=False)
+                conn.commit()
+                self._wal_checkpoint_best_effort(conn)
                 max_bytes = int(self.retention_max_db_bytes)
                 if max_bytes > 0:
                     while self._audit_db_size_bytes() > max_bytes:
@@ -693,6 +715,9 @@ class ApiRequestAuditLogger:
                         ).fetchall()
                         if not oldest:
                             break
+                        # Re-open the gate for the batch, then close and commit
+                        # atomically so no committed state has allow_delete=1.
+                        self._set_allow_delete_for_prune(conn, enabled=True)
                         conn.execute(
                             """
                             DELETE FROM api_request_audit
@@ -704,13 +729,9 @@ class ApiRequestAuditLogger:
                             )
                             """
                         )
-                        try:
-                            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                        except Exception:
-                            warn_suppressed_exception(
-                                "best-effort operation failed in servers/webserver/api_request_audit.py:_apply_retention_prune",
-                                logger=logger,
-                            )
+                        self._set_allow_delete_for_prune(conn, enabled=False)
+                        conn.commit()
+                        self._wal_checkpoint_best_effort(conn)
         finally:
             self._set_allow_delete_for_prune(conn, enabled=False)
 
@@ -782,13 +803,9 @@ class ApiRequestAuditLogger:
                             self.retention_max_db_bytes is not None
                             and int(self.retention_max_db_bytes) > 0
                         ):
-                            if self._audit_db_size_bytes() >= int(
-                                self.retention_max_db_bytes
-                            ):
+                            if self._audit_db_size_bytes() >= int(self.retention_max_db_bytes):
                                 self._apply_retention_prune(conn, now_ts=now_ts)
-                                if self._audit_db_size_bytes() >= int(
-                                    self.retention_max_db_bytes
-                                ):
+                                if self._audit_db_size_bytes() >= int(self.retention_max_db_bytes):
                                     logger.warning(
                                         "Skipping API audit event because DB size is at cap (%d bytes)",
                                         int(self.retention_max_db_bytes),
@@ -829,15 +846,10 @@ class ApiRequestAuditLogger:
                             (str(error_text) if error_text else None),
                         ),
                     )
-                    if (
-                        self._retention_enabled()
-                        and int(self.retention_prune_every_n_inserts) > 0
-                    ):
+                    if self._retention_enabled() and int(self.retention_prune_every_n_inserts) > 0:
                         insert_count = int(getattr(self, "_insert_counter", 0) or 0) + 1
                         self._insert_counter = insert_count
-                        if (
-                            insert_count % int(self.retention_prune_every_n_inserts)
-                        ) == 0:
+                        if (insert_count % int(self.retention_prune_every_n_inserts)) == 0:
                             self._apply_retention_prune(conn, now_ts=now_ts)
                     conn.commit()
                 finally:

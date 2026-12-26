@@ -107,9 +107,7 @@ def test_from_web_cfg_disabled() -> None:
       - None; asserts disabled flag and absent db_path.
     """
 
-    lg = audit.ApiRequestAuditLogger.from_web_cfg(
-        {"api_request_audit": {"enabled": False}}
-    )
+    lg = audit.ApiRequestAuditLogger.from_web_cfg({"api_request_audit": {"enabled": False}})
     assert lg.enabled is False
     assert lg.db_path is None
 
@@ -133,15 +131,12 @@ def test_from_web_cfg_bad_retention_values(tmp_path: Path) -> None:
             "retention_prune_every_n_inserts": "oops",
         }
     }
-    lg = audit.ApiRequestAuditLogger.from_web_cfg(
-        cfg, config_path=str(tmp_path / "foghorn.yaml")
-    )
+    lg = audit.ApiRequestAuditLogger.from_web_cfg(cfg, config_path=str(tmp_path / "foghorn.yaml"))
     assert lg.retention_max_records == audit._DEFAULT_AUDIT_RETENTION_MAX_RECORDS
     assert lg.retention_max_age_seconds is None
     assert lg.retention_max_db_bytes == audit._DEFAULT_AUDIT_RETENTION_MAX_DB_BYTES
     assert (
-        lg.retention_prune_every_n_inserts
-        == audit._DEFAULT_AUDIT_RETENTION_PRUNE_EVERY_N_INSERTS
+        lg.retention_prune_every_n_inserts == audit._DEFAULT_AUDIT_RETENTION_PRUNE_EVERY_N_INSERTS
     )
 
 
@@ -164,10 +159,7 @@ def test_ensure_schema_upgrades_legacy_control_table(tmp_path: Path) -> None:
         )
         lg = audit.ApiRequestAuditLogger(enabled=True, db_path=db)
         lg._ensure_schema(conn)
-        cols = {
-            str(row[1])
-            for row in conn.execute("PRAGMA table_info(api_request_audit_control)")
-        }
+        cols = {str(row[1]) for row in conn.execute("PRAGMA table_info(api_request_audit_control)")}
         assert "created_at" in cols
     finally:
         conn.close()
@@ -308,6 +300,18 @@ def test_retention_prune_checkpoint_failures(tmp_path: Path) -> None:
                 if "wal_checkpoint" in sql:
                     raise sqlite3.OperationalError("checkpoint failed")
                 return self._inner.execute(sql, *args)
+
+            def commit(self) -> None:
+                """Brief: Forward commit to the inner connection.
+
+                Inputs:
+                  - None.
+
+                Outputs:
+                  - None; the prune deletes are committed before checkpointing.
+                """
+
+                self._inner.commit()
 
         lg._apply_retention_prune(_CheckpointFailingConn(conn), now_ts=1000.0)
         assert _row_count(conn) == 0
@@ -456,8 +460,7 @@ def test_from_web_cfg_without_db_path_or_config_path_disables(caplog) -> None:
     assert lg.enabled is False
     assert lg.db_path is None
     assert any(
-        "server.http.api_request_audit.db_path" in rec.getMessage()
-        for rec in caplog.records
+        "server.http.api_request_audit.db_path" in rec.getMessage() for rec in caplog.records
     )
 
 
@@ -471,9 +474,7 @@ def test_from_web_cfg_default_db_path_sits_next_to_config(tmp_path: Path) -> Non
       - None; asserts the enabled logger's db_path is under tmp_path.
     """
 
-    lg = audit.ApiRequestAuditLogger.from_web_cfg(
-        {}, config_path=str(tmp_path / "foghorn.yaml")
-    )
+    lg = audit.ApiRequestAuditLogger.from_web_cfg({}, config_path=str(tmp_path / "foghorn.yaml"))
     assert lg.enabled is True
     assert lg.db_path == (tmp_path / "api-request-audit.sqlite3").resolve()
 
@@ -553,11 +554,7 @@ def test_log_event_redacts_raw_yaml_body_secrets(tmp_path: Path) -> None:
         headers={},
         body={
             "raw_yaml": (
-                "server:\n"
-                "  http:\n"
-                "    auth:\n"
-                "      token: hunter2\n"
-                "  listen: {}\n"
+                "server:\n" "  http:\n" "    auth:\n" "      token: hunter2\n" "  listen: {}\n"
             )
         },
         status_code=200,
@@ -567,9 +564,7 @@ def test_log_event_redacts_raw_yaml_body_secrets(tmp_path: Path) -> None:
 
     conn = sqlite3.connect(str(db))
     try:
-        body_json = conn.execute("SELECT body_json FROM api_request_audit").fetchone()[
-            0
-        ]
+        body_json = conn.execute("SELECT body_json FROM api_request_audit").fetchone()[0]
     finally:
         conn.close()
 
