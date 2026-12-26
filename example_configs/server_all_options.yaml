@@ -158,16 +158,23 @@ server:
     use_asyncio: true
 
     # Short-name qualification (search-domain style, applied before resolving).
+    # "Qualify" = append `domain` below as a suffix so a short/relative name
+    # becomes absolute (with domain "lan", "lemur" -> "lemur.lan"), like the
+    # search domains a system resolver reads from resolv.conf. Names that are
+    # already absolute (trailing dot) or end in a real public TLD are never
+    # qualified. A "proper TLD" looks like a delegated public TLD (.com, .org,
+    # a ccTLD); a "non-proper TLD" is a local label like .lab/.corp/.lan/.prod/.local.
     search:
       # Search domain suffix (no trailing dot) appended to short names.
       domain: ""
-      # Append the search domain to single-label queries (e.g. "localhost").
+      # Qualify single-label queries (no dots, e.g. "localhost") by appending domain.
       # Default true. Set false to leave single-label names untouched.
       qualify_single_label: true
-      # Qualify names under non-proper TLDs. true = qualify any non-proper TLD;
-      # a list = qualify only the listed suffixes/names; false (default) = off.
+      # Qualify names whose right-most label is not a proper TLD. true = qualify any;
+      # a list = qualify only names matching an entry; false (default) = off.
       qualify_non_proper_tld: false
-      # How list entries in qualify_non_proper_tld are matched: suffix | exact.
+      # How list entries in qualify_non_proper_tld are matched:
+      # suffix = name equals/ends with the entry; exact = whole name must equal it.
       non_proper_tld_mode: suffix
 
   # ----- Resolver feature flags -----

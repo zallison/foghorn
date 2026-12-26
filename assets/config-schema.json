@@ -7543,7 +7543,7 @@
     },
     "ResolverSearchConfig": {
       "additionalProperties": false,
-      "description": "Brief: server.resolver.search domain qualification settings.\n\nInputs:\n  - domain: Search/qualification suffix (e.g. lan domain).\n  - qualify_single_label: Append domain to single-label queries.\n  - qualify_non_proper_tld: Bool or list of non-proper TLD suffixes to qualify.\n  - non_proper_tld_mode: Match mode for list entries (suffix|exact).\n\nOutputs:\n  - ResolverSearchConfig nested under server.resolver.search.",
+      "description": "Brief: server.resolver.search domain qualification settings.\n\n\"Qualify\" means appending ``domain`` as a suffix so a short/relative name\nbecomes absolute (e.g. with domain \"lan\", \"lemur\" -> \"lemur.lan\"), mirroring\nthe search domains a system resolver reads from resolv.conf. Names already\nabsolute (trailing dot) or ending in a real public TLD are never qualified.\nA \"proper TLD\" looks like a delegated public TLD (.com, .org, ccTLD); a\n\"non-proper TLD\" is a local label like .lab/.corp/.lan/.prod/.local.\n\nInputs:\n  - domain: Search/qualification suffix appended to short names (e.g. lan).\n  - qualify_single_label: Qualify single-label queries by appending domain.\n  - qualify_non_proper_tld: Bool or list of non-proper TLD suffixes to qualify.\n  - non_proper_tld_mode: Match mode for list entries (suffix|exact).\n\nOutputs:\n  - ResolverSearchConfig nested under server.resolver.search.",
       "properties": {
         "comment": {
           "anyOf": [
@@ -7563,7 +7563,7 @@
         },
         "domain": {
           "default": "",
-          "description": "Search domain suffix without trailing dot. Default: \"\".",
+          "description": "Search domain suffix (no trailing dot) appended to short names when qualifying (e.g. 'lan' so 'lemur' -> 'lemur.lan'). Default: \"\".",
           "title": "Domain",
           "type": "string"
         },
@@ -7585,7 +7585,7 @@
         },
         "non_proper_tld_mode": {
           "default": "suffix",
-          "description": "How list entries in qualify_non_proper_tld are matched. Default: \"suffix\".",
+          "description": "How list entries in qualify_non_proper_tld are matched: 'suffix' = name equals/ends with the entry; 'exact' = whole name must equal it. Default: \"suffix\".",
           "enum": [
             "suffix",
             "exact"
@@ -7609,12 +7609,12 @@
             }
           ],
           "default": false,
-          "description": "When true, qualify names under non-proper TLDs; when a list, only those suffixes/names are qualified. Default: false.",
+          "description": "Qualify names whose right-most label is not a proper public TLD (local labels like .lab/.corp/.lan/.prod/.local). true = qualify any; a list = only names matching an entry; false = off. Default: false.",
           "title": "Qualify Non Proper Tld"
         },
         "qualify_single_label": {
           "default": true,
-          "description": "When true, append search domain to single-label queries. Default: true.",
+          "description": "When true, qualify single-label queries (no dots, e.g. 'localhost') by appending the search domain. Default: true.",
           "title": "Qualify Single Label",
           "type": "boolean"
         }
@@ -21843,7 +21843,7 @@
                 },
                 "domain": {
                   "default": "",
-                  "description": "Search domain suffix without trailing dot. Default: \"\".",
+                  "description": "Search domain suffix (no trailing dot) appended to short names when qualifying (e.g. 'lan' so 'lemur' -> 'lemur.lan'). Default: \"\".",
                   "title": "Domain",
                   "type": "string"
                 },
@@ -21865,7 +21865,7 @@
                 },
                 "non_proper_tld_mode": {
                   "default": "suffix",
-                  "description": "How list entries in qualify_non_proper_tld are matched. Default: \"suffix\".",
+                  "description": "How list entries in qualify_non_proper_tld are matched: 'suffix' = name equals/ends with the entry; 'exact' = whole name must equal it. Default: \"suffix\".",
                   "enum": [
                     "suffix",
                     "exact"
@@ -21889,12 +21889,12 @@
                     }
                   ],
                   "default": false,
-                  "description": "When true, qualify names under non-proper TLDs; when a list, only those suffixes/names are qualified. Default: false.",
+                  "description": "Qualify names whose right-most label is not a proper public TLD (local labels like .lab/.corp/.lan/.prod/.local). true = qualify any; a list = only names matching an entry; false = off. Default: false.",
                   "title": "Qualify Non Proper Tld"
                 },
                 "qualify_single_label": {
                   "default": true,
-                  "description": "When true, append search domain to single-label queries. Default: true.",
+                  "description": "When true, qualify single-label queries (no dots, e.g. 'localhost') by appending the search domain. Default: true.",
                   "title": "Qualify Single Label",
                   "type": "boolean"
                 }
