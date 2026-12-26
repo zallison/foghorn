@@ -56,6 +56,10 @@ Sampling works best when combined with:
   - `prune_every_n_inserts`
 - `logging.max_logging_queue` to bound async queue memory.
 - `logging.query_log_dedupe.window_seconds` to suppress short-window repeats.
+- Flat compatibility aliases mirror the nested keys: `logging.query_log_retention_max_records`,
+  `logging.query_log_retention_days`, `logging.query_log_retention_max_bytes`,
+  `logging.query_log_retention_prune_interval_seconds`, `logging.query_log_retention_prune_every_n_inserts`,
+  `logging.query_log_dedupe_window_seconds`, and `logging.query_log_dedupe_max_entries`.
 - `stats.max_store_clients` / `max_store_domains` / `max_store_subdomains` /
   `max_store_qtype_qnames` to bound distinct identity keys mirrored into the
   persistence backend (default `50000`; `0` disables a cap). These caps do not
