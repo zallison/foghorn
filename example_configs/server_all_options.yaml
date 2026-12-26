@@ -45,10 +45,20 @@ server:
       # Overload policy used when max_inflight/max_inflight_per_ip limits shed load.
       overload_response: servfail # servfail | refused | drop
 
+      # In-flight query caps (load shedding).
+      max_inflight: 0              # global concurrent-query cap (0 = unlimited)
+      max_inflight_per_ip: 0       # per-client-IP cap (0 = unlimited)
+      max_inflight_by_cidr: []     # per-CIDR caps: [{cidr, max_inflight}]
+      max_query_bytes: 512         # max accepted DNS query message size
+      max_response_bytes: 4096     # max response size emitted (null = default)
+
       # UDP listener uses asyncio by default, except on localhost.
       # Set use_asyncio: false to force the legacy threaded implementation.
-      # Set allow_unsafe_threaded_listeners: true (in server.limits) to use
-      # threading on non-loopback addresses (not recommended due to DoS).
+      use_asyncio: true
+      allow_threaded_fallback: true
+      # If the asyncio listener fails to start, exit instead of falling back.
+      # Default false (fall back to threaded). true = fail closed.
+      exit_on_asyncio_failure: false
 
     tcp:
       enabled: false
@@ -147,6 +157,152 @@ server:
     # When false, threaded fallbacks are used where available.
     use_asyncio: true
 
+    # Short-name qualification (search-domain style, applied before resolving).
+    search:
+      # Search domain suffix (no trailing dot) appended to short names.
+      domain: ""
+      # Append the search domain to single-label queries (e.g. "localhost").
+      # Default true. Set false to leave single-label names untouched.
+      qualify_single_label: true
+      # Qualify names under non-proper TLDs. true = qualify any non-proper TLD;
+      # a list = qualify only the listed suffixes/names; false (default) = off.
+      qualify_non_proper_tld: false
+      # How list entries in qualify_non_proper_tld are matched: suffix | exact.
+      non_proper_tld_mode: suffix
+
+  # ----- Resolver feature flags -----
+  # Canonical behavior flags for the resolver/listener pipeline.
+  features:
+    # RFC 8914 Extended DNS Errors: attach EDE options to selected synthetic
+    # responses when EDNS is present. Default false.
+    enable_ede: false
+    # Allow forwarding .local and RFC1918 PTR lookups. Default false.
+    forward_local: false
+    # Refuse QTYPE ANY (255) with REFUSED to reduce amplification risk. Default false.
+    refuse_any: false
+
+    # DNS cookies (RFC 7873).
+    cookies:
+      enabled: true              # default true
+      mode: learn                # learn | require_udp
+      lifetime_seconds: 3600     # cookie lifetime advertised to clients
+      secret: null               # optional shared secret (hex/base64)
+      secret_old: null           # optional previous secret for rotation
+
+    # EDNS Client Subnet (RFC 7873).
+    ecs:
+      enabled: false             # default false
+      forward_inbound: false     # forward inbound ECS only when trusted
+      synthesize_from_client_ip: false  # synthesize outbound ECS in forward mode
+      trusted_listeners: []      # listeners allowed to send trusted ECS
+      trusted_client_cidrs: []   # client CIDRs allowed to send trusted ECS
+      use_for_plugin_targeting: false  # trusted inbound ECS may steer plugin targets
+      # Prefix lengths used when synthesizing ECS (source = client, scope = target).
+      source_prefix_v4: 24       # IPv4 source prefix (default 24)
+      source_prefix_v6: 56       # IPv6 source prefix (default 56)
+      scope_prefix_v4: 0         # IPv4 scope prefix (default 0)
+      scope_prefix_v6: 0         # IPv6 scope prefix (default 0)
+
+    # Downstream (client -> Foghorn) TSIG. Separate from AXFR TSIG (server.axfr.tsig)
+    # and from Foghorn-as-client upstream TSIG (upstreams.endpoints[].tsig).
+    tsig:
+      enabled: false             # default false
+      mode: optional             # optional | require | passthrough
+      max_fudge_seconds: 300     # accepted clock-skew tolerance
+      min_algorithm: null        # lower the sha256 floor for legacy peers
+      allow_clients: []          # client IPs/CIDRs permitted to sign with TSIG
+      listeners: []              # listeners on which TSIG is accepted
+      keys: []                   # inline keys: [{name, secret, algorithm}]
+      key_sources: []            # external key sources (see server.axfr.tsig.key_sources)
+
+  # ----- Zone transfer (AXFR/IXFR) -----
+  axfr:
+    enabled: false               # default false
+    require_tsig: false          # require TSIG on transfer requests
+    allow_clients: []            # client IPs/CIDRs allowed to request transfers
+    max_zone_rrs: 0              # cap RR count per transfer (0 = unlimited)
+    max_concurrent_transfers: 1  # simultaneous transfers
+    message_max_bytes: 65535     # per-message size cap
+    # Rate limiting for transfer requests.
+    rate_limit_per_client_per_second: 0
+    rate_limit_burst: 0
+    max_transfer_rate_bytes_per_second: 0
+    # TSIG used to authorize zone transfers.
+    tsig:
+      keys: []                   # inline keys: [{name, secret, algorithm}]
+      key_sources: []            # external key sources: [{type, path|ids|key|backend}]
+
+  # ----- Admin / control-plane HTTP -----
+  http:
+    enabled: false               # default false
+    host: 127.0.0.1
+    port: 8080
+    # Surface gates (all default false; enable only what you need).
+    enable_api: false            # /api/v1/* data endpoints
+    enable_admin: false          # control-plane mutations
+    enable_schema: false         # /openapi.json
+    enable_docs: false           # /docs (Swagger UI; requires enable_schema)
+    # Auth: none | token | basic (default token).
+    auth:
+      mode: token
+      username: null
+      password: null             # prefer password_secret (secrets ref)
+      password_secret: null
+      token: null                # prefer token_secret (secrets ref)
+      token_secret: null
+      allow_basic_token: false
+    # Optional TLS: provide cert_file/key_file, or generate self-signed material.
+    enable_tls: false
+    cert_file: null
+    key_file: null
+    cert_secret: null            # secrets ref for cert_file
+    key_secret: null             # secrets ref for key_file
+    generate: false              # generate self-signed cert at startup
+    keys_dir: null               # dir for generated/self-signed material
+    tls_days: 365                # validity days for generated certs
+    # Static admin UI.
+    www_root: null               # override static admin UI root directory
+    index: null                  # override index document
+    # Caching / concurrency.
+    config_cache_ttl_seconds: null    # TTL for cached config snapshots
+    stats_snapshot_ttl_seconds: null  # TTL for cached stats snapshots
+    system_info_ttl_seconds: null     # TTL for cached system info
+    system_metrics_detail: false      # expose detailed system metrics
+    limit_concurrency: null            # uvicorn concurrency cap override
+    debug_timings: false               # include internal timings in responses
+    redact_keys: true                   # redact secret-like keys in API output
+    logs:
+      buffer_size: 0                    # ring buffer size for admin log tail
+    # CORS for the admin API.
+    cors:
+      enabled: false                    # default false
+      allowlist: []                     # allowed origins
+      allow_credentials: false          # default false
+    # Admin request rate limiting.
+    admin_rate_limit:
+      enabled: true                     # default true
+      backend: plugin                   # plugin | memory
+      key_mode: client_action           # client | client_action
+      requests_per_window: 60           # default 60
+      window_seconds: 60                # default 60
+      burst: 0                          # extra burst allowance
+      excluded_actions: []              # actions exempt from rate limiting
+    # Audit trail of admin API requests (SQLite).
+    api_request_audit:
+      enabled: true                     # default true
+      db_path: null                     # audit DB path (under data_root when set)
+      retention_max_records: null       # cap audit rows
+      retention_max_db_bytes: null      # cap audit DB size (bytes)
+      retention_max_age_seconds: null   # drop audit rows older than this
+      retention_prune_every_n_inserts: 100  # prune cadence (inserts)
+
+  # Root directory for all data_root-relative paths (keys, TLS, DBs, audit).
+  # When unset, configured paths are not containment-checked.
+  data_root: null
+
+  # Require rate limiting to be configured for the admin surface.
+  require_rate_limit: false
+
   # ----- Cache plugin selection / cache knobs -----
   #
   # This block selects the cache plugin implementation (if any), and also
@@ -161,6 +317,24 @@ server:
 upstreams:
   strategy: failover
   max_concurrent: 1
+  # Upstream health probing (adaptive failover). Tuned per upstream reliability.
+  health:
+    # Named health profile identifier (optional preset).
+    profile: null
+    # Baseline fraction of probes sent to a down/upstream candidate.
+    probe_percent: 1.0
+    # Additive probe adjustments after observed failures/successes.
+    probe_increase: 1.0
+    probe_decrease: 1.0
+    # Clamp bounds for the adaptive probe fraction.
+    probe_min_percent: 0.5
+    probe_max_percent: 50.0
+    # Fail after this many consecutive SERVFAIL/malformed responses.
+    max_serv_fail: 3
+    # Seconds before an upstream with no recent result is treated as unknown.
+    unknown_after_seconds: 300.0
+    # Recheck interval ceiling for recovered upstreams.
+    max_recheck: 300.0
   endpoints:
     - host: 1.1.1.1
       port: 53
@@ -177,6 +351,16 @@ logging:
 
 stats:
   enabled: false
+  # Periodic stats reporter log level (debug | info | warn | error). Default info.
+  log_level: info
+  # Track unique client IPs and domains in the in-memory collector. Default true.
+  track_uniques: true
+  # Track query latency distribution. Default true.
+  track_latency: true
+  # Reset the in-memory collector on SIGUSR1 / SIGUSR2. Default false.
+  # (SIGUSR1 also reloads config from disk; see main signal handling.)
+  sigusr1_resets_stats: false
+  sigusr2_resets_stats: false
   # Caps for distinct identity keys mirrored into a persistence backend.
   # Totals/qtypes are unaffected. Set 0 to disable a given cap.
   max_unique_clients: 50000
