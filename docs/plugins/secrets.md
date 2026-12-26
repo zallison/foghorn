@@ -307,6 +307,85 @@ Aliases: `mysql`, `mariadb`, `mysql_secrets`, `mariadb_secrets`.
   `type` (and any `*_kind_idx` index to `*_type_idx`) before starting.
   If both `kind` and `type` exist, startup warns and uses `type`.
 
+### `keycloak`
+
+Aliases: `keycloak`.
+
+Reads secrets from a Keycloak server via its Admin REST API — TLS PEMs, TSIG
+keys, tokens, credentials, and DNSSEC material all live as attributes on a
+Keycloak entity (a user or a client).
+
+Config knobs:
+
+- `url` (required): Keycloak base URL, e.g. `https://keycloak.example.org`
+- `realm` (required): realm name
+- `entity` (required): the entity holding the secret attributes — a username
+  or user id when `source: user`, a clientId when `source: client`
+- `source`: `user` (default — locate by exact username, then by user id) |
+  `client` (locate by exact clientId)
+- `attribute_prefix` (default `foghorn.`): namespace for secret attributes;
+  set to `""` to use bare secret ids as attribute names
+- Auth — exactly one mode; configuring both is refused:
+  - `client_id` + `client_secret`: client-credentials grant
+  - `username` + `password`: resource-owner grant (`client_id` optional, but
+    Keycloak's token endpoint requires it for direct grants)
+- `verify`: `true`/`false` (default `true`) or a CA bundle path
+- `client_cert` / `client_key`: mTLS client certificate/key pair (both or
+  neither; both files must exist)
+- `timeout`: request timeout in seconds (default `10`)
+- When `server.data_root` is set, the CA bundle and mTLS paths must resolve
+  under that root (same containment as the `file` backend)
+
+Attribute mapping:
+
+- Each Foghorn secret id ↔ attribute `<attribute_prefix><id>` on the entity.
+- Keycloak attribute values are string lists; the first value is used. It is
+  either:
+  - a JSON object mirroring the catalog entry shape:
+    - `tls`: `{"type": "tls", "cert_pem": "...", "key_pem": "...", "ca_pem": "..."}`
+      (or the nested `values: {cert, key, ca}` mapping; one attribute can hold
+      the cert+key pair and serve both `cert_secret`/`key_secret` refs)
+    - `tsig`: `{"type": "tsig", "name": "...", "secret": "...", "algorithm": "..."}`
+      (plus allow/block extras)
+    - `token`: `{"type": "token", "token": "..."}` (or `value`/`secret`)
+    - `credentials`: `{"type": "credentials", "username": "...", "password": "..."}`
+    - `dnssec`: `{"type": "dnssec", "zone": "...", "key_type": "ksk|zsk",
+      "private_key_pem": "..."}`
+    - `gnupg`: meta only (no secret blobs)
+  - a plain string, treated as type `token`
+- `list()` enumerates every attribute under the prefix, optionally filtered by
+  type; malformed attribute values (broken JSON, missing `type`, missing
+  material) warn with the attribute name only and are skipped — one bad
+  attribute never breaks the backend or an unrelated lookup. Errors and logs
+  name keys/entities only, never secret values.
+
+Read-only: `put()` raises `NotImplementedError` — manage secrets in the
+Keycloak Admin UI or Admin REST API. The auth principal needs realm roles to
+read the target entity (`view-users`/`query-users` for users, `view-clients`
+for clients). The Bearer token is cached until expiry and refreshed once on
+401; secret records are fetched live per lookup (like the `mysql` backend).
+
+Worked example — store a TLS cert/key pair and an admin token as attributes on
+the service user `foghorn-svc` (Admin UI: Users → foghorn-svc → Attributes, or
+PUT the user via the Admin API; each attribute value is a list of strings):
+
+| Attribute | First value |
+|---|---|
+| `foghorn.admin-tls` | `{"type": "tls", "cert_pem": "<cert PEM>", "key_pem": "<key PEM>"}` |
+| `foghorn.admin-api` | `change-me-admin-token` (plain string → type `token`) |
+
+Consumer refs (one TLS attribute serves both cert and key refs):
+
+```yaml
+server:
+  http:
+    auth:
+      mode: token
+      token_secret: { id: keycloak-secrets, key: admin-api }
+    cert_secret: { id: keycloak-secrets, key: admin-tls }
+    key_secret: { id: keycloak-secrets, key: admin-tls }
+```
+
 ## Lifecycle
 
 Secrets backends load early at startup (before plugins/listeners), rebuild on
