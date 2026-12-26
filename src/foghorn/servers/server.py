@@ -286,6 +286,7 @@ def _build_request_result_meta(
     effective_target_ip: str,
     listener: str | None,
     secure: bool | None,
+    listener_id: str | None = None,
     inbound_ecs: dict[str, Any] | None,
     inbound_ecs_trusted: bool,
     outbound_ecs: dict[str, Any] | None,
@@ -298,6 +299,8 @@ def _build_request_result_meta(
       - effective_target_ip: Trust-aware targeting IP used by plugins.
       - listener: Optional listener name.
       - secure: Optional transport security flag.
+      - listener_id: Optional listener bind address ("host:port") stamped onto
+        the row so query_log can attribute which listener received the query.
       - inbound_ecs: Parsed inbound ECS option (if present).
       - inbound_ecs_trusted: Whether inbound ECS was trusted.
       - outbound_ecs: ECS mapping applied to upstream query (if any).
@@ -313,6 +316,11 @@ def _build_request_result_meta(
     }
     if listener is not None:
         meta["listener"] = listener
+        # protocol mirrors the listener/transport name as a first-class query_log
+        # field (udp/tcp/dot/doh) so it can be filtered and grouped on directly.
+        meta["protocol"] = listener
+    if listener_id is not None and str(listener_id).strip():
+        meta["listener_id"] = str(listener_id).strip()
     if secure is not None:
         meta["secure"] = bool(secure)
 
@@ -976,6 +984,7 @@ def _stage_gate(ctx: ResolutionContext) -> _ResolveCoreResult | None:
         client_ip=client_ip,
         listener=listener,
         secure=secure,
+        listener_id=ctx.listener_id,
         is_listener_trusted_for_ecs=_is_listener_trusted_for_ecs,
         is_source_ip_trusted_for_ecs=_is_source_ip_trusted_for_ecs,
         synthesize_ecs_for_source_ip=_synthesize_ecs_for_source_ip,
@@ -1380,11 +1389,21 @@ def _resolve_core(
 
     stats = getattr(handler, "stats_collector", None)
     t0 = _time.perf_counter() if stats is not None else None
+    # Stamp the listener bind address (host:port) recorded at startup so every
+    # query_log row carries the listener that received the query. Returns None
+    # when the protocol was never registered (tests, disabled listener).
+    try:
+        from .listener_identity import get_listener_bind_address
+
+        listener_id = get_listener_bind_address(listener or "")
+    except Exception:  # pragma: no cover - defensive: identity is best-effort
+        listener_id = None
     request_result_meta = _build_request_result_meta(
         source_ip=str(client_ip or ""),
         effective_target_ip=str(client_ip or ""),
         listener=listener,
         secure=secure,
+        listener_id=listener_id,
         inbound_ecs=None,
         inbound_ecs_trusted=False,
         outbound_ecs=None,
@@ -1401,6 +1420,7 @@ def _resolve_core(
         stats=stats,
         t0=t0,
         request_result_meta=request_result_meta,
+        listener_id=listener_id,
     )
 
     def _finish_with_client_tsig(

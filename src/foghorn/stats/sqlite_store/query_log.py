@@ -42,6 +42,8 @@ class _QueryLogUtils:
         status: Optional[str] = None,
         source: Optional[str] = None,
         ede_code: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -63,6 +65,12 @@ class _QueryLogUtils:
             status: Optional status filter (case-insensitive exact match).
             source: Optional result.source filter (case-insensitive match against result_json).
             ede_code: Optional EDE info-code filter. Matches result_json.ede_code.
+            listener_id: Optional listener bind address ("host:port") filter.
+                Accepted for signature parity with the plugin querylog
+                backends; this compatibility shim does not persist the field,
+                so the filter is ignored.
+            protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
+                Accepted for signature parity; not persisted, so ignored.
             min_latency_ms: Optional inclusive lower bound for per-query latency
                 (milliseconds). Rows without recorded latency (NULL) never match
                 when a latency bound is set.
@@ -86,6 +94,10 @@ class _QueryLogUtils:
             - Results are ordered newest-first by (ts DESC, id DESC).
             - result_json is decoded into a dict under the 'result' key.
         """
+
+        # listener_id / protocol are intentionally unused: this compatibility
+        # shim does not persist them (see insert_query_log); accept and drop.
+        _ = listener_id, protocol
 
         # Defensive normalization
         try:
@@ -251,6 +263,8 @@ class _QueryLogUtils:
         qtype: Optional[str] = None,
         qname: Optional[str] = None,
         rcode: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         group_by: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Aggregate query_log counts into fixed time buckets.
@@ -267,6 +281,12 @@ class _QueryLogUtils:
             qtype: Optional qtype filter (case-insensitive).
             qname: Optional qname filter (case-insensitive).
             rcode: Optional rcode filter (case-insensitive).
+            listener_id: Optional listener bind address ("host:port") filter.
+                Accepted for signature parity with the plugin querylog
+                backends; this compatibility shim does not persist the field,
+                so the filter is ignored.
+            protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
+                Accepted for signature parity; not persisted, so ignored.
             group_by: Optional grouping dimension; one of
                 {'client_ip', 'qtype', 'qname', 'rcode'}. When provided, results
                 are returned as sparse rows keyed by (bucket_start_ts, group).
@@ -285,6 +305,10 @@ class _QueryLogUtils:
               counts for buckets with no matching rows.
             - When group_by is set, this returns sparse rows (no zero-fill).
         """
+
+        # listener_id / protocol are intentionally unused: this compatibility
+        # shim does not persist them (see insert_query_log); accept and drop.
+        _ = listener_id, protocol
 
         try:
             start_f = float(start_ts)

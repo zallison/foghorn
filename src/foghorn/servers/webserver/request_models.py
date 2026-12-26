@@ -132,6 +132,8 @@ class QueryLogListParams(BaseModel):
     status: str | None = Field(default=None, max_length=32)
     source: str | None = Field(default=None, max_length=32)
     ede_code: str | None = Field(default=None, max_length=16)
+    listener_id: str | None = Field(default=None, max_length=128)
+    protocol: str | None = Field(default=None, max_length=16)
     min_latency_ms: float | None = Field(default=None, ge=0)
     max_latency_ms: float | None = Field(default=None, ge=0)
     start: datetime | None = None
@@ -157,12 +159,20 @@ class QueryLogListParams(BaseModel):
         text = str(v).strip().upper()
         return text or None
 
-    @field_validator("status", "source", mode="before")
+    @field_validator("status", "source", "protocol", mode="before")
     @classmethod
     def _v_lower(cls, v: Any) -> str | None:
         if v is None:
             return None
         text = str(v).strip().lower()
+        return text or None
+
+    @field_validator("listener_id", mode="before")
+    @classmethod
+    def _v_listener_id(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        text = str(v).strip()
         return text or None
 
     @field_validator("min_latency_ms", "max_latency_ms", mode="before")
@@ -226,6 +236,8 @@ class QueryLogAggregateParams(BaseModel):
     qtype: str | None = Field(default=None, max_length=16)
     qname: str | None = None
     rcode: str | None = Field(default=None, max_length=16)
+    listener_id: str | None = Field(default=None, max_length=128)
+    protocol: str | None = Field(default=None, max_length=16)
     group_by: str | None = Field(default=None, max_length=32)
 
     @field_validator("client_ip", mode="before")
@@ -244,6 +256,22 @@ class QueryLogAggregateParams(BaseModel):
         if v is None:
             return None
         text = str(v).strip().upper()
+        return text or None
+
+    @field_validator("protocol", mode="before")
+    @classmethod
+    def _v_protocol_lower(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        text = str(v).strip().lower()
+        return text or None
+
+    @field_validator("listener_id", mode="before")
+    @classmethod
+    def _v_listener_id(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        text = str(v).strip()
         return text or None
 
     @field_validator("start", "end", mode="before")

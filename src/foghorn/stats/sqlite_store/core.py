@@ -392,6 +392,8 @@ class _StatsSQLiteStoreCore:
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:
         """Append a DNS query entry to the query_log table.
 
@@ -412,14 +414,21 @@ class _StatsSQLiteStoreCore:
                 StatsCollector signature parity; the legacy store does not
                 persist this column (use the plugin sqlite backend when the
                 column is required).
+            listener_id: Optional listener bind address ("host:port"). Accepted
+                for StatsCollector signature parity; the legacy store does not
+                persist this column (the plugin sqlite backend stores it).
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh").
+                Accepted for StatsCollector signature parity; the legacy store
+                does not persist this column (the plugin sqlite backend stores
+                it).
 
         Outputs:
             None
         """
-        # client_host is intentionally unused: keep signature parity with
-        # BaseStatsStore / StatsCollector without requiring a schema bump on
-        # the legacy path.
-        _ = client_host
+        # client_host / listener_id / protocol are intentionally unused: keep
+        # signature parity with BaseStatsStore / StatsCollector without requiring
+        # a schema bump on the legacy path.
+        _ = client_host, listener_id, protocol
         try:
             sql = (
                 "INSERT INTO query_log (ts, client_ip, name, qtype, upstream_id, rcode, "

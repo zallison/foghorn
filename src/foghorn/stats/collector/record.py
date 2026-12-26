@@ -565,6 +565,19 @@ class _StatsCollectorRecordUtils(_StatsCollectorState):
         except Exception:  # pragma: no cover
             payload = "{}"
 
+        # Surface the listener identity stamped by the resolve pipeline as
+        # first-class query_log fields. They ride along in result_json too, but
+        # the persistence backends index/filter on these dedicated columns.
+        listener_id: Optional[str] = None
+        protocol: Optional[str] = None
+        if isinstance(result, dict):
+            raw_listener_id = result.get("listener_id")
+            if raw_listener_id is not None and str(raw_listener_id).strip():
+                listener_id = str(raw_listener_id).strip()
+            raw_protocol = result.get("protocol")
+            if raw_protocol is not None and str(raw_protocol).strip():
+                protocol = str(raw_protocol).strip()
+
         try:
             self._store.insert_query_log(
                 ts=ts,
@@ -579,6 +592,8 @@ class _StatsCollectorRecordUtils(_StatsCollectorState):
                 result_json=payload,
                 latency_ms=latency_ms,
                 client_host=client_host,
+                listener_id=listener_id,
+                protocol=protocol,
             )
         except Exception:  # pragma: no cover
             logger.debug(

@@ -91,8 +91,8 @@ def test_migrate_adds_missing_columns_and_preserves_rows(tmp_path: Path) -> None
       - tmp_path: pytest temporary directory.
 
     Outputs:
-      - Asserts exit 0, latency_ms/client_host/server_id present, and the
-        old row survives with NULLs.
+      - Asserts exit 0, latency_ms/client_host/server_id/listener_id/protocol
+        present, and the old row survives with NULLs.
     """
 
     mod = _load_script_module()
@@ -104,6 +104,8 @@ def test_migrate_adds_missing_columns_and_preserves_rows(tmp_path: Path) -> None
     assert "latency_ms" in cols
     assert "client_host" in cols
     assert "server_id" in cols
+    assert "listener_id" in cols
+    assert "protocol" in cols
 
     conn = sqlite3.connect(db)
     try:
@@ -150,6 +152,8 @@ def test_migrate_dry_run_does_not_modify(tmp_path: Path) -> None:
     assert "latency_ms" not in cols
     assert "client_host" not in cols
     assert "server_id" not in cols
+    assert "listener_id" not in cols
+    assert "protocol" not in cols
 
 
 def test_migrate_missing_file_fails(tmp_path: Path) -> None:

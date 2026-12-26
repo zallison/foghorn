@@ -43,6 +43,8 @@ _QUERY_LOG_COLUMNS: Tuple[str, ...] = (
     "result_json",
     "latency_ms",
     "server_id",
+    "listener_id",
+    "protocol",
 )
 
 

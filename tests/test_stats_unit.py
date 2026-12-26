@@ -8,6 +8,7 @@ Outputs:
   - None
 """
 
+import json
 import time
 
 import pytest
@@ -253,6 +254,8 @@ class _FakeStore:
         result_json: str,
         latency_ms: float | None = None,
         client_host: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
     ) -> None:
         self.query_logs.append(
             {
@@ -268,6 +271,8 @@ class _FakeStore:
                 "result_json": result_json,
                 "latency_ms": latency_ms,
                 "client_host": client_host,
+                "listener_id": listener_id,
+                "protocol": protocol,
             }
         )
 
@@ -401,6 +406,69 @@ def test_stats_collector_persists_to_store():
     assert log_row["client_ip"] == "1.2.3.4"
     assert log_row["name"] == "www.example.com"
     assert log_row["qtype"] == "A"
+
+
+def test_stats_collector_persists_listener_identity_fields() -> None:
+    """Brief: record_query_result lifts listener_id/protocol from result into
+    the dedicated insert_query_log fields.
+
+    Inputs:
+      - None; uses _FakeStore instead of a real SQLite store.
+
+    Outputs:
+      - None; asserts stamped values persist as first-class fields and blank
+        values stay None.
+    """
+
+    store = _FakeStore()
+    c = StatsCollector(
+        track_uniques=False,
+        include_qtype_breakdown=False,
+        include_top_clients=False,
+        include_top_domains=False,
+        track_latency=False,
+        stats_store=store,
+    )
+
+    c.record_query_result(
+        client_ip="1.2.3.4",
+        qname="listener.example",
+        qtype="A",
+        rcode="NOERROR",
+        upstream_id=None,
+        status="ok",
+        error=None,
+        first=None,
+        result={
+            "source": "cache",
+            "listener": "doh",
+            "listener_id": " 127.0.0.1:8153 ",
+            "protocol": "doh",
+        },
+    )
+    # Blank identity values must not become empty-string fields.
+    c.record_query_result(
+        client_ip="1.2.3.5",
+        qname="blank.example",
+        qtype="A",
+        rcode="NOERROR",
+        upstream_id=None,
+        status="ok",
+        error=None,
+        first=None,
+        result={"listener_id": "   ", "protocol": ""},
+    )
+
+    assert len(store.query_logs) == 2
+    stamped = store.query_logs[0]
+    assert stamped["listener_id"] == "127.0.0.1:8153"
+    assert stamped["protocol"] == "doh"
+    # The identity fields ride along inside result_json too.
+    assert "listener_id" in json.loads(stamped["result_json"])
+
+    blank = store.query_logs[1]
+    assert blank["listener_id"] is None
+    assert blank["protocol"] is None
 
 
 def test_stats_collector_persists_counts_outside_lock() -> None:

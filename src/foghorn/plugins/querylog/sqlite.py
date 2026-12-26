@@ -60,6 +60,8 @@ QUERY_LOG_REQUIRED_COLUMNS: tuple[str, ...] = (
     "latency_ms",
     "client_host",
     "server_id",
+    "listener_id",
+    "protocol",
 )
 
 # SQLite is embedded, so there is no server connection to lose. The only
@@ -325,7 +327,9 @@ class SqliteStatsStore(BaseStatsStore):
                 result_json  TEXT NOT NULL,
                 latency_ms   REAL,
                 client_host  TEXT,
-                server_id    TEXT
+                server_id    TEXT,
+                listener_id  TEXT,
+                protocol     TEXT
             )
             """
         )
@@ -532,6 +536,8 @@ class SqliteStatsStore(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:
         """Brief: Append one DNS query-log row and apply retention policy checks.
 
@@ -550,6 +556,10 @@ class SqliteStatsStore(BaseStatsStore):
                 the caller has no timing).
             client_host: Optional hostname hint for client_ip (NULL when no
             plugin inventory knows one).
+            listener_id: Optional listener bind address ("host:port"; NULL when
+                the listener identity is unknown).
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh";
+                NULL when the transport is unknown).
 
         Outputs:
             None.
@@ -558,8 +568,9 @@ class SqliteStatsStore(BaseStatsStore):
         try:
             sql = (
                 "INSERT INTO query_log (ts, client_ip, name, qtype, upstream_id, rcode, "
-                "status, error, first, result_json, latency_ms, client_host, server_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "status, error, first, result_json, latency_ms, client_host, server_id, "
+                "listener_id, protocol) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             )
             params: Tuple[Any, ...] = (
                 float(ts),
@@ -575,6 +586,8 @@ class SqliteStatsStore(BaseStatsStore):
                 float(latency_ms) if latency_ms is not None else None,
                 client_host if client_host else None,
                 self._server_id,
+                listener_id if listener_id else None,
+                protocol if protocol else None,
             )
             self._execute(sql, params)
             self._apply_query_log_retention()
@@ -760,6 +773,8 @@ class SqliteStatsStore(BaseStatsStore):
         status: Optional[str] = None,
         source: Optional[str] = None,
         ede_code: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -777,6 +792,9 @@ class SqliteStatsStore(BaseStatsStore):
             status: Optional normalized status filter.
             source: Optional source filter matched from result_json text.
             ede_code: Optional EDE code filter from result_json.
+            listener_id: Optional exact listener bind address ("host:port") filter.
+            protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+                matched case-insensitively.
             min_latency_ms: Optional inclusive lower bound for per-query
                 latency (milliseconds); rows without recorded latency (NULL)
                 never match when a bound is set.
@@ -799,6 +817,8 @@ class SqliteStatsStore(BaseStatsStore):
             status=status,
             source=source,
             ede_code=ede_code,
+            listener_id=listener_id,
+            protocol=protocol,
             min_latency_ms=min_latency_ms,
             max_latency_ms=max_latency_ms,
             start_ts=start_ts,
@@ -825,6 +845,8 @@ class SqliteStatsStore(BaseStatsStore):
             ede_code=normalized_args["ede_code"],
             ede_code_invalid=bool(normalized_args["ede_code_invalid"]),
             has_ede_code_filter=bool(normalized_args["has_ede_code_filter"]),
+            listener_id=normalized_args["listener_id"],
+            protocol=normalized_args["protocol"],
             min_latency_ms=normalized_args["min_latency_ms"],
             max_latency_ms=normalized_args["max_latency_ms"],
             start_ts=normalized_args["start_ts"],
@@ -858,7 +880,8 @@ class SqliteStatsStore(BaseStatsStore):
         try:
             sql = sql_concat(
                 "SELECT id, ts, client_ip, name, qtype, upstream_id, rcode, status, "
-                "error, first, result_json, latency_ms, client_host, server_id "
+                "error, first, result_json, latency_ms, client_host, server_id, "
+                "listener_id, protocol "
                 "FROM query_log",
                 where_sql,
                 " ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
@@ -881,6 +904,8 @@ class SqliteStatsStore(BaseStatsStore):
                 latency_ms_row,
                 client_host_row,
                 server_id_row,
+                listener_id_row,
+                protocol_row,
             ) in cur2:
                 try:
                     result_obj = json.loads(result_json or "{}")
@@ -888,6 +913,14 @@ class SqliteStatsStore(BaseStatsStore):
                         result_obj = {"value": result_obj}
                 except Exception:
                     result_obj = {}
+
+                # Surface result_json keys that the admin UI reads as
+                # top-level item fields. source is set by the stats observer on
+                # every record path; listener_id/protocol come from dedicated
+                # columns and are mirrored here for payload uniformity.
+                source_val = result_obj.get("source")
+                if source_val is not None and not isinstance(source_val, str):
+                    source_val = str(source_val)
 
                 items.append(
                     {
@@ -909,6 +942,11 @@ class SqliteStatsStore(BaseStatsStore):
                             str(client_host_row) if client_host_row is not None else None
                         ),
                         "server_id": (str(server_id_row) if server_id_row is not None else None),
+                        "listener_id": (
+                            str(listener_id_row) if listener_id_row is not None else None
+                        ),
+                        "protocol": (str(protocol_row) if protocol_row is not None else None),
+                        "source": (source_val if isinstance(source_val, str) else None),
                     }
                 )
         except Exception as exc:  # pragma: no cover - defensive
@@ -941,6 +979,8 @@ class SqliteStatsStore(BaseStatsStore):
         qtype: Optional[str] = None,
         qname: Optional[str] = None,
         rcode: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         group_by: Optional[str] = None,
     ) -> QueryLogAggregateResult:
         """Brief: Aggregate query-log counts into fixed-width time buckets.
@@ -953,6 +993,9 @@ class SqliteStatsStore(BaseStatsStore):
             qtype: Optional exact qtype filter.
             qname: Optional domain/subdomain filter.
             rcode: Optional exact rcode filter.
+            listener_id: Optional exact listener bind address ("host:port") filter.
+            protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+                matched case-insensitively.
             group_by: Optional grouping dimension; returns sparse grouped rows.
 
         Outputs:
@@ -986,6 +1029,8 @@ class SqliteStatsStore(BaseStatsStore):
         qtype_s = str(qtype).strip().upper() if qtype is not None else None
         rcode_s = str(rcode).strip().upper() if rcode is not None else None
         qname_s = BaseStatsStore._normalize_qname_filter(qname, qname_normalizer=_normalize_domain)
+        listener_id_s = str(listener_id).strip() if listener_id is not None else None
+        protocol_s = str(protocol).strip().lower() if protocol is not None else None
 
         where_sql, params = build_query_log_aggregate_where(
             placeholder="?",
@@ -998,6 +1043,8 @@ class SqliteStatsStore(BaseStatsStore):
             qtype=qtype_s or None,
             qname=qname_s,
             rcode=rcode_s or None,
+            listener_id=listener_id_s or None,
+            protocol=protocol_s or None,
         )
 
         group_col, group_label = resolve_query_log_group_column(group_by)

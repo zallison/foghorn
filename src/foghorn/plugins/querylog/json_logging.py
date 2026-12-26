@@ -292,6 +292,8 @@ class JsonLogging(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:  # type: ignore[override]
         """Append a DNS query-log entry as a single-line JSON record.
 
@@ -310,6 +312,10 @@ class JsonLogging(BaseStatsStore):
                 from the record when None.
             client_host: Optional hostname hint for client_ip (accepted for
             signature parity; not persisted by this backend).
+            listener_id: Optional listener bind address ("host:port"); included
+                in the record when present.
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh");
+                included in the record when present.
 
 
         Outputs:
@@ -346,6 +352,11 @@ class JsonLogging(BaseStatsStore):
                 payload["latency_ms"] = float(latency_ms)
             except (TypeError, ValueError):
                 pass
+
+        if listener_id:
+            payload["listener_id"] = listener_id
+        if protocol:
+            payload["protocol"] = protocol
 
         # Include parsed result when it is a JSON object; ignore malformed
         # payloads defensively.

@@ -351,6 +351,8 @@ class MultiStatsStore(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:
         """Brief: Fan out insert_query_log calls to all backends.
 
@@ -368,6 +370,8 @@ class MultiStatsStore(BaseStatsStore):
           - latency_ms: Optional end-to-end latency in milliseconds.
           - client_host: Optional hostname hint for client_ip; None when
             unknown.
+          - listener_id: Optional listener bind address ("host:port").
+          - protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh").
 
         Outputs:
           - None; per-backend errors are logged and skipped.
@@ -388,6 +392,8 @@ class MultiStatsStore(BaseStatsStore):
                     result_json,
                     latency_ms,
                     client_host,
+                    listener_id,
+                    protocol,
                 )
             except Exception as exc:
                 self._log_backend_error("insert_query_log", backend, exc)
@@ -406,6 +412,8 @@ class MultiStatsStore(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:
         """Brief: Enqueue an insert_query_log operation via BaseStatsStore.
 
@@ -423,6 +431,8 @@ class MultiStatsStore(BaseStatsStore):
           - latency_ms: Optional end-to-end latency in milliseconds.
           - client_host: Optional hostname hint for client_ip; None when
             unknown.
+          - listener_id: Optional listener bind address ("host:port").
+          - protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh").
 
         Outputs:
           - None; see BaseStatsStore.insert_query_log for details.
@@ -441,6 +451,8 @@ class MultiStatsStore(BaseStatsStore):
             result_json,
             latency_ms,
             client_host,
+            listener_id,
+            protocol,
         )
 
     def select_query_log(
@@ -452,6 +464,8 @@ class MultiStatsStore(BaseStatsStore):
         status: Optional[str] = None,
         source: Optional[str] = None,
         ede_code: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -476,6 +490,8 @@ class MultiStatsStore(BaseStatsStore):
             status=status,
             source=source,
             ede_code=ede_code,
+            listener_id=listener_id,
+            protocol=protocol,
             min_latency_ms=min_latency_ms,
             max_latency_ms=max_latency_ms,
             start_ts=start_ts,
@@ -493,6 +509,8 @@ class MultiStatsStore(BaseStatsStore):
         qtype: Optional[str] = None,
         qname: Optional[str] = None,
         rcode: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         group_by: Optional[str] = None,
     ) -> QueryLogAggregateResult:
         """Brief: Aggregate query-log counts using the primary backend.
@@ -512,6 +530,8 @@ class MultiStatsStore(BaseStatsStore):
             qtype=qtype,
             qname=qname,
             rcode=rcode,
+            listener_id=listener_id,
+            protocol=protocol,
             group_by=group_by,
         )
 

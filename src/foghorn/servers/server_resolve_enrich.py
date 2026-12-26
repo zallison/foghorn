@@ -68,6 +68,7 @@ def _apply_ecs_processing(
     client_ip: str,
     listener: str | None,
     secure: bool | None,
+    listener_id: str | None = None,
     is_listener_trusted_for_ecs: Callable[..., bool],
     is_source_ip_trusted_for_ecs: Callable[..., bool],
     synthesize_ecs_for_source_ip: Callable[..., dict[str, Any] | None],
@@ -89,6 +90,8 @@ def _apply_ecs_processing(
       - client_ip: Transport source IP.
       - listener: Optional listener label.
       - secure: Optional secure transport flag.
+      - listener_id: Optional listener bind address ("host:port") carried into
+        the rebuilt metadata so listener attribution survives ECS enrichment.
       - is_listener_trusted_for_ecs: Trust predicate for listeners.
       - is_source_ip_trusted_for_ecs: Trust predicate for source IPs.
       - synthesize_ecs_for_source_ip: ECS synthesis helper.
@@ -197,6 +200,7 @@ def _apply_ecs_processing(
         effective_target_ip=str(effective_target_ip or client_ip or ""),
         listener=listener,
         secure=secure,
+        listener_id=listener_id,
         inbound_ecs=inbound_ecs,
         inbound_ecs_trusted=inbound_ecs_trusted,
         outbound_ecs=outbound_ecs,

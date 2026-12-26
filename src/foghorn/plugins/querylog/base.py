@@ -958,6 +958,8 @@ class BaseStatsStore:
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:
         """Brief: Enqueue a DNS query entry for async logging.
 
@@ -978,6 +980,10 @@ class BaseStatsStore:
             None when the caller has no timing (backends may omit the field).
           - client_host: Optional hostname hint for client_ip (e.g. a
             PTR-derived name); None when no plugin inventory knows one.
+          - listener_id: Optional listener bind address ("host:port") that
+            received the query; None when the listener identity is unknown.
+          - protocol: Optional listener/transport name ("udp", "tcp", "dot",
+            "doh"); None when the transport is unknown.
 
         Outputs:
           - None; returns after queuing the operation. The worker thread will
@@ -1014,6 +1020,8 @@ class BaseStatsStore:
                             result_json,
                             latency_ms,
                             client_host,
+                            listener_id,
+                            protocol,
                         ),
                         {},
                     )
@@ -1040,6 +1048,8 @@ class BaseStatsStore:
                     result_json,
                     latency_ms,
                     client_host,
+                    listener_id,
+                    protocol,
                 )
             else:
                 raise NotImplementedError("_insert_query_log() must be implemented by a subclass")
@@ -1053,6 +1063,8 @@ class BaseStatsStore:
         status: Optional[str] = None,
         source: Optional[str] = None,
         ede_code: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -1070,6 +1082,9 @@ class BaseStatsStore:
           - status: Optional high-level status filter (case-insensitive).
           - source: Optional result.source filter (case-insensitive).
           - ede_code: Optional result.ede_code filter.
+          - listener_id: Optional exact listener bind address ("host:port") filter.
+          - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+            matched case-insensitively.
           - min_latency_ms: Optional inclusive lower bound for per-query latency
             (milliseconds); rows without recorded latency never match when set.
           - max_latency_ms: Optional inclusive upper bound for per-query latency
@@ -1099,6 +1114,8 @@ class BaseStatsStore:
         qtype: Optional[str] = None,
         qname: Optional[str] = None,
         rcode: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         group_by: Optional[str] = None,
     ) -> QueryLogAggregateResult:  # pragma: no cover - interface only
         """Brief: Aggregate query-log counts into fixed time buckets.
@@ -1112,8 +1129,11 @@ class BaseStatsStore:
           - qname: Optional domain filter (name and subdomains,
             case-insensitive).
           - rcode: Optional rcode filter (case-insensitive).
+          - listener_id: Optional exact listener bind address ("host:port") filter.
+          - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+            matched case-insensitively.
           - group_by: Optional grouping dimension (for example,
-            "client_ip", "qtype", "qname", "rcode").
+            "client_ip", "qtype", "qname", "rcode", "listener_id", "protocol").
 
         Outputs:
           - QueryLogAggregateResult carrying:
@@ -1385,6 +1405,8 @@ class BaseStatsStore:
         status: Optional[str],
         source: Optional[str],
         ede_code: Optional[str],
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float],
@@ -1398,6 +1420,9 @@ class BaseStatsStore:
 
         Inputs:
           - client_ip/qtype/qname/rcode/status/source/ede_code: Raw filter values.
+          - listener_id: Optional exact listener bind address ("host:port") filter.
+          - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+            lowercased for case-insensitive matching.
           - min_latency_ms/max_latency_ms: Optional inclusive per-query latency
             bounds in milliseconds (float-like or numeric strings).
           - start_ts/end_ts: Optional float-like time bounds.
@@ -1409,8 +1434,8 @@ class BaseStatsStore:
         Outputs:
           - Dict[str, Any]: Normalized values and pagination metadata with keys:
               page, page_size, client_ip, qtype, qname, rcode, status, source,
-              min_latency_ms, max_latency_ms, start_ts, end_ts,
-              has_ede_code_filter, ede_code, ede_code_invalid.
+              listener_id, protocol, min_latency_ms, max_latency_ms, start_ts,
+              end_ts, has_ede_code_filter, ede_code, ede_code_invalid.
         """
 
         page_i, page_size_i = BaseStatsStore._normalize_page_args(page, page_size)
@@ -1443,6 +1468,14 @@ class BaseStatsStore:
         if source_s == "":
             source_s = None
 
+        listener_id_s = str(listener_id).strip() if listener_id is not None else None
+        if listener_id_s == "":
+            listener_id_s = None
+
+        protocol_s = str(protocol).strip().lower() if protocol is not None else None
+        if protocol_s == "":
+            protocol_s = None
+
         start_ts_f = float(start_ts) if isinstance(start_ts, (int, float)) else None
         end_ts_f = float(end_ts) if isinstance(end_ts, (int, float)) else None
 
@@ -1469,6 +1502,8 @@ class BaseStatsStore:
             "rcode": rcode_s,
             "status": status_s,
             "source": source_s,
+            "listener_id": listener_id_s,
+            "protocol": protocol_s,
             "min_latency_ms": min_latency_f,
             "max_latency_ms": max_latency_f,
             "start_ts": start_ts_f,

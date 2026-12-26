@@ -843,9 +843,22 @@ def main(argv: list[str] | None = None) -> int:
             doh_cfg=doh_cfg if isinstance(doh_cfg, dict) else None,
         )
 
+    # Listener identity registry is per-process and set once per listener at
+    # startup. Clear any identities from a prior main() run (tests invoke main
+    # repeatedly in one process) so stale listeners never leak identity.
+    from .servers.listener_identity import (
+        clear_listener_bind_addresses,
+        set_listener_bind_address,
+    )
+
+    clear_listener_bind_addresses()
+
     if bool(udp_cfg.get("enabled", True)):
         uhost = str(udp_cfg.get("host", default_host))
         uport = int(udp_cfg.get("port", default_port))
+        # Record the effective UDP bind address so query_log rows carry a
+        # listener_id.
+        set_listener_bind_address("udp", uhost, uport)
 
         # UDP listens via asyncio only; there is no threaded fallback.
         try:
@@ -928,6 +941,7 @@ def main(argv: list[str] | None = None) -> int:
 
         thost = str(tcp_cfg.get("host", default_host))
         tport = int(tcp_cfg.get("port", 53))
+        set_listener_bind_address("tcp", thost, tport)
 
         logger.info("Starting TCP listener on %s:%d (asyncio)", thost, tport)
         _start_listener_asyncio_server(
@@ -953,6 +967,7 @@ def main(argv: list[str] | None = None) -> int:
 
         dhost = str(dot_cfg.get("host", default_host))
         dport = int(dot_cfg.get("port", 853))
+        set_listener_bind_address("dot", dhost, dport)
         try:
             # Honor listen.dot.generate the same way server.http does. DoT always
             # requires TLS material, so missing openssl with generate=maybe fails.
@@ -1013,6 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
     if bool(doh_cfg.get("enabled", False)):
         h = str(doh_cfg.get("host", default_host))
         p = int(doh_cfg.get("port", 8153))
+        set_listener_bind_address("doh", h, p)
         if isinstance(doh_cfg, dict):
             try:
                 from foghorn.servers.webserver.tls_certs import (

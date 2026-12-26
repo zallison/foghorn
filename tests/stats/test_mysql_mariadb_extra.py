@@ -37,6 +37,8 @@ _QUERY_LOG_COLUMNS: tuple[str, ...] = (
     "result_json",
     "latency_ms",
     "server_id",
+    "listener_id",
+    "protocol",
 )
 
 
@@ -643,6 +645,8 @@ def test_select_query_log_all_filters(gap_mysql_driver) -> None:  # type: ignore
             '{"source": "cache", "ede_code": 3}',
             7.25,
             None,
+            "127.0.0.1:53",
+            "udp",
         )
     ]
 
@@ -654,6 +658,8 @@ def test_select_query_log_all_filters(gap_mysql_driver) -> None:  # type: ignore
         status="ok",
         source="cache",
         ede_code="3",
+        listener_id="127.0.0.1:53",
+        protocol="udp",
         start_ts=0.0,
         end_ts=200.0,
         page=1,
@@ -662,6 +668,8 @@ def test_select_query_log_all_filters(gap_mysql_driver) -> None:  # type: ignore
     assert result["total"] == 1
     assert result["items"][0]["qname"] == "example."
     assert result["items"][0]["result"] == {"source": "cache", "ede_code": 3}
+    assert result["items"][0]["listener_id"] == "127.0.0.1:53"
+    assert result["items"][0]["protocol"] == "udp"
 
     conn.count_value = 0
     plugin.select_query_log(ede_code="not-a-number")
