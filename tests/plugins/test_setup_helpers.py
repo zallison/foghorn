@@ -82,35 +82,16 @@ def test_setup_helper_defaults_and_parse_paths() -> None:
 
     assert setup_mod._setup_dns_fallback_to_system(plain) is True
     assert (
-        setup_mod._setup_dns_fallback_to_system(
-            Plain(setup_dns_fallback_to_system=False)
-        )
-        is False
+        setup_mod._setup_dns_fallback_to_system(Plain(setup_dns_fallback_to_system=False)) is False
     )
+    assert setup_mod._setup_dns_fallback_to_system(Plain(setup_dns_fallback_to_system=0)) is False
+    assert setup_mod._setup_dns_fallback_to_system(Plain(setup_dns_fallback_to_system=2)) is True
     assert (
-        setup_mod._setup_dns_fallback_to_system(Plain(setup_dns_fallback_to_system=0))
-        is False
+        setup_mod._setup_dns_fallback_to_system(Plain(setup_dns_fallback_to_system="off")) is False
     )
+    assert setup_mod._setup_dns_fallback_to_system(Plain(setup_dns_fallback_to_system="on")) is True
     assert (
-        setup_mod._setup_dns_fallback_to_system(Plain(setup_dns_fallback_to_system=2))
-        is True
-    )
-    assert (
-        setup_mod._setup_dns_fallback_to_system(
-            Plain(setup_dns_fallback_to_system="off")
-        )
-        is False
-    )
-    assert (
-        setup_mod._setup_dns_fallback_to_system(
-            Plain(setup_dns_fallback_to_system="on")
-        )
-        is True
-    )
-    assert (
-        setup_mod._setup_dns_fallback_to_system(
-            Plain(setup_dns_fallback_to_system="unexpected")
-        )
+        setup_mod._setup_dns_fallback_to_system(Plain(setup_dns_fallback_to_system="unexpected"))
         is True
     )
 
@@ -291,15 +272,11 @@ def test_resolve_with_upstreams_import_and_runtime_paths(monkeypatch) -> None:
     monkeypatch.setattr(
         setup_mod,
         "_extract_rr_addresses",
-        lambda _wire, qtype: (
-            ["2001:db8::20"] if qtype == int(QTYPE.AAAA) else ["9.9.9.9"]
-        ),
+        lambda _wire, qtype: (["2001:db8::20"] if qtype == int(QTYPE.AAAA) else ["9.9.9.9"]),
     )
 
     assert ctx._resolve_with_upstreams("example.test", socket.AF_INET) == ["9.9.9.9"]
-    assert ctx._resolve_with_upstreams("example.test", socket.AF_INET6) == [
-        "2001:db8::20"
-    ]
+    assert ctx._resolve_with_upstreams("example.test", socket.AF_INET6) == ["2001:db8::20"]
 
 
 def test_resolve_for_family_and_as_getaddrinfo_paths() -> None:
@@ -407,9 +384,7 @@ def test_context_enter_exit_patches_and_restores_socket() -> None:
             assert socket.getaddrinfo("1.2.3.4", 80) == [("orig", "1.2.3.4", 80)]
             assert socket.getaddrinfo("example.test", 80) == [("synthetic",)]
             synthetic_getaddrinfo.clear()
-            assert socket.getaddrinfo("example.test", 80) == [
-                ("orig", "example.test", 80)
-            ]
+            assert socket.getaddrinfo("example.test", 80) == [("orig", "example.test", 80)]
 
             assert socket.gethostbyname("1.2.3.4") == "orig-1.2.3.4"
             resolve_ips[:] = ["8.8.8.8"]
@@ -508,6 +483,38 @@ def test_run_setup_plugins_failure_paths() -> None:
     assert calls == ["good"]
 
 
+def test_run_setup_plugins_logs_failure_cleanly_at_error(caplog) -> None:
+    """Brief: Setup failures log a clean error line; the traceback goes to debug.
+
+    Inputs:
+      - caplog: Captures log records from the setup runner logger.
+
+    Outputs:
+      - None; asserts the ERROR record carries no exc_info while a DEBUG record
+        carries the traceback.
+    """
+
+    class _BadSetup(BasePlugin):
+        def __init__(self) -> None:
+            super().__init__(abort_on_failure=True)
+
+        def setup(self) -> None:  # type: ignore[override]
+            raise ValueError("Records file not found: /no/such/file")
+
+    caplog.set_level(logging.DEBUG, logger="foghorn.main.setup")
+    with pytest.raises(RuntimeError, match="Setup for plugin _BadSetup failed"):
+        setup_mod.run_setup_plugins([_BadSetup()])
+
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert errors[0].exc_info is None
+    assert "Records file not found" in errors[0].message
+
+    tracebacks = [r for r in caplog.records if r.exc_info]
+    assert len(tracebacks) == 1
+    assert tracebacks[0].levelno == logging.DEBUG
+
+
 def test_install_plugin_dns_runtime_uses_providers_then_system(monkeypatch) -> None:
     """Brief: Runtime plugin-first DNS prefers providers and restores on uninstall.
 
@@ -527,9 +534,7 @@ def test_install_plugin_dns_runtime_uses_providers_then_system(monkeypatch) -> N
 
     class _Provider:
         def pre_resolve(self, qname: str, qtype: int, *_args: Any, **_kwargs: Any):
-            if str(qname).rstrip(".").lower() == "lemur.zaa" and int(qtype) == int(
-                QTYPE.A
-            ):
+            if str(qname).rstrip(".").lower() == "lemur.zaa" and int(qtype) == int(QTYPE.A):
                 return _Decision("override", response=wire)
             return None
 

@@ -259,9 +259,7 @@ def install_plugin_dns_runtime(
 
     logger = logger_obj or logging.getLogger("foghorn.main.setup")
     provider_list = (
-        list(providers)
-        if providers is not None
-        else _dns_providers_from_plugins(plugins)
+        list(providers) if providers is not None else _dns_providers_from_plugins(plugins)
     )
     params = {
         "providers": provider_list,
@@ -724,9 +722,7 @@ class _SetupDNSResolverContext:
             host_text = str(host)
             try:
                 ipaddress.ip_address(host_text)
-                return self._orig_getaddrinfo(
-                    host_text, port, family, type, proto, flags
-                )
+                return self._orig_getaddrinfo(host_text, port, family, type, proto, flags)
             except Exception:
                 pass
 
@@ -743,9 +739,7 @@ class _SetupDNSResolverContext:
                 if synthetic:
                     return synthetic
                 if self.fallback_to_system:
-                    return self._orig_getaddrinfo(
-                        host_text, port, family, type, proto, flags
-                    )
+                    return self._orig_getaddrinfo(host_text, port, family, type, proto, flags)
                 raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
             finally:
                 _plugin_dns_pop()
@@ -860,14 +854,10 @@ def run_setup_plugins(
     setup_entries.sort(key=lambda item: item[0])
 
     provider_entries: List[Tuple[int, BasePlugin]] = [
-        (prio, p)
-        for prio, p in setup_entries
-        if bool(getattr(p, "setup_provides_dns", False))
+        (prio, p) for prio, p in setup_entries if bool(getattr(p, "setup_provides_dns", False))
     ]
     regular_entries: List[Tuple[int, BasePlugin]] = [
-        (prio, p)
-        for prio, p in setup_entries
-        if not bool(getattr(p, "setup_provides_dns", False))
+        (prio, p) for prio, p in setup_entries if not bool(getattr(p, "setup_provides_dns", False))
     ]
 
     providers_ready: List[BasePlugin] = []
@@ -898,9 +888,7 @@ def run_setup_plugins(
                         upstreams=all_upstreams,
                         timeout_ms=int(timeout_ms),
                         resolver_mode=str(resolver_mode or "forward"),
-                        upstream_max_concurrent=max(
-                            1, int(upstream_max_concurrent or 1)
-                        ),
+                        upstream_max_concurrent=max(1, int(upstream_max_concurrent or 1)),
                         fallback_to_system=bool(fallback_to_system),
                         logger_obj=logger,
                     ):
@@ -908,7 +896,10 @@ def run_setup_plugins(
                 else:
                     plugin.setup()
             except Exception as e:
-                logger.error("Setup for plugin %s failed: %s", name, e, exc_info=True)
+                # Keep the error line clean; the full traceback is logged at debug
+                # so normal logs stay readable and the stack is still available.
+                logger.error("Setup for plugin %s failed: %s", name, e)
+                logger.debug("Setup traceback for plugin %s", name, exc_info=True)
                 if abort_on_failure:
                     raise RuntimeError(f"Setup for plugin {name} failed") from e
                 logger.warning(
