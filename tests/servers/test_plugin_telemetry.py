@@ -257,36 +257,6 @@ def test_resolve_query_bytes_logs_per_plugin_telemetry(
     assert "in pre chain" in warnings[0]
 
 
-def test_apply_pre_plugins_records_telemetry(set_runtime_snapshot, caplog):
-    """Brief: DNSUDPHandler._apply_pre_plugins logs the pre chain on completion.
-
-    Inputs:
-      - set_runtime_snapshot/caplog fixtures.
-    Outputs:
-      - None; asserts a DEBUG breakdown line for the pre chain.
-    """
-
-    from foghorn.servers.udp_server import DNSUDPHandler
-
-    class AllowPlugin:
-        pre_priority = 50
-
-        def pre_resolve(self, qname, qtype, data, ctx):
-            return None
-
-    h = DNSUDPHandler.__new__(DNSUDPHandler)
-    h.plugins = [AllowPlugin()]
-
-    with caplog.at_level(logging.DEBUG, logger="foghorn.server"):
-        decision = h._apply_pre_plugins(None, "example.com.", 1, b"", None)
-
-    assert decision is None
-    texts = [rec.getMessage() for rec in caplog.records]
-    pre_lines = [t for t in texts if "resolve plugin telemetry [pre]" in t]
-    assert len(pre_lines) == 1
-    assert "AllowPlugin=" in pre_lines[0]
-
-
 def test_plugin_telemetry_enabled_default_info(monkeypatch):
     """Brief: Default INFO logging skips hot-path plugin timing.
 

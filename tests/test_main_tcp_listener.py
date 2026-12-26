@@ -8,6 +8,7 @@ Outputs:
   - None
 """
 
+import asyncio
 from unittest.mock import mock_open, patch
 
 import foghorn.main as main_mod
@@ -19,10 +20,12 @@ def test_main_tcp_listener_uses_default_bind_host_and_starts(monkeypatch):
     Brief: Enabling listen.tcp should not reference undefined 'host' and should call serve_tcp.
 
     Inputs:
-      - monkeypatch: patches DNSServer, init_logging, and serve_tcp
+      - monkeypatch: patches init_logging, threading and importlib so the
+        asyncio TCP listener thread is faked
 
     Outputs:
-      - None: Asserts main() returns 0 without NameError and serve_tcp was invoked once
+      - None: Asserts main() returns 0 without NameError and the TCP
+        listener thread was started once
     """
     # Config: UDP disabled (avoid starting a real UDP listener), TCP enabled
     # using v2 server/upstreams layout.
@@ -46,7 +49,6 @@ def test_main_tcp_listener_uses_default_bind_host_and_starts(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
     )
 
     called = {"tcp_start": 0}
@@ -114,8 +116,8 @@ def test_listen_dns_populates_udp_and_tcp(monkeypatch):
       - monkeypatch: pytest monkeypatch fixture.
 
     Outputs:
-      - None; asserts DNSServer and TCP listener receive the dns.host/port
-        values when listener blocks omit host/port overrides.
+      - None; asserts the asyncio UDP listener and TCP listener receive the
+        dns.host/port values when listener blocks omit host/port overrides.
     """
 
     yaml_data = (
@@ -126,8 +128,6 @@ def test_listen_dns_populates_udp_and_tcp(monkeypatch):
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
         "server:\n"
-        "  limits:\n"
-        "    allow_unsafe_threaded_listeners: true\n"
         "  listen:\n"
         "    dns:\n"
         "      host: 0.0.0.0\n"
@@ -137,40 +137,40 @@ def test_listen_dns_populates_udp_and_tcp(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
     )
 
     udp_info = {"host": None, "port": None}
 
-    # main() uses socketserver.ThreadingUDPServer for threaded UDP listeners,
-    # not dnslib.server.DNSServer.
-    class DummyUDPServer:
-        def __init__(self, addr, handler_cls):  # type: ignore[no-untyped-def]
-            host, port = addr
-            udp_info["host"] = host
-            udp_info["port"] = port
-            self._handler_cls = handler_cls
-            self.daemon_threads = False
+    class DummyThread:
+        def is_alive(self) -> bool:
+            return False
 
-        def serve_forever(self):  # pragma: no cover - exercised via thread wrapper
-            return
+        def join(self, timeout=None):
+            return None
 
-        def shutdown(self):  # pragma: no cover - no-op for tests
-            return
+    class DummyHandle:
+        def __init__(self) -> None:
+            self.thread = DummyThread()
 
-        def server_close(self):  # pragma: no cover - no-op for tests
-            return
+        def stop(self) -> None:
+            return None
+
+    def fake_udp_start(host, port, resolver, **kwargs):
+        udp_info["host"] = host
+        udp_info["port"] = port
+        return DummyHandle()
 
     tcp_calls = {"count": 0, "host": None, "port": None}
 
-    def fake_serve_tcp_threaded(host, port, resolver, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_serve_tcp(host, port, resolver, **kwargs):
         # Accept extra listener limit kwargs (max_connections, etc.) from main.
-        _ = kwargs
         tcp_calls["count"] += 1
         tcp_calls["host"] = host
         tcp_calls["port"] = port
+        # Return an immediately-completing awaitable so the inline runner exits.
+        return asyncio.sleep(0)
 
-    class DummyThread:
+    class DummyThread2:
         def __init__(self, target=None, name=None, daemon=None):
             self._target = target
             self.name = name
@@ -201,17 +201,15 @@ def test_listen_dns_populates_udp_and_tcp(monkeypatch):
         def __getattr__(self, name):  # type: ignore[no-untyped-def]
             return getattr(self._real, name)
 
-    fake_threading = _FakeThreadingModule(real_threading, DummyThread)
+    fake_threading = _FakeThreadingModule(real_threading, DummyThread2)
 
     from foghorn.servers import tcp_server as tcp_server_mod
+    from foghorn.servers import udp_asyncio_server as udp_asyncio_mod
 
-    import socketserver as real_socketserver
-
-    monkeypatch.setattr(real_socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr(udp_asyncio_mod, "start_udp_asyncio_threaded", fake_udp_start)
+    monkeypatch.setattr(tcp_server_mod, "serve_tcp", fake_serve_tcp)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod, "start_webserver", lambda *a, **k: None)
-    monkeypatch.setattr(tcp_server_mod, "serve_tcp_threaded", fake_serve_tcp_threaded)
-    monkeypatch.setattr(tcp_server_mod, "serve_tcp", lambda *a, **k: None)
     monkeypatch.setattr(main_mod, "threading", fake_threading)
 
     with patch("builtins.open", mock_open(read_data=yaml_data)):

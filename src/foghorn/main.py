@@ -268,10 +268,6 @@ def main(argv: list[str] | None = None) -> int:
         _parse_upstream_selection_cfg(cfg=cfg)
     )
 
-    # Global knob to disable asyncio-based listeners/admin servers in restricted
-    # environments. When false, threaded fallbacks are used where available.
-    use_asyncio = bool(resolver_cfg.get("use_asyncio", True))
-
     # Configure a shared, bounded ThreadPoolExecutor for asyncio-based listeners
     # (TCP/DoT and any other paths that call run_in_executor).
     limits_cfg = server_cfg.get("limits") if isinstance(server_cfg, dict) else None
@@ -813,10 +809,8 @@ def main(argv: list[str] | None = None) -> int:
     ):
         return 1
 
-    server = None
     udp_handle = None
     udp_thread: threading.Thread | None = None
-    udp_error: Exception | None = None
     # Track background listener threads (UDP, TCP, DoT, etc.) uniformly so the
     # keepalive loop does not treat UDP as a special case.
     loop_threads: list[threading.Thread] = []
@@ -826,7 +820,6 @@ def main(argv: list[str] | None = None) -> int:
         name: str,
         *,
         listener_key: str,
-        on_permission_error: Callable[[], object] | None = None,
     ) -> threading.Thread:
         """Brief: Thin wrapper around shared asyncio listener starter.
 
@@ -834,7 +827,6 @@ def main(argv: list[str] | None = None) -> int:
           - coro_factory: Zero-arg callable returning the awaitable server coroutine.
           - name: Thread name.
           - listener_key: Runtime-state listener key.
-          - on_permission_error: Optional PermissionError fallback.
 
         Outputs:
           - threading.Thread: Started listener thread.
@@ -844,7 +836,6 @@ def main(argv: list[str] | None = None) -> int:
             coro_factory,
             name,
             listener_key=listener_key,
-            on_permission_error=on_permission_error,
             record_listener_error=_record_listener_error,
             loop_threads=loop_threads,
             runtime_state=runtime_state,
@@ -857,22 +848,7 @@ def main(argv: list[str] | None = None) -> int:
         uhost = str(udp_cfg.get("host", default_host))
         uport = int(udp_cfg.get("port", default_port))
 
-        # UDP listener defaults to asyncio. Threaded fallback is opt-in
-        # (allow_threaded_fallback, default false); the threaded path below
-        # still refuses non-loopback hosts unless
-        # allow_unsafe_threaded_listeners is true.
-        # Default to asyncio everywhere. Config can override with explicit
-        # use_asyncio setting.
-        udp_use_asyncio = bool(udp_cfg.get("use_asyncio", True))
-
-        # If the asyncio listener fails with PermissionError and threaded
-        # fallback is disabled, the server refuses to start.
-        allow_threaded_fallback = bool(udp_cfg.get("allow_threaded_fallback", False))
-        exit_on_asyncio_failure = bool(
-            udp_cfg.get("exit_on_asyncio_failure", False)
-            or udp_cfg.get("refuse_threaded_fallback", False)
-        )
-
+        # UDP listens via asyncio only; there is no threaded fallback.
         try:
             max_inflight = int(udp_cfg.get("max_inflight", 1024) or 1024)
         except Exception:
@@ -903,105 +879,43 @@ def main(argv: list[str] | None = None) -> int:
             timeout_ms,
         )
 
-        if use_asyncio and udp_use_asyncio:
-            try:
-                from .servers.executors import get_resolver_executor
-                from .servers.udp_asyncio_server import start_udp_asyncio_threaded
-
-                logger.info(
-                    "Starting UDP listener on %s:%d (asyncio)",
-                    uhost,
-                    uport,
-                )
-
-                udp_handle = start_udp_asyncio_threaded(
-                    uhost,
-                    uport,
-                    _resolve_udp,
-                    max_inflight=max_inflight,
-                    max_inflight_per_ip=max_inflight_per_ip,
-                    max_query_bytes=max_query_bytes,
-                    overload_response=str(udp_cfg.get("overload_response", "servfail")),
-                    max_inflight_by_cidr=max_inflight_by_cidr,
-                    executor=get_resolver_executor(),
-                    thread_name="foghorn-udp",
-                )
-                udp_thread = udp_handle.thread
-                loop_threads.append(udp_thread)
-                runtime_state.set_listener("udp", enabled=True, thread=udp_thread)
-            except PermissionError as exc:
-                if not allow_threaded_fallback or exit_on_asyncio_failure:
-                    _record_listener_error("udp", exc)
-                    logger.error(
-                        "Asyncio UDP listener failed with PermissionError and threaded fallback is disabled; exiting. Error: %s",
-                        exc,
-                    )
-                    return 1
-                runtime_state.set_listener_error("udp", exc)
-
-                logger.warning(
-                    "Asyncio UDP listener failed with PermissionError; falling back to ThreadingUDPServer (less robust under DDoS). "
-                    "Consider enabling asyncio UDP. Error: %s",
-                    exc,
-                )
-            except Exception as exc:
-                _record_listener_error("udp", exc)
-                logger.error("Failed to start asyncio UDP listener: %s", exc)
-                return 1
-
-        if udp_thread is None:
-            # Threaded UDP (legacy fallback).
-            from foghorn.security_limits import is_loopback_host
-
-            allow_unsafe = bool(limits_cfg.get("allow_unsafe_threaded_listeners", False))
-            if not is_loopback_host(uhost) and not allow_unsafe:
-                logger.error(
-                    "Refusing to start threaded UDP listener on non-loopback host %s. "
-                    "Enable UDP asyncio listener or set server.limits.allow_unsafe_threaded_listeners=true.",
-                    uhost,
-                )
-                return 1
-
-            import socketserver as _socketserver
-
-            from foghorn.servers.udp_server import DNSUDPHandler
-
-            # Mirror the asyncio listener's overload guards on the threaded
-            # handler: the thread-per-datagram fallback sheds excess load with
-            # the configured overload response instead of spawning unbounded
-            # resolver threads under flood.
-            DNSUDPHandler.max_inflight = max_inflight
-            DNSUDPHandler.max_inflight_per_ip = max_inflight_per_ip
-            DNSUDPHandler.overload_response = str(udp_cfg.get("overload_response", "servfail"))
-
-            server = _socketserver.ThreadingUDPServer((uhost, uport), DNSUDPHandler)
-            server.daemon_threads = True
-
-            # Run UDP server in a background thread so the main thread can manage
-            # coordinated shutdown alongside TCP/DoT/DoH listeners. Capture
-            # unexpected exceptions so main() can reflect them in its exit code.
-            def _run_udp() -> None:
-                nonlocal udp_error
-                try:
-                    server.serve_forever()
-                except Exception as e:  # pragma: no cover - propagated via udp_error
-                    udp_error = e
-                    _record_listener_error("udp", e)
+        try:
+            from .servers.executors import get_resolver_executor
+            from .servers.udp_asyncio_server import start_udp_asyncio_threaded
 
             logger.info(
-                "Starting UDP listener on %s:%d (threaded)",
+                "Starting UDP listener on %s:%d (asyncio)",
                 uhost,
                 uport,
             )
 
-            udp_thread = threading.Thread(
-                target=_run_udp,
-                name="foghorn-udp-threaded",
-                daemon=True,
+            udp_handle = start_udp_asyncio_threaded(
+                uhost,
+                uport,
+                _resolve_udp,
+                max_inflight=max_inflight,
+                max_inflight_per_ip=max_inflight_per_ip,
+                max_query_bytes=max_query_bytes,
+                overload_response=str(udp_cfg.get("overload_response", "servfail")),
+                max_inflight_by_cidr=max_inflight_by_cidr,
+                executor=get_resolver_executor(),
+                thread_name="foghorn-udp",
             )
-            udp_thread.start()
+            udp_thread = udp_handle.thread
             loop_threads.append(udp_thread)
             runtime_state.set_listener("udp", enabled=True, thread=udp_thread)
+        except PermissionError as exc:
+            _record_listener_error("udp", exc)
+            logger.error(
+                "Asyncio UDP listener failed with PermissionError; Foghorn no longer "
+                "supports threaded UDP listeners and refuses to start without asyncio. Error: %s",
+                exc,
+            )
+            return 1
+        except Exception as exc:
+            _record_listener_error("udp", exc)
+            logger.error("Failed to start asyncio UDP listener: %s", exc)
+            return 1
     else:
         # When no UDP listener is configured, the main thread still enters the
         # keepalive loop below so that TCP/DoT/DoH listeners (or tests that
@@ -1011,74 +925,28 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if bool(tcp_cfg.get("enabled", False)):
-        from foghorn.security_limits import is_loopback_host
-
-        from .servers.tcp_server import serve_tcp, serve_tcp_threaded
+        from .servers.tcp_server import serve_tcp
 
         thost = str(tcp_cfg.get("host", default_host))
         tport = int(tcp_cfg.get("port", 53))
 
-        def _start_tcp_threaded() -> None:
-            allow_unsafe = bool(limits_cfg.get("allow_unsafe_threaded_listeners", False))
-            if not is_loopback_host(thost) and not allow_unsafe:
-                raise RuntimeError(
-                    "Refusing to start threaded TCP listener on non-loopback host. "
-                    "Enable asyncio TCP listener or set server.limits.allow_unsafe_threaded_listeners=true."
-                )
-            try:
-                serve_tcp_threaded(
-                    thost,
-                    tport,
-                    _resolve_tcp,
-                    max_connections=int(tcp_cfg.get("max_connections", 1024) or 1024),
-                    max_connections_per_ip=int(tcp_cfg.get("max_connections_per_ip", 64) or 64),
-                    max_queries_per_connection=int(
-                        tcp_cfg.get("max_queries_per_connection", 100) or 100
-                    ),
-                    idle_timeout_seconds=float(tcp_cfg.get("idle_timeout_seconds", 15.0) or 15.0),
-                    overload_response=str(tcp_cfg.get("overload_response", "drop")),
-                )
-            except Exception as exc:
-                _record_listener_error("tcp", exc)
-                raise
-
-        if use_asyncio:
-            logger.info("Starting TCP listener on %s:%d (asyncio)", thost, tport)
-            _start_listener_asyncio_server(
-                lambda: serve_tcp(
-                    thost,
-                    tport,
-                    _resolve_tcp,
-                    max_connections=int(tcp_cfg.get("max_connections", 1024) or 1024),
-                    max_connections_per_ip=int(tcp_cfg.get("max_connections_per_ip", 64) or 64),
-                    max_queries_per_connection=int(
-                        tcp_cfg.get("max_queries_per_connection", 100) or 100
-                    ),
-                    idle_timeout_seconds=float(tcp_cfg.get("idle_timeout_seconds", 15.0) or 15.0),
-                    overload_response=str(tcp_cfg.get("overload_response", "drop")),
+        logger.info("Starting TCP listener on %s:%d (asyncio)", thost, tport)
+        _start_listener_asyncio_server(
+            lambda: serve_tcp(
+                thost,
+                tport,
+                _resolve_tcp,
+                max_connections=int(tcp_cfg.get("max_connections", 1024) or 1024),
+                max_connections_per_ip=int(tcp_cfg.get("max_connections_per_ip", 64) or 64),
+                max_queries_per_connection=int(
+                    tcp_cfg.get("max_queries_per_connection", 100) or 100
                 ),
-                name="foghorn-tcp",
-                listener_key="tcp",
-                on_permission_error=_start_tcp_threaded,
-            )
-        else:
-            logger.info("Starting TCP listener on %s:%d (threaded)", thost, tport)
-            allow_unsafe = bool(limits_cfg.get("allow_unsafe_threaded_listeners", False))
-            if not is_loopback_host(thost) and not allow_unsafe:
-                logger.error(
-                    "Refusing to start threaded TCP listener on non-loopback host %s. "
-                    "Enable asyncio TCP listener or set server.limits.allow_unsafe_threaded_listeners=true.",
-                    thost,
-                )
-                return 1
-            t = threading.Thread(
-                target=_start_tcp_threaded,
-                name="foghorn-tcp-threaded",
-                daemon=True,
-            )
-            t.start()
-            loop_threads.append(t)
-            runtime_state.set_listener("tcp", enabled=True, thread=t)
+                idle_timeout_seconds=float(tcp_cfg.get("idle_timeout_seconds", 15.0) or 15.0),
+                overload_response=str(tcp_cfg.get("overload_response", "drop")),
+            ),
+            name="foghorn-tcp",
+            listener_key="tcp",
+        )
 
     if bool(dot_cfg.get("enabled", False)):
         from .servers.dot_server import serve_dot
@@ -1171,24 +1039,6 @@ def main(argv: list[str] | None = None) -> int:
         doh_key_file = doh_cfg.get("key_file")
         logger.info("Starting DoH listener on %s:%d", h, p)
 
-        # Threaded DoH fallback uses stdlib HTTP server (no DoS/DDoS hardening).
-        # Match the opt-in safety gate used by TCP/UDP threaded listeners.
-        from foghorn.security_limits import is_loopback_host
-
-        allow_unsafe = bool(limits_cfg.get("allow_unsafe_threaded_listeners", False))
-        allow_threaded_permitted = is_loopback_host(h) or allow_unsafe
-        # Threaded DoH fallback is opt-in (allow_threaded_fallback, default
-        # false); an explicit enable on a non-loopback host still requires
-        # the unsafe-listeners gate below.
-        allow_threaded_fallback = bool(doh_cfg.get("allow_threaded_fallback", False))
-        if allow_threaded_fallback and not allow_threaded_permitted:
-            logger.warning(
-                "DoH threaded fallback is enabled in config but host %s is not loopback; "
-                "disabling threaded fallback unless server.limits.allow_unsafe_threaded_listeners=true",
-                h,
-            )
-            allow_threaded_fallback = False
-
         try:
             # Start uvicorn-based DoH FastAPI server in background thread.
             doh_handle = start_doh_server(
@@ -1197,8 +1047,6 @@ def main(argv: list[str] | None = None) -> int:
                 _resolve_doh,
                 cert_file=doh_cert_file,
                 key_file=doh_key_file,
-                use_asyncio=use_asyncio,
-                allow_threaded_fallback=allow_threaded_fallback,
             )
         except Exception as exc:
             _record_listener_error("doh", exc)
@@ -1261,7 +1109,6 @@ def main(argv: list[str] | None = None) -> int:
             sigusr1_pending=_sigusr1_pending,
             sigusr2_pending=_sigusr2_pending,
             process_usr_signal=_process_usr_signal,
-            get_udp_error=lambda: udp_error,
             listener_failures=listener_failures,
             enabled_listeners=enabled_listeners,
             loop_threads=loop_threads,
@@ -1274,7 +1121,6 @@ def main(argv: list[str] | None = None) -> int:
         _teardown_main_process(
             logger=logger,
             udp_handle=udp_handle,
-            server=server,
             udp_thread=udp_thread,
             stats_reporter=stats_reporter,
             stats_persistence_store=stats_persistence_store,
@@ -1295,8 +1141,6 @@ def start_doh_server(
     *,
     cert_file: str | None = None,
     key_file: str | None = None,
-    use_asyncio: bool = True,
-    allow_threaded_fallback: bool = False,
 ) -> object | None:
     """Brief: Start the optional DoH (DNS-over-HTTPS) server.
 
@@ -1309,8 +1153,6 @@ def start_doh_server(
       - resolve_bytes: Callable that takes (query_bytes, client_ip) and returns response bytes.
       - cert_file: Optional TLS certificate path.
       - key_file: Optional TLS private key path.
-      - use_asyncio: When true, prefer asyncio; otherwise use threaded fallback when supported.
-      - allow_threaded_fallback: When false, refuse to start the threaded fallback.
 
     Outputs:
       - object | None: Server handle/thread-like object returned by the DoH
@@ -1333,8 +1175,6 @@ def start_doh_server(
         resolve_bytes,
         cert_file=cert_file,
         key_file=key_file,
-        use_asyncio=use_asyncio,
-        allow_threaded_fallback=allow_threaded_fallback,
     )
 
 

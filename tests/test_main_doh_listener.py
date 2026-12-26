@@ -18,7 +18,7 @@ def test_main_doh_listener_starts(monkeypatch):
     Brief: Enabling listen.doh should lead to a thread named foghorn-doh being started.
 
     Inputs:
-      - monkeypatch: replaces threading.Thread with a counter stub, DNSServer, and init_logging
+      - monkeypatch: replaces threading.Thread with a counter stub and init_logging
 
     Outputs:
       - None: Asserts main() returns 0 and doh thread started once
@@ -41,7 +41,6 @@ def test_main_doh_listener_starts(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
     )
 
     called = {"doh_start": 0}

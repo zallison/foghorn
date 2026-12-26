@@ -11,8 +11,6 @@ Outputs:
 from __future__ import annotations
 
 import base64
-import subprocess
-from io import BytesIO
 from typing import Any
 
 import pytest
@@ -63,31 +61,6 @@ def test_create_doh_app_defaults_hide_docs_and_openapi() -> None:
     assert client.get("/docs").status_code == 404
     assert client.get("/redoc").status_code == 404
     assert client.get("/openapi.json").status_code == 404
-
-
-def test_threaded_doh_docs_and_openapi_paths_return_404() -> None:
-    """Brief: Threaded DoH handler does not serve docs/OpenAPI paths.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - None; asserts /docs and /openapi.json yield 404 via _send_empty.
-    """
-
-    for path in ("/docs", "/openapi.json", "/docs/oauth2-redirect", "/redoc"):
-        handler = doh_api._ThreadedDoHRequestHandler.__new__(
-            doh_api._ThreadedDoHRequestHandler
-        )
-        handler.path = path  # type: ignore[assignment]
-        called: list[int] = []
-
-        def fake_send_empty(status: int, _called: list[int] = called) -> None:
-            _called.append(status)
-
-        handler._send_empty = fake_send_empty  # type: ignore[assignment]
-        handler.do_GET()
-        assert called == [404], path
 
 
 def test_doh_get_bad_base64_returns_400(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -248,489 +221,98 @@ def test_doh_post_uses_streaming_reader_not_request_body(
     assert resp.content == b"\x90\x91"
 
 
-def test_threaded_client_ip_fallback_to_default() -> None:
-    """Brief: _ThreadedDoHRequestHandler._client_ip falls back to 0.0.0.0.
+def test_doh_get_non_doh_path_returns_404() -> None:
+    """Brief: FastAPI DoH app returns 404 for non-DoH GET paths.
 
     Inputs:
       - None
 
     Outputs:
-      - Returns "0.0.0.0" when client_address is missing or not a tuple.
+      - Response status 404 from FastAPI routing.
     """
 
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-    handler.client_address = None  # type: ignore[assignment]
-    assert handler._client_ip() == "0.0.0.0"
+    app = doh_api.create_doh_app(lambda q, ip: q)
+    client = TestClient(app)
+
+    assert client.get("/other").status_code == 404
 
 
-def test_threaded_send_empty_delegates_to_send_bytes() -> None:
-    """Brief: _send_empty uses _send_bytes with expected arguments.
+
+def test_doh_get_missing_dns_param_returns_400() -> None:
+    """Brief: GET /dns-query without a dns parameter returns 400.
 
     Inputs:
       - None
 
     Outputs:
-      - _send_bytes called with status, empty body, and text/plain content-type.
+      - Response status 400 from FastAPI doh_get handler.
     """
 
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-    captured: dict[str, Any] = {}
+    app = doh_api.create_doh_app(lambda q, ip: q)
+    client = TestClient(app)
 
-    def fake_send_bytes(status: int, body: bytes, ctype: str) -> None:
-        captured["args"] = (status, body, ctype)
-
-    handler._send_bytes = fake_send_bytes  # type: ignore[assignment]
-
-    handler._send_empty(418)
-    assert captured["args"] == (418, b"", "text/plain; charset=utf-8")
+    assert client.get("/dns-query").status_code == 400
 
 
-def test_threaded_get_non_doh_path_404() -> None:
-    """Brief: do_GET sends 404 when path is not /dns-query.
+
+def test_doh_post_non_doh_path_returns_404() -> None:
+    """Brief: FastAPI DoH app returns 404 for non-DoH POST paths.
 
     Inputs:
       - None
 
     Outputs:
-      - _send_empty called with 404.
+      - Response status 404 from FastAPI routing.
     """
 
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-    handler.path = "/not-dns"  # type: ignore[assignment]
-    called: list[int] = []
+    app = doh_api.create_doh_app(lambda q, ip: q)
+    client = TestClient(app)
 
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-
-    handler.do_GET()
-    assert called == [404]
+    assert client.post("/other", content=b"").status_code == 404
 
 
-def test_threaded_get_missing_dns_param_400() -> None:
-    """Brief: do_GET sends 400 when dns query param is missing.
+
+def test_doh_post_wrong_content_type_returns_415() -> None:
+    """Brief: POST /dns-query with a wrong Content-Type returns 415.
 
     Inputs:
       - None
 
     Outputs:
-      - _send_empty called with 400.
+      - Response status 415 from FastAPI doh_post handler.
     """
 
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
+    app = doh_api.create_doh_app(lambda q, ip: q)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/dns-query",
+        data=b"\x00\x01body",
+        headers={"Content-Type": "application/json"},
     )
-    handler.path = "/dns-query?foo=bar"  # type: ignore[assignment]
-    called: list[int] = []
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-
-    handler.do_GET()
-    assert called == [400]
+    assert resp.status_code == 415
 
 
-def test_threaded_get_bad_base64_400(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Brief: do_GET sends 400 when base64 decoding fails.
+
+def test_doh_post_empty_resolver_response_returns_504() -> None:
+    """Brief: POST /dns-query maps an empty resolver response to 504.
 
     Inputs:
-      - monkeypatch: pytest monkeypatch fixture.
+      - Resolver returns b"" for the POST path.
 
     Outputs:
-      - _send_empty called with 400.
+      - Response status 504 from FastAPI doh_post handler.
     """
 
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
+    app = doh_api.create_doh_app(lambda q, ip: b"")
+    client = TestClient(app)
+
+    resp = client.post(
+        "/dns-query",
+        data=bytes(DNSRecord.question("example.com", "A").pack()),
+        headers={"Content-Type": "application/dns-message"},
     )
-    handler.path = "/dns-query?dns=ignored"  # type: ignore[assignment]
-
-    def boom_decode(s: str) -> bytes:  # pragma: no cover - exercised via handler
-        raise ValueError("bad b64")
-
-    monkeypatch.setattr(doh_api, "_b64url_decode_nopad", boom_decode)
-
-    called: list[int] = []
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-
-    handler.do_GET()
-    assert called == [400]
-
-
-def test_threaded_get_resolver_exception_400() -> None:
-    """Brief: do_GET sends 400 when resolver raises.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - _send_empty called with 400.
-    """
-
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-
-    query = bytes(DNSRecord.question("example.com", "A").pack())
-    s = base64.urlsafe_b64encode(query).decode("ascii").rstrip("=")
-    handler.path = f"/dns-query?dns={s}"  # type: ignore[assignment]
-
-    def fake_client_ip() -> str:
-        return "127.0.0.1"
-
-    def bad_resolver(
-        q: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via handler
-        raise RuntimeError("resolver boom")
-
-    called: list[int] = []
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._client_ip = fake_client_ip  # type: ignore[assignment]
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-    handler.resolver = bad_resolver  # type: ignore[assignment]
-
-    handler.do_GET()
-    assert called == [400]
-
-
-def test_threaded_post_non_doh_path_404() -> None:
-    """Brief: do_POST sends 404 when path is not /dns-query.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - _send_empty called with 404.
-    """
-
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-    handler.path = "/other"  # type: ignore[assignment]
-    called: list[int] = []
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-
-    handler.do_POST()
-    assert called == [404]
-
-
-def test_threaded_post_wrong_content_type_415() -> None:
-    """Brief: do_POST sends 415 when Content-Type is not application/dns-message.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - _send_empty called with 415.
-    """
-
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-    handler.path = "/dns-query"  # type: ignore[assignment]
-    handler.headers = {"Content-Type": "text/plain"}  # type: ignore[assignment]
-    called: list[int] = []
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-
-    handler.do_POST()
-    assert called == [415]
-
-
-def test_threaded_post_content_length_valueerror_uses_zero_and_rejects() -> None:
-    """Brief: do_POST treats invalid Content-Length as 0 then rejects empty body.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - HTTP 400 from shared query validation (empty body is unparseable DNS).
-    """
-
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-    handler.path = "/dns-query"  # type: ignore[assignment]
-    handler.headers = {
-        "Content-Type": "application/dns-message",
-        "Content-Length": "not-an-int",
-    }  # type: ignore[assignment]
-    handler.rfile = BytesIO(b"ignored-body")  # type: ignore[assignment]
-
-    def fake_client_ip() -> str:
-        return "127.0.0.1"
-
-    called: list[int] = []
-    seen_resolver: dict[str, Any] = {}
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    def good_resolver(
-        body: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - must not run
-        seen_resolver["args"] = (body, client_ip)
-        return b"ok"
-
-    handler._client_ip = fake_client_ip  # type: ignore[assignment]
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-    handler.resolver = good_resolver  # type: ignore[assignment]
-
-    handler.do_POST()
-
-    assert seen_resolver == {}
-    assert called == [400]
-
-
-def test_threaded_post_resolver_exception_400() -> None:
-    """Brief: do_POST sends 400 when resolver raises.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - _send_empty called with 400.
-    """
-
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-    handler.path = "/dns-query"  # type: ignore[assignment]
-    handler.headers = {
-        "Content-Type": "application/dns-message",
-        "Content-Length": "0",
-    }  # type: ignore[assignment]
-    handler.rfile = BytesIO(b"")  # type: ignore[assignment]
-
-    def fake_client_ip() -> str:
-        return "127.0.0.1"
-
-    def bad_resolver(
-        body: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via handler
-        raise RuntimeError("resolver boom")
-
-    called: list[int] = []
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._client_ip = fake_client_ip  # type: ignore[assignment]
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-    handler.resolver = bad_resolver  # type: ignore[assignment]
-
-    handler.do_POST()
-    assert called == [400]
-
-
-def test_threaded_log_message_handles_bad_format() -> None:
-    """Brief: log_message falls back to raw format string if formatting fails.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - Logger.info called with original format string when % formatting fails.
-    """
-
-    original_logger = doh_api.logger
-
-    class DummyLogger:
-        def __init__(self) -> None:
-            self.records: list[tuple[str, tuple[Any, ...]]] = []
-
-        def info(self, fmt: str, *args: Any) -> None:
-            self.records.append((fmt, args))
-
-    dummy = DummyLogger()
-    doh_api.logger = dummy
-    try:
-        handler = doh_api._ThreadedDoHRequestHandler.__new__(
-            doh_api._ThreadedDoHRequestHandler
-        )
-        handler.log_message("%s %s", "only-one-arg")
-    finally:
-        doh_api.logger = original_logger
-
-    assert dummy.records
-    fmt, args = dummy.records[0]
-    assert fmt == "DoH HTTP: %s"
-    assert args[0] == "%s %s"
-
-
-def test_threaded_get_empty_resolver_response_504() -> None:
-    """Brief: do_GET sends 504 when resolver returns an empty response.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - _send_empty called with 504.
-    """
-
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-
-    query = bytes(DNSRecord.question("example.com", "A").pack())
-    s = base64.urlsafe_b64encode(query).decode("ascii").rstrip("=")
-    handler.path = f"/dns-query?dns={s}"  # type: ignore[assignment]
-
-    def fake_client_ip() -> str:
-        return "127.0.0.1"
-
-    def empty_resolver(
-        q: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via handler
-        return b""
-
-    called: list[int] = []
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._client_ip = fake_client_ip  # type: ignore[assignment]
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-    handler.resolver = empty_resolver  # type: ignore[assignment]
-
-    handler.do_GET()
-    assert called == [504]
-
-
-def test_threaded_post_empty_resolver_response_504() -> None:
-    """Brief: do_POST sends 504 when resolver returns an empty response.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - _send_empty called with 504.
-    """
-
-    handler = doh_api._ThreadedDoHRequestHandler.__new__(
-        doh_api._ThreadedDoHRequestHandler
-    )
-    body = bytes(DNSRecord.question("example.com", "A").pack())
-    handler.path = "/dns-query"  # type: ignore[assignment]
-    handler.headers = {
-        "Content-Type": "application/dns-message",
-        "Content-Length": str(len(body)),
-    }  # type: ignore[assignment]
-    handler.rfile = BytesIO(body)  # type: ignore[assignment]
-
-    def fake_client_ip() -> str:
-        return "127.0.0.1"
-
-    def empty_resolver(
-        body: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via handler
-        return b""
-
-    called: list[int] = []
-
-    def fake_send_empty(status: int) -> None:
-        called.append(status)
-
-    handler._client_ip = fake_client_ip  # type: ignore[assignment]
-    handler._send_empty = fake_send_empty  # type: ignore[assignment]
-    handler.resolver = empty_resolver  # type: ignore[assignment]
-
-    handler.do_POST()
-    assert called == [504]
-
-
-@pytest.fixture(scope="module")
-def selfsigned(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    """Brief: Create a short-lived self-signed certificate/key pair for TLS tests.
-
-    Inputs:
-      - tmp_path_factory: pytest fixture to create temporary paths.
-
-    Outputs:
-      - Tuple of (cert_path, key_path) as strings.
-    """
-
-    tmp = tmp_path_factory.mktemp("doh_api_tls")
-    cert = tmp / "cert.pem"
-    key = tmp / "key.pem"
-    try:
-        subprocess.check_call(
-            [
-                "openssl",
-                "req",
-                "-x509",
-                "-nodes",
-                "-newkey",
-                "rsa:2048",
-                "-keyout",
-                str(key),
-                "-out",
-                str(cert),
-                "-subj",
-                "/CN=localhost",
-                "-days",
-                "1",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except Exception:
-        pytest.skip("openssl not available for doh_api TLS tests")
-
-    return str(cert), str(key)
-
-
-def test_start_doh_server_threaded_with_tls(selfsigned: tuple[str, str]) -> None:
-    """Brief: _start_doh_server_threaded configures TLS and returns running handle.
-
-    Inputs:
-      - selfsigned: (cert_path, key_path) fixture for TLS.
-
-    Outputs:
-      - DoHServerHandle with a live thread that can be stopped.
-    """
-
-    cert_path, key_path = selfsigned
-
-    def echo_resolver(
-        q: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via server
-        return q
-
-    handle = doh_api._start_doh_server_threaded(
-        host="127.0.0.1",
-        port=0,
-        resolver=echo_resolver,
-        cert_file=cert_path,
-        key_file=key_path,
-    )
-    assert handle is not None
-    assert isinstance(handle, doh_api.DoHServerHandle)
-    assert handle.is_running()
-    handle.stop(timeout=0.5)
+    assert resp.status_code == 504
 
 
 def test_doh_server_handle_stop_logs_on_server_shutdown_error(
@@ -829,16 +411,16 @@ def test_doh_server_handle_stop_logs_on_thread_join_error() -> None:
     assert any("Error while stopping DoH thread" in m for m in dummy_logger.exceptions)
 
 
-def test_start_doh_server_handles_generic_asyncio_error(
+def test_start_doh_server_generic_asyncio_error_propagates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Brief: start_doh_server handles generic asyncio exceptions and still attempts startup.
+    """Brief: start_doh_server propagates non-PermissionError asyncio failures.
 
     Inputs:
-      - monkeypatch: pytest monkeypatch fixture.
+      - monkeypatch: forces asyncio.new_event_loop() to raise RuntimeError.
 
     Outputs:
-      - start_doh_server returns a handle or None without raising.
+      - start_doh_server raises RuntimeError; there is no threaded fallback.
     """
 
     import asyncio
@@ -853,23 +435,21 @@ def test_start_doh_server_handles_generic_asyncio_error(
     ) -> bytes:  # pragma: no cover - exercised via server
         return q
 
-    handle = doh_api.start_doh_server("127.0.0.1", 0, echo_resolver)
-
-    # Depending on environment this may choose uvicorn or fall back to threaded HTTP.
-    if isinstance(handle, doh_api.DoHServerHandle):
-        handle.stop(timeout=0.5)
+    with pytest.raises(RuntimeError, match="boom"):
+        doh_api.start_doh_server("127.0.0.1", 0, echo_resolver)
 
 
-def test_start_doh_server_disables_threaded_fallback(
+
+def test_start_doh_server_permission_error_raises_runtime_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Brief: start_doh_server returns None when threaded fallback is disabled.
+    """Brief: start_doh_server raises RuntimeError when asyncio cannot start.
 
     Inputs:
       - monkeypatch: forces asyncio.new_event_loop() to raise PermissionError.
 
     Outputs:
-      - None; asserts the starter returns None when allow_threaded_fallback=false.
+      - RuntimeError; threaded DoH fallback is removed, so startup hard-fails.
     """
 
     import asyncio
@@ -882,14 +462,9 @@ def test_start_doh_server_disables_threaded_fallback(
     def echo_resolver(q: bytes, client_ip: str) -> bytes:
         return q
 
-    handle = doh_api.start_doh_server(
-        "127.0.0.1",
-        0,
-        echo_resolver,
-        allow_threaded_fallback=False,
-    )
+    with pytest.raises(RuntimeError, match="no longer supports threaded"):
+        doh_api.start_doh_server("127.0.0.1", 0, echo_resolver)
 
-    assert handle is None
 
 
 def test_build_doh_uvicorn_config_applies_hardening_defaults() -> None:

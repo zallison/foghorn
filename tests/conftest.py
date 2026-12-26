@@ -77,7 +77,7 @@ if hasattr(signal, "SIGALRM"):
 @pytest.fixture(autouse=True)
 def clear_dns_cache_between_tests():
     """
-    Brief: Clear DNSUDPHandler cache between tests to avoid cross-test interference.
+    Brief: Clear the shared resolver DNS cache between tests to avoid interference.
 
     Inputs:
       - None

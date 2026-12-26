@@ -200,7 +200,7 @@ class DnsPrefetch(BasePlugin):
         """Brief: Worker loop that periodically performs one prefetch cycle.
 
         Inputs:
-          - None (reads configuration and StatsCollector from DNSUDPHandler).
+          - None (reads configuration and StatsCollector from DNSRuntimeState).
 
         Outputs:
           - None; runs until _stop_event is set.
@@ -231,7 +231,7 @@ class DnsPrefetch(BasePlugin):
         """Brief: Execute a single prefetch cycle based on current statistics.
 
         Inputs:
-          - None (uses DNSUDPHandler.stats_collector).
+          - None (uses DNSRuntimeState.stats_collector).
 
         Outputs:
           - None; issues at most prefetch_top_n background queries.

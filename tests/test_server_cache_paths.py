@@ -1,5 +1,6 @@
 """
-Brief: Exercises EDNS ensure logic for UDP handlers and core resolver paths.
+Brief: Exercises EDNS ensure logic for the shared runtime state and core
+resolver paths.
 
 Inputs:
   - None
@@ -10,54 +11,36 @@ Outputs:
 
 from dnslib import QTYPE, DNSRecord
 
+import foghorn.servers.server as srv_mod
 from foghorn.plugins.resolve import base as plugin_base
-from foghorn.servers.udp_server import DNSUDPHandler
+from foghorn.servers.dns_runtime_state import DNSRuntimeState
+from foghorn.servers.server import resolve_query_bytes
 
 
-def test_handle_calls_ensure_edns_passthrough_no_crash(monkeypatch):
-    # Ensure that when dnssec_mode=passthrough, _ensure_edns is invoked inside handle() and any
-    # internal EDNS construction issues are swallowed by try/except (no crash).
-    DNSUDPHandler.dnssec_mode = "passthrough"
-    DNSUDPHandler.edns_udp_payload = 1232
-
-    # Prepare a simple A query and a canned NOERROR response
+def test_resolve_passthrough_dnssec_mode_does_not_crash(monkeypatch, set_runtime_snapshot):
+    # Ensure dnssec_mode=passthrough does not crash the resolver pipeline even
+    # when the upstream reply carries no EDNS/DNSSEC records.
     q = DNSRecord.question("example.com", "A")
     ok = q.reply().pack()
 
-    def fake_forward(req, upstreams, qname, qtype):
+    def fake_send(
+        req, upstreams, timeout_ms, qname, qtype, max_concurrent=None, on_attempt_result=None
+    ):
         return ok, {"host": "1.1.1.1", "port": 53}, "ok"
 
-    monkeypatch.setattr(
-        DNSUDPHandler,
-        "_forward_with_failover_helper",
-        lambda self, request, upstreams, qname, qtype: fake_forward(
-            request, upstreams, qname, qtype
-        ),
+    monkeypatch.setattr(srv_mod, "send_query_with_failover", fake_send)
+
+    # Ensure at least one upstream so the pipeline does not SERVFAIL early
+    set_runtime_snapshot(
+        plugins=[],
+        upstream_addrs=[{"host": "1.1.1.1", "port": 53}],
+        dnssec_mode="passthrough",
+        edns_udp_payload=1232,
     )
 
-    # Ensure at least one upstream so handle doesn't SERVFAIL early
-    DNSUDPHandler.upstream_addrs = [{"host": "1.1.1.1", "port": 53}]
-
-    # Mock socket to capture sendto
-    class _Sock:
-        def __init__(self):
-            self.sent = []
-
-        def sendto(self, data, addr):
-            self.sent.append((data, addr))
-
-    sock = _Sock()
-
-    # Build handler instance without calling BaseRequestHandler.__init__
-    h = DNSUDPHandler.__new__(DNSUDPHandler)
-    h.request = (q.pack(), sock)
-    h.client_address = ("127.0.0.1", 12345)
-
-    # Execute; should not crash even if _ensure_edns misbehaves internally
-    h.handle()
-
-    # We should have sent at least one response
-    assert len(sock.sent) >= 1
+    # Execute; should not crash even if EDNS handling misbehaves internally
+    resp = resolve_query_bytes(q.pack(), "127.0.0.1")
+    assert resp
 
 
 def test_ensure_edns_does_not_add_opt_when_missing():
@@ -77,7 +60,7 @@ def test_ensure_edns_does_not_add_opt_when_missing():
         edns_udp_payload = 1600
 
         def _ensure_edns(self, req):
-            return DNSUDPHandler._ensure_edns(self, req)
+            return DNSRuntimeState._ensure_edns(self, req)
 
     # Case 1: dnssec_mode=ignore -> no OPT added
     q1 = DNSRecord.question("opt-add-ignore.example", "A")
@@ -114,7 +97,7 @@ def test_ensure_edns_respects_client_payload_and_clamps_to_server_max():
         edns_udp_payload = 1600
 
         def _ensure_edns(self, req):
-            return DNSUDPHandler._ensure_edns(self, req)
+            return DNSRuntimeState._ensure_edns(self, req)
 
     from dnslib import EDNS0 as _EDNS0
 

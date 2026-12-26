@@ -22,11 +22,9 @@ server:
       max_queries_per_connection: 100
       idle_timeout_seconds: 15.0
 
-    # Optional: DNS-over-HTTPS (disabled by default). If enabled, you can
-    # prevent falling back to the threaded stdlib server.
+    # Optional: DNS-over-HTTPS (disabled by default).
     doh:
       enabled: false
-      allow_threaded_fallback: true
 
   # Optional: Admin HTTP UI (disabled by default)
   http:
@@ -38,7 +36,6 @@ server:
     udp_payload_size: 1232
   resolver:
     timeout_ms: 2000
-    use_asyncio: true
 
 upstreams:
   strategy: failover

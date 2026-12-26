@@ -9,31 +9,9 @@ Outputs:
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 from dnslib import DNSRecord
 
 from foghorn.servers import udp_server
-
-
-def test_plugin_opts_out_of_qtype_true_and_error() -> None:
-    """Brief: Qtype opt-out is True only for a False targeting result.
-
-    Inputs:
-      - Plugin stubs whose targets_qtype returns False or raises.
-
-    Outputs:
-      - None; assertions on the skip decision.
-    """
-
-    plugin_skip = SimpleNamespace(targets_qtype=lambda q: False)
-    assert udp_server._plugin_opts_out_of_qtype(plugin_skip, 1) is True
-
-    def boom(q: int) -> bool:
-        raise RuntimeError("boom")
-
-    plugin_err = SimpleNamespace(targets_qtype=boom)
-    assert udp_server._plugin_opts_out_of_qtype(plugin_err, 1) is False
 
 
 def test_best_effort_echo_client_edns_swallows_errors(monkeypatch) -> None:
@@ -53,27 +31,6 @@ def test_best_effort_echo_client_edns_swallows_errors(monkeypatch) -> None:
     req = DNSRecord.question("example.com", "A")
     resp = req.reply()
     udp_server._best_effort_echo_client_edns(req, resp)
-
-
-def test_best_effort_enrich_synthetic_edns_swallows_errors(monkeypatch) -> None:
-    """Brief: Synthetic EDNS/EDE helper never propagates failures.
-
-    Inputs:
-      - Monkeypatched _attach_ede_option that raises.
-
-    Outputs:
-      - None; assertion that the call returns without raising.
-    """
-
-    def boom(req: DNSRecord, resp: DNSRecord, code: int, text: str) -> None:
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr("foghorn.servers.server._attach_ede_option", boom)
-    req = DNSRecord.question("example.com", "A")
-    resp = req.reply()
-    udp_server._best_effort_enrich_synthetic_edns(
-        req, resp, ede_code=1, ede_text="blocked"
-    )
 
 
 def test_best_effort_clear_additional_sets_empty_ar() -> None:
@@ -111,55 +68,6 @@ def test_best_effort_clear_additional_swallows_assignment_errors() -> None:
             raise RuntimeError("frozen")
 
     udp_server._best_effort_clear_additional(Frozen())
-
-
-def test_best_effort_apply_udp_size_ceiling_returns_original_on_failure(
-    monkeypatch,
-) -> None:
-    """Brief: Enforcement failures keep the original response wire.
-
-    Inputs:
-      - Monkeypatched enforce helper that raises.
-
-    Outputs:
-      - None; assertion that the original response is returned.
-    """
-
-    def boom(**kwargs: object) -> bytes:
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(udp_server, "enforce_udp_response_size_ceiling", boom)
-    out = udp_server._best_effort_apply_udp_size_ceiling(
-        query_wire=b"query", response_wire=b"resp", server_max_bytes=None
-    )
-    assert out == b"resp"
-
-
-def test_best_effort_close_udp_server_closes_and_swallows() -> None:
-    """Brief: Close helper calls server_close and ignores all failures.
-
-    Inputs:
-      - Stub with server_close, stub whose close raises, plain object.
-
-    Outputs:
-      - None; assertion that the closable stub was closed.
-    """
-
-    closed: list[bool] = []
-
-    class Closable:
-        def server_close(self) -> None:
-            closed.append(True)
-
-    udp_server._best_effort_close_udp_server(Closable())
-    assert closed == [True]
-
-    class Broken:
-        def server_close(self) -> None:
-            raise RuntimeError("boom")
-
-    udp_server._best_effort_close_udp_server(Broken())
-    udp_server._best_effort_close_udp_server(object())
 
 
 def test_pack_minimal_tc_header_tolerates_garbage_inputs() -> None:

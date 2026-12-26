@@ -133,7 +133,6 @@ from ...security_limits import (
     read_async_body_with_limit,
 )
 from ...stats import StatsCollector, StatsSnapshot, get_process_uptime_seconds
-from ..udp_server import DNSUDPHandler
 from .routes_core import (
     _register_admin_routes,
     _register_config_routes,

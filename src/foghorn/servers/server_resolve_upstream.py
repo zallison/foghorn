@@ -84,8 +84,8 @@ def _resolve_upstream(
         # In recursive mode we bypass configured upstreams and instead walk
         # from the root using RecursiveResolver. We still honour the
         # dnssec_mode when constructing the query (RD bit and EDNS DO bit
-        # are already handled earlier in the pipeline) and we reuse
-        # DNSUDPHandler's recursion knobs.
+        # are already handled earlier in the pipeline) and we reuse the
+        # shared recursion knobs from the runtime state.
         try:
             max_depth = int(getattr(handler, "recursive_max_depth", 12) or 12)
         except Exception:  # pragma: no cover - defensive
@@ -170,8 +170,8 @@ def _resolve_upstream(
         reply = r.pack()
         reason = "no_forwarding"
     else:
-        # Classic forwarding: EDNS/DNSSEC adjustments (mirror
-        # DNSUDPHandler behaviour) followed by send_query_with_failover.
+        # Classic forwarding: EDNS/DNSSEC adjustments followed by
+        # send_query_with_failover.
         # When no upstreams are configured we skip EDNS normalization so that
         # synthesized SERVFAIL responses can echo the client's original OPT
         # record unchanged.
@@ -332,9 +332,9 @@ def _resolve_upstream(
                 logger=logger,
             )
 
-        # Forward with failover using the same helper as UDP handlers. Tests
-        # frequently monkeypatch send_query_with_failover directly, so we call
-        # it here rather than DNSUDPHandler._forward_with_failover_helper.
+        # Forward with failover using the shared helper. Tests frequently
+        # monkeypatch send_query_with_failover directly, so we call it here
+        # rather than via a wrapper.
         upstream_id = None
         timeout_ms = getattr(handler, "timeout_ms", 2000)
         try:

@@ -22,7 +22,8 @@ class DNSRuntimeState:
     """Brief: Shared runtime/config state holder for DNS resolver pipelines.
 
     Inputs:
-      - None (class-level state holder configured by DNSServer/runtime snapshots).
+      - None (class-level state holder configured by the startup wiring and
+        runtime snapshots).
 
     Outputs:
       - Class attributes and helper methods used by UDP handlers, shared
@@ -45,7 +46,7 @@ class DNSRuntimeState:
     # and edns_udp_payload.
     max_response_bytes: int | None = None
 
-    # Cache prefetch / stale-while-revalidate knobs controlled by DNSServer.
+    # Cache prefetch / stale-while-revalidate knobs configured at startup.
     cache_prefetch_enabled: bool = False
     cache_prefetch_min_ttl: int = 0
     cache_prefetch_max_ttl: int = 0  # 0 == no upper bound

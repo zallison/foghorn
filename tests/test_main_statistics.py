@@ -50,7 +50,6 @@ def test_main_statistics_enabled_initializes_and_starts_reporter(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "logging:\n"
         "  query_log_sampling:\n"
         "    sample_rate: 0.25\n"

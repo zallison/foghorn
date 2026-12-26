@@ -14,7 +14,6 @@ server:
     udp_payload_size: 1232
   resolver:
     timeout_ms: 2000
-    use_asyncio: true
 
 upstreams:
   endpoints:

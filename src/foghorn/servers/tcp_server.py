@@ -1,285 +1,23 @@
+"""DNS-over-TCP listener (asyncio only).
+
+The threaded TCP fallback (socketserver.ThreadingTCPServer/_TCPHandler/
+serve_tcp_threaded) has been removed; TCP is served exclusively via asyncio.
+"""
+
 import asyncio
 import logging
-import socket
-import socketserver
-import threading
 from concurrent.futures import Executor
 from typing import Callable
 
 from foghorn.security_limits import MAX_DNS_TCP_MESSAGE_BYTES
 from foghorn.servers.overload_response import (
     OVERLOAD_RESPONSE_DROP,
-    normalize_overload_response,
     send_connection_overload_response,
 )
-from foghorn.servers.tcp_framed_write import sendall_framed, write_framed
+from foghorn.servers.tcp_framed_write import write_framed
 from foghorn.utils.exception_logging import warn_suppressed_exception
 
 logger = logging.getLogger("foghorn.servers.tcp_server")
-
-
-class _ThreadedConnLimiter:
-    """Brief: Bound total and per-IP concurrent connections for threaded TCP.
-
-    Inputs:
-      - max_connections: Global concurrent connection cap.
-      - max_per_ip: Per-client-IP concurrent connection cap.
-
-    Outputs:
-      - Instance with acquire/release methods.
-    """
-
-    def __init__(self, *, max_connections: int, max_per_ip: int) -> None:
-        self._sem = threading.BoundedSemaphore(max(1, int(max_connections)))
-        self._max_per_ip = max(1, int(max_per_ip))
-        self._lock = threading.Lock()
-        self._per_ip: dict[str, int] = {}
-
-    def acquire(self, client_ip: str) -> bool:
-        """Brief: Try to reserve one connection slot for client_ip.
-
-        Inputs:
-          - client_ip: Source IP string.
-
-        Outputs:
-          - bool: True when a slot was acquired.
-        """
-
-        if not self._sem.acquire(blocking=False):
-            return False
-        ok = False
-        try:
-            with self._lock:
-                cur = int(self._per_ip.get(client_ip, 0) or 0)
-                if cur >= self._max_per_ip:
-                    ok = False
-                else:
-                    self._per_ip[client_ip] = cur + 1
-                    ok = True
-            return ok
-        except Exception:
-            ok = False
-            return False
-        finally:
-            if not ok:
-                try:
-                    self._sem.release()
-                except Exception:
-                    warn_suppressed_exception(
-                        "TCP conn limiter: semaphore release failed after "
-                        "rejecting client_ip=%s (possible slot leak)",
-                        client_ip,
-                        logger=logger,
-                    )
-
-    def release(self, client_ip: str) -> None:
-        """Brief: Release one connection slot for client_ip.
-
-        Inputs:
-          - client_ip: Source IP string.
-
-        Outputs:
-          - None.
-        """
-
-        try:
-            with self._lock:
-                cur = int(self._per_ip.get(client_ip, 0) or 0)
-                if cur <= 1:
-                    self._per_ip.pop(client_ip, None)
-                else:
-                    self._per_ip[client_ip] = cur - 1
-        finally:
-            try:
-                self._sem.release()
-            except Exception:
-                warn_suppressed_exception(
-                    "TCP conn limiter: semaphore release failed for "
-                    "client_ip=%s (possible slot leak)",
-                    client_ip,
-                    logger=logger,
-                )
-
-
-class _TCPHandler(socketserver.BaseRequestHandler):
-    """
-    Blocking handler for DNS-over-TCP using length-prefixed frames.
-
-    Inputs:
-      - request: socket
-      - client_address: tuple
-    Outputs:
-      - None (serves one connection)
-
-    Example:
-      See serve_tcp_threaded.
-    """
-
-    resolver: Callable[[bytes, str], bytes] = lambda b, ip: b
-    idle_timeout_seconds: float = 15.0
-    max_queries_per_connection: int = 100
-    overload_response: str = OVERLOAD_RESPONSE_DROP
-    conn_limiter: _ThreadedConnLimiter | None = None
-
-    def handle(self) -> None:
-        peer_ip = self.client_address[0] if isinstance(self.client_address, tuple) else "0.0.0.0"
-        limiter = getattr(self, "conn_limiter", None)
-        acquired = True
-        if limiter is not None:
-            acquired = bool(limiter.acquire(peer_ip))
-            if not acquired:
-                # Best-effort: close without processing when overloaded.
-                return
-        try:
-            from dnslib import QTYPE, DNSRecord
-
-            from foghorn.plugins.resolve.zone_records import iter_axfr_messages
-
-            sock = self.request  # type: ignore
-            # Bound idle reads to avoid permanent hangs under slow clients.
-            try:
-                idle_timeout = float(getattr(self, "idle_timeout_seconds", 15.0) or 15.0)
-            except Exception:
-                idle_timeout = 15.0
-            sock.settimeout(max(0.1, idle_timeout))
-            try:
-                max_queries = int(getattr(self, "max_queries_per_connection", 100) or 100)
-            except Exception:
-                max_queries = 100
-            max_queries = max(1, max_queries)
-            query_count = 0
-            while True:
-                if query_count >= max_queries:
-                    break
-                hdr = _recv_exact(sock, 2)
-                if not hdr or len(hdr) != 2:
-                    break
-                ln = int.from_bytes(hdr, "big")
-                if ln <= 0:  # pragma: no cover - network error
-                    break
-                if ln > int(MAX_DNS_TCP_MESSAGE_BYTES):
-                    # Oversized DNS message; close connection to avoid memory DoS.
-                    break
-                body = _recv_exact(sock, ln)
-                if body is None or len(body) != ln:  # pragma: no cover - network error
-                    break
-
-                is_transfer = False
-                try:
-                    req = DNSRecord.parse(body)
-                    if getattr(req, "questions", None):
-                        q = req.questions[0]
-                        qtype = q.qtype
-                        if qtype in (QTYPE.AXFR, QTYPE.IXFR):
-                            is_transfer = True
-                except Exception:  # pragma: no cover - defensive parse failure
-                    req = None
-
-                if is_transfer and req is not None:
-                    # Stream AXFR/IXFR messages using the shared helper so TCP
-                    # and DoT use the same zone-transfer semantics.
-                    try:
-                        messages = iter_axfr_messages(
-                            req,
-                            peer_ip,
-                            body,
-                        )
-                    except TypeError:
-                        messages = iter_axfr_messages(req)
-                    for wire in messages:
-                        if not wire:
-                            continue
-                        if not sendall_framed(sock, wire, client_ip=peer_ip, log=logger):
-                            break
-                    # AXFR/IXFR consumes this connection; do not process
-                    # additional queries on the same TCP stream.
-                    break
-
-                resp = self.resolver(body, peer_ip)
-                # Treat an empty response as an explicit drop/timeout request
-                # from the shared resolver: do not send a DNS message so the
-                # client observes a timeout at the TCP or application layer.
-                if not resp:
-                    break
-                query_count += 1
-                if not sendall_framed(sock, resp, client_ip=peer_ip, log=logger):
-                    break
-        except (ConnectionError, OSError, TimeoutError):
-            return
-        except Exception:  # pragma: no cover - defensive: unexpected transport failure
-            logger.exception(
-                "Unhandled error in threaded TCP handler for client %s",
-                peer_ip,
-            )
-        finally:
-            if limiter is not None and acquired:
-                try:
-                    limiter.release(peer_ip)
-                except Exception:
-                    warn_suppressed_exception(
-                        "TCP handler: conn limiter release failed for client_ip=%s "
-                        "(possible slot leak)",
-                        peer_ip,
-                        logger=logger,
-                    )
-
-
-def serve_tcp_threaded(
-    host: str,
-    port: int,
-    resolver: Callable[[bytes, str], bytes],
-    *,
-    max_connections: int = 1024,
-    max_connections_per_ip: int = 64,
-    max_queries_per_connection: int = 100,
-    idle_timeout_seconds: float = 15.0,
-    overload_response: str = OVERLOAD_RESPONSE_DROP,
-) -> None:
-    """
-    Serve DNS-over-TCP using socketserver.ThreadingTCPServer as a fallback when asyncio is unavailable.
-
-    Inputs:
-      - host: Listen address
-      - port: Listen port
-      - resolver: Callable mapping (query_bytes, client_ip) -> response_bytes
-      - max_connections: Global concurrent connection cap.
-      - max_connections_per_ip: Per-client concurrent connection cap.
-      - max_queries_per_connection: Max non-transfer queries accepted per stream.
-      - idle_timeout_seconds: Socket read timeout used as idle bound.
-      - overload_response: Reserved for parity with asyncio path (drop on reject).
-    Outputs:
-      - None (runs forever)
-
-    Example:
-      >>> # In a thread
-      >>> # serve_tcp_threaded('0.0.0.0', 5353, resolver)
-    """
-    # Bind handler with resolver and hardening knobs.
-    handler_cls = _TCPHandler
-    handler_cls.resolver = staticmethod(resolver)  # type: ignore
-    handler_cls.idle_timeout_seconds = float(idle_timeout_seconds or 15.0)
-    handler_cls.max_queries_per_connection = max(1, int(max_queries_per_connection or 100))
-    handler_cls.overload_response = normalize_overload_response(
-        overload_response, default=OVERLOAD_RESPONSE_DROP
-    )
-    handler_cls.conn_limiter = _ThreadedConnLimiter(
-        max_connections=int(max_connections or 1),
-        max_per_ip=int(max_connections_per_ip or 1),
-    )
-    server = socketserver.ThreadingTCPServer((host, port), handler_cls)
-    server.daemon_threads = True
-    try:
-        server.serve_forever()
-    finally:
-        try:
-            server.server_close()
-        except (
-            Exception
-        ):  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
-            warn_suppressed_exception(
-                "TCP threaded server: server_close failed during shutdown",
-                logger=logger,
-            )
 
 
 async def _read_exact(reader: asyncio.StreamReader, n: int) -> bytes:
@@ -302,30 +40,6 @@ async def _read_exact(reader: asyncio.StreamReader, n: int) -> bytes:
             break
         data += chunk
     return data
-
-
-def _recv_exact(sock: socket.socket, length: int) -> bytes | None:
-    """
-    Receive exactly 'length' bytes from the given socket.
-    This function blocks until the requested number of bytes is received
-    or the connection is closed.
-
-    Args:
-        sock: A connected socket object.
-        length (int): The number of bytes to receive.
-
-    Returns:
-        bytes | None: The received data, or None if the peer closed the
-        connection before all requested bytes were received.
-    """
-    data = bytearray()
-    while len(data) < length:
-        chunk = sock.recv(length - len(data))
-        if not chunk:
-            # Connection closed by peer
-            return None
-        data.extend(chunk)
-    return bytes(data)
 
 
 class _ConnLimiter:
@@ -464,7 +178,7 @@ async def _handle_conn(
             is_transfer = False
             req = None
             try:
-                from dnslib import (  # local import for parity with threaded handler
+                from dnslib import (  # local import keeps hot-path imports lean
                     QTYPE,
                     DNSRecord,
                 )

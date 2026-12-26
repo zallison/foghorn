@@ -20,7 +20,6 @@ from foghorn.servers.server_response_utils import (
     _set_response_id,
     compute_effective_ttl,
 )
-from foghorn.servers.udp_server import DNSUDPHandler
 
 
 def test_compute_effective_ttl_variants():
@@ -248,39 +247,6 @@ def test_send_query_with_failover_udp_legacy_send_path(monkeypatch):
     assert reason == "ok" and used == upstreams[0]
 
 
-def test__cache_and_send_response_parse_error_still_sends():
-    """
-    Brief: _cache_and_send_response logs parse failure but sends bytes to client.
-
-    Inputs:
-      - Garbage response bytes to trigger parse error.
-    Outputs:
-      - Fake socket captured one sendto call.
-    """
-    h = DNSUDPHandler.__new__(DNSUDPHandler)
-
-    class _Sock:
-        def __init__(self):
-            self.sent = []
-
-        def sendto(self, data, addr):
-            self.sent.append((data, addr))
-
-    sock = _Sock()
-    plugin_base.DNS_CACHE = InMemoryTTLCache()
-    req = DNSRecord.question("bad.example", "A")
-    h._cache_and_send_response(
-        b"\x00\x01garbage",
-        req,
-        "bad.example",
-        QTYPE.A,
-        sock,
-        ("127.0.0.1", 9),
-        ("bad.example", QTYPE.A),
-    )
-    assert len(sock.sent) == 1
-
-
 def test_handle_pre_deny_sends_nxdomain_and_returns(monkeypatch, set_runtime_snapshot):
     """
     Brief: pre plugin deny should short-circuit with NXDOMAIN.
@@ -288,21 +254,16 @@ def test_handle_pre_deny_sends_nxdomain_and_returns(monkeypatch, set_runtime_sna
     Inputs:
       - Plugin that denies in pre_resolve.
     Outputs:
-      - Single send of NXDOMAIN response.
+      - NXDOMAIN response; the upstream stage is never reached.
     """
     q = DNSRecord.question("predeny.example", "A")
-    h = DNSUDPHandler.__new__(DNSUDPHandler)
 
-    class _Sock:
-        def __init__(self):
-            self.sent = []
+    def _forbidden_send(*_a, **_kw):
+        raise AssertionError(
+            "send_query_with_failover should not be called for pre-plugin deny"
+        )
 
-        def sendto(self, data, addr):
-            self.sent.append((data, addr))
-
-    sock = _Sock()
-    h.request = (q.pack(), sock)
-    h.client_address = ("127.0.0.1", 5555)
+    monkeypatch.setattr(srv, "send_query_with_failover", _forbidden_send)
 
     class _PreDeny:
         def pre_resolve(self, qname, qtype, data, ctx):
@@ -318,9 +279,8 @@ def test_handle_pre_deny_sends_nxdomain_and_returns(monkeypatch, set_runtime_sna
         forward_local=False,
     )
 
-    h.handle()
-    assert len(sock.sent) == 1
-    assert DNSRecord.parse(sock.sent[0][0]).header.rcode == RCODE.NXDOMAIN
+    out = srv.resolve_query_bytes(q.pack(), "127.0.0.1")
+    assert DNSRecord.parse(out).header.rcode == RCODE.NXDOMAIN
 
 
 def test_resolve_query_bytes_negative_caches_nxdomain_with_soa(monkeypatch, set_runtime_snapshot):

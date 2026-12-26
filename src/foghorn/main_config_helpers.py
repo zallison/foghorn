@@ -727,7 +727,7 @@ def _install_cache_plugin_global(
     """
 
     # Install the configured cache plugin globally so all transports (UDP/TCP/DoT/DoH)
-    # share it, even when the UDP DNSServer is not started.
+    # share it, even when no UDP listener is started.
     if cache_plugin is not None:
         try:
             from foghorn.plugins.resolve import base as plugin_base

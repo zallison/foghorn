@@ -1,18 +1,14 @@
-import http.server
 import inspect
 import logging
 import os
-import ssl
 import threading
-import urllib.parse
 from collections.abc import Callable, Mapping
-from typing import Any, Optional
+from typing import Any
 
 from foghorn.security_limits import (
     RequestBodyTooLargeError,
     read_async_body_with_limit,
 )
-from foghorn.utils.exception_logging import warn_suppressed_exception
 
 from . import doh_logic as _logic
 
@@ -263,7 +259,7 @@ def create_doh_app(
         from fastapi import FastAPI, HTTPException, Request, Response, status
     except Exception as exc:  # pragma: no cover
         raise RuntimeError(
-            "FastAPI is required for the uvicorn-based DoH server. Install fastapi or run with use_asyncio: false to use the threaded fallback."
+            "FastAPI is required for the DoH server. Install fastapi or disable server.listen.doh."
         ) from exc
 
     # anyio ships with starlette (a hard fastapi dependency); it provides the
@@ -272,7 +268,7 @@ def create_doh_app(
         import anyio
     except Exception as exc:  # pragma: no cover - defensive: fastapi implies anyio
         raise RuntimeError(
-            "anyio is required for the uvicorn-based DoH server. Install fastapi or run with use_asyncio: false to use the threaded fallback."
+            "anyio is required for the DoH server. Install fastapi or disable server.listen.doh."
         ) from exc
 
     # Docs/OpenAPI are off by default; production DoH should not expose schema UI.
@@ -410,387 +406,6 @@ def create_doh_app(
     return app
 
 
-class _ThreadedDoHRequestHandler(http.server.BaseHTTPRequestHandler):
-    """Brief: Minimal HTTP/1.1 DoH handler using the standard library.
-
-    Inputs:
-    - Inherits request/connection attributes from BaseHTTPRequestHandler.
-
-    Outputs:
-    - Handles GET/POST /dns-query with RFC 8484-compatible semantics.
-
-    Notes:
-    - Resolver callable is attached via the class attribute ``resolver``.
-    """
-
-    # Resolver will be injected by the server factory.
-    resolver: Callable[[bytes, str], bytes] | None = None
-
-    def _client_ip(self) -> str:
-        """Brief: Return best-effort client IP.
-
-        Inputs: None
-        Outputs: str IP address string.
-        """
-        addr = getattr(self, "client_address", None)
-        if isinstance(addr, tuple) and addr:
-            return str(addr[0])
-        return "0.0.0.0"
-
-    def _send_bytes(self, status_code: int, body: bytes, content_type: str) -> None:
-        """Brief: Send raw bytes with given status and content type.
-
-        Inputs:
-        - status_code: HTTP status code
-        - body: response payload as bytes
-        - content_type: MIME type string
-
-        Outputs:
-        - None
-        """
-        self.send_response(status_code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Connection", "close")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
-
-    def _send_empty(self, status_code: int) -> None:
-        """Brief: Send an empty response body with the given HTTP status code.
-
-        Inputs:
-        - status_code: HTTP status code
-        Outputs:
-        - None
-        """
-
-        self._send_bytes(status_code, b"", "text/plain; charset=utf-8")
-
-    def do_GET(self) -> None:
-        """Brief: Handle GET requests for threaded DoH server.
-
-        Inputs: None
-        Outputs: None (writes HTTP response to client socket).
-
-        Notes:
-        - Supports DoH at /dns-query.
-        - Docs/OpenAPI paths are intentionally not served (match FastAPI defaults).
-        """
-        parsed = urllib.parse.urlparse(self.path)
-
-        if parsed.path != "/dns-query":
-            self._send_empty(404)
-            return
-
-        params = urllib.parse.parse_qs(parsed.query)
-        dns_param = params.get("dns", [None])[0]
-        try:
-            from foghorn.security_limits import MAX_DOH_QUERY_PARAM_BYTES
-
-            qbytes = _logic.parse_doh_get_dns_param(
-                str(dns_param) if dns_param is not None else None,
-                decoder=_b64url_decode_nopad,
-                max_decoded_bytes=int(MAX_DOH_QUERY_PARAM_BYTES),
-            )
-        except _logic.DohLogicError as exc:
-            self._send_empty(exc.status_code)
-            return
-
-        resolver = self.resolver or (lambda q, ip: q)
-        client_ip = self._client_ip()
-        try:
-            resp = _logic.call_resolver(resolver, query=qbytes, client_ip=client_ip)
-        except Exception:
-            logger.exception("resolver raised in threaded DoH GET")
-            self._send_empty(400)
-            return
-
-        # Empty response means explicit drop/timeout from resolver; mirror the
-        # FastAPI DoH behavior and return HTTP 504.
-        if not resp:
-            self._send_empty(504)
-            return
-
-        self._send_bytes(200, resp, _DNS_CT)
-
-    def do_POST(self) -> None:
-        """Brief: Handle POST /dns-query with DNS message body.
-
-        Inputs: None
-        Outputs: None (writes HTTP response to client socket).
-        """
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path != "/dns-query":
-            self._send_empty(404)
-            return
-
-        ctype = self.headers.get("Content-Type", "")
-        try:
-            _logic.validate_doh_post_content_type(ctype, dns_ct=_DNS_CT)
-        except _logic.DohLogicError:
-            self._send_empty(415)
-            return
-
-        from foghorn.security_limits import MAX_DOH_DNS_MESSAGE_BYTES
-
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = 0
-
-        if length > int(MAX_DOH_DNS_MESSAGE_BYTES):
-            self._send_empty(413)
-            return
-
-        body = self.rfile.read(length) if length > 0 else b""
-        if len(body) > int(MAX_DOH_DNS_MESSAGE_BYTES):
-            self._send_empty(413)
-            return
-
-        resolver = self.resolver or (lambda q, ip: q)
-        client_ip = self._client_ip()
-        try:
-            resp = _logic.call_resolver(resolver, query=body, client_ip=client_ip)
-        except Exception:
-            logger.exception("resolver raised in threaded DoH POST")
-            self._send_empty(400)
-            return
-
-        # Empty response -> explicit drop/timeout from resolver; mirror the
-        # FastAPI DoH behavior and return HTTP 504.
-        if not resp:
-            self._send_empty(504)
-            return
-
-        self._send_bytes(200, resp, _DNS_CT)
-
-    def log_message(self, format: str, *args: Any) -> None:
-        """Brief: Route handler logs through the module logger instead of stderr.
-
-        Inputs:
-        - format: format string
-        - args: format arguments
-
-        Outputs:
-        - None
-        """
-        try:
-            msg = format % args
-        except Exception:
-            msg = format
-        logger.info("DoH HTTP: %s", msg)
-
-
-# Idle/read timeout applied to every threaded DoH connection (seconds).
-# Slowloris-style clients that stall mid-request are disconnected instead of
-# pinning handler threads indefinitely.
-_DOH_THREADED_IDLE_TIMEOUT_SECONDS: float = 15.0
-
-
-def _derive_doh_threaded_max_connections() -> int:
-    """Brief: Derive a conservative cap on concurrent threaded DoH connections.
-
-    Inputs:
-      - None.
-
-    Outputs:
-      - int: Positive cap on concurrent connections (handler threads).
-
-    Notes:
-      - Thread-per-connection fallback is heavier than the asyncio path, so
-        the bound is intentionally tighter than the uvicorn limit_concurrency
-        derivation.
-    """
-
-    soft_nofile = _get_soft_nofile_limit()
-    if soft_nofile is None:
-        return 64
-    return max(32, min(256, int(soft_nofile) // 4))
-
-
-class _BoundedDoHThreadingServer(http.server.ThreadingHTTPServer):
-    """Brief: ThreadingHTTPServer with a cap on concurrent connection threads.
-
-    Inputs:
-      - Inherits ThreadingHTTPServer constructor arguments (bind + handler).
-
-    Outputs:
-      - HTTP server that refuses (closes) connections beyond max_connections
-        instead of spawning unbounded handler threads.
-
-    Notes:
-      - Connection counters are per-instance so concurrent servers in one
-        process do not share budget.
-      - Excess connections are closed without a response: slowloris clients
-        get nothing to wait on, and the accept loop stays responsive.
-    """
-
-    max_connections: int = 256
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._active_connections = 0
-        self._connections_lock = threading.Lock()
-        self._refusal_logged = False
-
-    def process_request(self, request: Any, client_address: Any) -> None:
-        """Brief: Start a handler thread unless the connection cap is reached.
-
-        Inputs:
-          - request: Newly accepted client socket.
-          - client_address: Peer address tuple.
-
-        Outputs:
-          - None; excess connections are closed immediately.
-        """
-        with self._connections_lock:
-            if self._active_connections >= int(self.max_connections):
-                refusal = True
-            else:
-                self._active_connections += 1
-                refusal = False
-        if refusal:
-            self._log_connection_refusal(client_address)
-            try:
-                request.close()
-            except Exception as exc:  # pragma: no cover - defensive: socket close failure
-                logger.debug("Failed to close refused DoH connection: %s", exc)
-            return
-        try:
-            super().process_request(request, client_address)
-        except Exception:
-            with self._connections_lock:
-                self._active_connections = max(0, self._active_connections - 1)
-            raise
-
-    def process_request_thread(self, request: Any, client_address: Any) -> None:
-        """Brief: Handle one connection and free its slot on completion.
-
-        Inputs:
-          - request: Client socket.
-          - client_address: Peer address tuple.
-
-        Outputs:
-          - None.
-        """
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            with self._connections_lock:
-                self._active_connections = max(0, self._active_connections - 1)
-
-    def _log_connection_refusal(self, client_address: Any) -> None:
-        """Brief: Log the first connection refusal at warning, the rest at debug.
-
-        Inputs:
-          - client_address: Peer address tuple of the refused connection.
-
-        Outputs:
-          - None.
-
-        Notes:
-          - Warning-only-once avoids log flooding under a connection flood.
-        """
-        if not self._refusal_logged:
-            self._refusal_logged = True
-            logger.warning(
-                "Threaded DoH connection cap (%d) reached; refusing further "
-                "connections (e.g. %s)",
-                int(self.max_connections),
-                client_address,
-            )
-        else:
-            logger.debug(
-                "Threaded DoH connection cap reached; refusing connection from %s",
-                client_address,
-            )
-
-
-def _start_doh_server_threaded(
-    host: str,
-    port: int,
-    resolver: Callable[[bytes, str], bytes],
-    *,
-    cert_file: str | None = None,
-    key_file: str | None = None,
-) -> Optional["DoHServerHandle"]:
-    """Brief: Start a threaded HTTP DoH server without using asyncio.
-
-    Inputs:
-    - host: listen address
-    - port: listen port
-    - resolver: callable (query_bytes, client_ip) -> response_bytes
-    - cert_file: optional TLS certificate path
-    - key_file: optional TLS key path
-
-    Outputs:
-    - DoHServerHandle if server started successfully, else None.
-
-    Example:
-      >>> handle = _start_doh_server_threaded('127.0.0.1', 8153, lambda q, ip: q)
-    """
-    handler_cls = _ThreadedDoHRequestHandler
-    handler_cls.resolver = staticmethod(resolver)  # type: ignore[assignment]
-    # Idle/read timeout on every connection: clients that stall mid-request
-    # are disconnected instead of pinning handler threads (slowloris guard).
-    handler_cls.timeout = _DOH_THREADED_IDLE_TIMEOUT_SECONDS  # type: ignore[assignment]
-
-    try:
-        httpd = _BoundedDoHThreadingServer((host, port), handler_cls)
-    except OSError as exc:  # pragma: no cover - hard to force in unit tests
-        logger.error("Failed to bind threaded DoH server on %s:%d: %s", host, port, exc)
-        return None
-
-    # Bound concurrent connection threads; excess connections are refused
-    # (closed) instead of spawning unbounded threads.
-    httpd.max_connections = _derive_doh_threaded_max_connections()
-
-    if cert_file and key_file:
-        try:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.minimum_version = ssl.TLSVersion.TLSv1_2
-            context.load_cert_chain(certfile=cert_file, keyfile=key_file)
-            httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
-        except Exception as exc:  # pragma: no cover - TLS misconfig
-            logger.error("Failed to configure TLS for threaded DoH server: %s", exc)
-            try:
-                httpd.server_close()
-            except Exception:
-                warn_suppressed_exception(
-                    "best-effort operation failed in servers/doh_api.py:_start_doh_server_threaded",
-                    logger=logger,
-                )
-            return None
-
-    def _serve() -> None:
-        try:
-            httpd.serve_forever()
-        except Exception:  # pragma: no cover - unexpected runtime error
-            logger.exception("Unhandled exception in threaded DoH server")
-        finally:
-            try:
-                httpd.server_close()
-            except (
-                Exception
-            ):  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
-                warn_suppressed_exception(
-                    "best-effort operation failed in servers/doh_api.py:_start_doh_server_threaded._serve",
-                    logger=logger,
-                )
-
-    thread = threading.Thread(target=_serve, name="foghorn-doh-threaded", daemon=True)
-    thread.start()
-    logger.info(
-        "Started threaded DoH server on %s:%d (max_connections=%d idle_timeout=%ss)",
-        host,
-        port,
-        int(getattr(httpd, "max_connections", 0) or 0),
-        _DOH_THREADED_IDLE_TIMEOUT_SECONDS,
-    )
-    return DoHServerHandle(thread, server=httpd)
-
-
 class DoHServerHandle:
     """Brief: Handle for a background DoH server thread.
 
@@ -848,10 +463,8 @@ def start_doh_server(
     *,
     cert_file: str | None = None,
     key_file: str | None = None,
-    use_asyncio: bool = True,
-    allow_threaded_fallback: bool = False,
-) -> DoHServerHandle | None:
-    """Brief: Start DoH server, preferring uvicorn but falling back to threaded HTTP.
+) -> DoHServerHandle:
+    """Brief: Start the uvicorn-based DoH server (asyncio only).
 
     Inputs:
     - host: listen address
@@ -861,96 +474,32 @@ def start_doh_server(
     - key_file: optional TLS key path
 
     Outputs:
-    - DoHServerHandle if server started, else None.
+    - DoHServerHandle for the running uvicorn server.
+
+    Notes:
+    - uvicorn/FastAPI are hard requirements: missing dependencies or a broken
+      asyncio runtime raise so the caller fails startup with a clear operator
+      message. There is no threaded fallback.
 
     Example:
       >>> handle = start_doh_server('127.0.0.1', 8153, lambda q, ip: q)
     """
-    # First, detect environments where asyncio cannot create its self-pipe
-    # (e.g., restricted containers or seccomp profiles). In that case, skip
-    # uvicorn entirely and use the threaded HTTP implementation. Also honor the
-    # global foghorn.use_asyncio knob when provided by callers.
-    can_use_asyncio = bool(use_asyncio)
-    if can_use_asyncio:
-        try:  # pragma: no cover - difficult to exercise PermissionError in CI
-            import asyncio
-
-            loop = asyncio.new_event_loop()
-            loop.close()
-        except (
-            PermissionError
-        ) as exc:  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
-            logger.warning(
-                "Asyncio loop creation failed for DoH; falling back to threaded HTTP server: %s",
-                exc,
-            )
-            can_use_asyncio = False
-        except Exception:
-            # For other issues we still attempt uvicorn and rely on its own error
-            # handling; the threaded fallback remains available on ImportError.
-            can_use_asyncio = bool(use_asyncio)
-
-    if not can_use_asyncio:
-        if not bool(allow_threaded_fallback):
-            logger.warning(
-                "DoH threaded fallback is disabled (allow_threaded_fallback=false). "
-                "Refusing to start DoH without uvicorn/FastAPI."
-            )
-            return None
-        logger.warning(
-            "Starting DoH using threaded stdlib HTTP fallback. This mode lacks full DoS/DDoS hardening and is not recommended for production."
-        )
-        return _start_doh_server_threaded(
-            host,
-            port,
-            resolver,
-            cert_file=cert_file,
-            key_file=key_file,
-        )
-
+    # Fail fast when asyncio cannot create its self-pipe (e.g., restricted
+    # containers or seccomp profiles); threaded DoH servers have been removed.
     try:
-        import uvicorn
-    except (
-        Exception
-    ) as exc:  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
-        if not bool(allow_threaded_fallback):
-            logger.warning(
-                "uvicorn not available for DoH (%s) and threaded fallback is disabled (allow_threaded_fallback=false)",
-                exc,
-            )
-            return None
-        logger.warning(
-            "uvicorn not available for DoH (%s); starting threaded stdlib HTTP fallback (not recommended for production)",
-            exc,
-        )
-        return _start_doh_server_threaded(
-            host,
-            port,
-            resolver,
-            cert_file=cert_file,
-            key_file=key_file,
-        )
+        import asyncio
 
-    try:
-        app = create_doh_app(resolver)
-    except Exception as exc:  # pragma: no cover
-        if not bool(allow_threaded_fallback):
-            logger.warning(
-                "FastAPI not available for DoH (%s) and threaded fallback is disabled (allow_threaded_fallback=false)",
-                exc,
-            )
-            return None
-        logger.warning(
-            "FastAPI not available for DoH (%s); starting threaded stdlib HTTP fallback (not recommended for production)",
-            exc,
-        )
-        return _start_doh_server_threaded(
-            host,
-            port,
-            resolver,
-            cert_file=cert_file,
-            key_file=key_file,
-        )
+        loop = asyncio.new_event_loop()
+        loop.close()
+    except PermissionError as exc:
+        raise RuntimeError(
+            "Asyncio loop creation failed for DoH; Foghorn requires asyncio and no "
+            f"longer supports threaded DoH servers ({exc})"
+        ) from exc
+
+    import uvicorn
+
+    app = create_doh_app(resolver)
 
     ssl_cert = cert_file or None
     ssl_key = key_file or None

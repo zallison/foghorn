@@ -9,6 +9,7 @@ Outputs:
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from dnslib import DNSRecord
@@ -21,11 +22,11 @@ def _query_frame(name: str = "example.com") -> bytes:
     return len(wire).to_bytes(2, "big") + wire
 
 
-class _ScriptedSock:
-    """Brief: Socket stand-in that replays canned recv chunks.
+class _FakeReader:
+    """Brief: StreamReader stand-in that replays canned bytes.
 
     Inputs:
-      - chunks: list of bytes returned by successive recv() calls.
+      - chunks: list of bytes returned by successive read() calls.
 
     Outputs:
       - None.
@@ -33,24 +34,50 @@ class _ScriptedSock:
 
     def __init__(self, chunks: list[bytes]) -> None:
         self._buffer = b"".join(chunks)
-        self.timeout: float | None = None
-        self.sent: list[bytes] = []
 
-    def settimeout(self, t: float) -> None:
-        self.timeout = t
-
-    def recv(self, n: int) -> bytes:
+    async def read(self, n: int) -> bytes:
         if self._buffer:
             out, self._buffer = self._buffer[:n], self._buffer[n:]
             return out
         return b""
 
-    def sendall(self, data: bytes) -> None:
-        self.sent.append(data)
+
+class _FakeWriter:
+    """Brief: StreamWriter stand-in that records framed writes.
+
+    Inputs:
+      - peer: value returned by get_extra_info("peername").
+
+    Outputs:
+      - None.
+    """
+
+    def __init__(self, peer: Any = ("1.2.3.4", 5353)) -> None:
+        self.transport = type("T", (), {"set_write_buffer_limits": lambda self, n: None})()
+        self._peer = peer
+        self.written: list[bytes] = []
+        self.closed = False
+
+    def get_extra_info(self, key: str) -> Any:
+        if key == "peername":
+            return self._peer
+        return None
+
+    def write(self, data: bytes) -> None:
+        self.written.append(data)
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+    async def wait_closed(self) -> None:
+        return None
 
 
-class _BoomLock:
-    """Brief: Lock stand-in whose __enter__ raises.
+class _BoomALock:
+    """Brief: Async lock stand-in whose __aenter__ raises.
 
     Inputs:
       - None.
@@ -59,10 +86,10 @@ class _BoomLock:
       - None.
     """
 
-    def __enter__(self) -> Any:
+    async def __aenter__(self) -> Any:
         raise RuntimeError("lock boom")
 
-    def __exit__(self, *args: object) -> bool:
+    async def __aexit__(self, *args: object) -> bool:
         return False
 
 
@@ -76,15 +103,12 @@ class _BoomSem:
       - None.
     """
 
-    def acquire(self, blocking: bool = True) -> bool:
-        return True
-
     def release(self) -> None:
         raise RuntimeError("sem boom")
 
 
 def test_limiter_release_decrements_per_ip_count() -> None:
-    """Brief: _ThreadedConnLimiter.release decrements then pops per-IP counts.
+    """Brief: _ConnLimiter.release decrements then pops per-IP counts.
 
     Inputs:
       - None.
@@ -93,35 +117,40 @@ def test_limiter_release_decrements_per_ip_count() -> None:
       - None; asserts the decrement branch and the pop-on-zero branch.
     """
 
-    limiter = tcp_server_mod._ThreadedConnLimiter(max_connections=5, max_per_ip=3)
-    assert limiter.acquire("1.2.3.4") is True
-    assert limiter.acquire("1.2.3.4") is True
+    async def run() -> None:
+        limiter = tcp_server_mod._ConnLimiter(max_connections=5, max_per_ip=3)
+        assert await limiter.acquire("1.2.3.4") is True
+        assert await limiter.acquire("1.2.3.4") is True
 
-    limiter.release("1.2.3.4")
-    assert limiter._per_ip == {"1.2.3.4": 1}
+        await limiter.release("1.2.3.4")
+        assert limiter._per_ip == {"1.2.3.4": 1}
 
-    limiter.release("1.2.3.4")
-    assert "1.2.3.4" not in limiter._per_ip
+        await limiter.release("1.2.3.4")
+        assert "1.2.3.4" not in limiter._per_ip
+
+    asyncio.run(run())
 
 
-def test_limiter_acquire_body_failure_releases_and_returns_false() -> None:
-    """Brief: _ThreadedConnLimiter.acquire fails closed when bookkeeping raises.
+def test_limiter_acquire_body_failure_returns_false() -> None:
+    """Brief: _ConnLimiter.acquire fails closed when bookkeeping raises.
 
     Inputs:
       - None.
 
     Outputs:
-      - None; asserts False is returned and a release failure is logged.
+      - None; asserts False is returned when the lock raises.
     """
 
-    limiter = tcp_server_mod._ThreadedConnLimiter(max_connections=2, max_per_ip=2)
-    limiter._lock = _BoomLock()  # type: ignore[assignment]
-    limiter._sem = _BoomSem()  # type: ignore[assignment]
-    assert limiter.acquire("1.2.3.4") is False
+    async def run() -> None:
+        limiter = tcp_server_mod._ConnLimiter(max_connections=2, max_per_ip=2)
+        limiter._lock = _BoomALock()  # type: ignore[assignment]
+        assert await limiter.acquire("1.2.3.4") is False
+
+    asyncio.run(run())
 
 
 def test_limiter_release_sem_failure_is_logged() -> None:
-    """Brief: _ThreadedConnLimiter.release tolerates semaphore release failures.
+    """Brief: _ConnLimiter.release tolerates semaphore release failures.
 
     Inputs:
       - None.
@@ -130,48 +159,23 @@ def test_limiter_release_sem_failure_is_logged() -> None:
       - None; asserts release() does not raise when the semaphore fails.
     """
 
-    limiter = tcp_server_mod._ThreadedConnLimiter(max_connections=2, max_per_ip=2)
-    assert limiter.acquire("1.2.3.4") is True
-    limiter._sem = _BoomSem()  # type: ignore[assignment]
-    limiter.release("1.2.3.4")
+    async def run() -> None:
+        limiter = tcp_server_mod._ConnLimiter(max_connections=2, max_per_ip=2)
+        assert await limiter.acquire("1.2.3.4") is True
+        limiter._sem = _BoomSem()  # type: ignore[assignment]
+        await limiter.release("1.2.3.4")
+
+    asyncio.run(run())
 
 
-def test_tcphandler_bad_timeout_and_query_settings_use_defaults(monkeypatch) -> None:
-    """Brief: _TCPHandler falls back to defaults for unparsable limit attributes.
-
-    Inputs:
-      - monkeypatch: sets unparsable class-level limit attributes.
-
-    Outputs:
-      - None; asserts the 15s timeout fallback and that no query is resolved.
-    """
-
-    called = {"n": 0}
-
-    def resolver(q: bytes, ip: str) -> bytes:
-        called["n"] += 1
-        return q
-
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "resolver", staticmethod(resolver))
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "idle_timeout_seconds", "abc")
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "max_queries_per_connection", "abc")
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "conn_limiter", None)
-
-    sock = _ScriptedSock([])
-    tcp_server_mod._TCPHandler(sock, ("1.2.3.4", 5353), None)
-
-    assert sock.timeout == 15.0
-    assert called["n"] == 0
-
-
-def test_tcphandler_empty_resolver_response_breaks(monkeypatch) -> None:
-    """Brief: _TCPHandler breaks when the resolver returns an empty response.
+def test__handle_conn_empty_resolver_response_breaks(monkeypatch) -> None:
+    """Brief: _handle_conn breaks when the resolver returns an empty response.
 
     Inputs:
-      - monkeypatch: installs a resolver returning b"".
+      - monkeypatch: resolver returns b"".
 
     Outputs:
-      - None; asserts the resolver ran once and nothing was sent.
+      - None; asserts the resolver ran once and nothing was written.
     """
 
     called = {"n": 0}
@@ -180,21 +184,29 @@ def test_tcphandler_empty_resolver_response_breaks(monkeypatch) -> None:
         called["n"] += 1
         return b""
 
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "resolver", staticmethod(resolver))
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "conn_limiter", None)
+    reader = _FakeReader([_query_frame()])
+    writer = _FakeWriter()
 
-    sock = _ScriptedSock([_query_frame()])
-    tcp_server_mod._TCPHandler(sock, ("1.2.3.4", 5353), None)
+    async def run() -> None:
+        await tcp_server_mod._handle_conn(
+            reader=reader,
+            writer=writer,
+            resolver=resolver,
+            idle_timeout=1.0,
+        )
+
+    asyncio.run(run())
 
     assert called["n"] == 1
-    assert sock.sent == []
+    assert writer.written == []
+    assert writer.closed is True
 
 
-def test_tcphandler_sendall_failure_breaks(monkeypatch) -> None:
-    """Brief: _TCPHandler stops the loop when a framed write fails.
+def test__handle_conn_framed_write_failure_breaks(monkeypatch) -> None:
+    """Brief: _handle_conn stops the loop when a framed write fails.
 
     Inputs:
-      - monkeypatch: forces sendall_framed to return False.
+      - monkeypatch: forces write_framed to return False.
 
     Outputs:
       - None; asserts the resolver ran once and the loop stopped.
@@ -206,18 +218,29 @@ def test_tcphandler_sendall_failure_breaks(monkeypatch) -> None:
         called["n"] += 1
         return b"resp"
 
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "resolver", staticmethod(resolver))
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "conn_limiter", None)
-    monkeypatch.setattr(tcp_server_mod, "sendall_framed", lambda *a, **k: False)
+    async def fake_write_framed(*args: Any, **kwargs: Any) -> bool:
+        return False
 
-    sock = _ScriptedSock([_query_frame()])
-    tcp_server_mod._TCPHandler(sock, ("1.2.3.4", 5353), None)
+    monkeypatch.setattr(tcp_server_mod, "write_framed", fake_write_framed)
+
+    reader = _FakeReader([_query_frame()])
+    writer = _FakeWriter()
+
+    async def run() -> None:
+        await tcp_server_mod._handle_conn(
+            reader=reader,
+            writer=writer,
+            resolver=resolver,
+            idle_timeout=1.0,
+        )
+
+    asyncio.run(run())
 
     assert called["n"] == 1
 
 
-def test_tcphandler_limiter_release_failure_is_logged(monkeypatch) -> None:
-    """Brief: _TCPHandler tolerates limiter release failures in the finally block.
+def test__handle_conn_limiter_release_failure_is_logged(monkeypatch) -> None:
+    """Brief: _handle_conn tolerates limiter release failures in the finally block.
 
     Inputs:
       - monkeypatch: installs a limiter whose release() raises.
@@ -227,18 +250,22 @@ def test_tcphandler_limiter_release_failure_is_logged(monkeypatch) -> None:
     """
 
     class _FakeLimiter:
-        def acquire(self, ip: str) -> bool:
+        async def acquire(self, ip: str) -> bool:
             return True
 
-        def release(self, ip: str) -> None:
+        async def release(self, ip: str) -> None:
             raise RuntimeError("release boom")
 
-    monkeypatch.setattr(
-        tcp_server_mod._TCPHandler,
-        "resolver",
-        staticmethod(lambda q, ip: b""),
-    )
-    monkeypatch.setattr(tcp_server_mod._TCPHandler, "conn_limiter", _FakeLimiter())
+    reader = _FakeReader([_query_frame()])
+    writer = _FakeWriter()
 
-    sock = _ScriptedSock([_query_frame()])
-    tcp_server_mod._TCPHandler(sock, ("1.2.3.4", 5353), None)
+    async def run() -> None:
+        await tcp_server_mod._handle_conn(
+            reader=reader,
+            writer=writer,
+            resolver=lambda q, ip: b"",
+            idle_timeout=1.0,
+            limiter=_FakeLimiter(),  # type: ignore[arg-type]
+        )
+
+    asyncio.run(run())

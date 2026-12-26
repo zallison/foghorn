@@ -312,9 +312,6 @@ def _expand_server_listen_defaults(server_cfg: dict[str, Any]) -> None:
         "port": default_port or 5335,
         "overload_response": udp_overload_default,
         # Runtime defaults (see foghorn.main / ListenerUdp model).
-        "use_asyncio": True,
-        "allow_threaded_fallback": False,
-        "exit_on_asyncio_failure": False,
         "max_inflight": 1024,
         "max_inflight_per_ip": 64,
         "max_inflight_by_cidr": None,
@@ -368,7 +365,6 @@ def _expand_server_listen_defaults(server_cfg: dict[str, Any]) -> None:
         "overload_response": doh_overload_default,
         "cert_file": None,
         "key_file": None,
-        "allow_threaded_fallback": False,
     }
     listen_cfg["doh"] = _sub("doh", doh_defaults)
     listen_cfg["doh"]["overload_response"] = normalize_overload_response(
@@ -425,8 +421,6 @@ def _expand_server_resolver_defaults(server_cfg: dict[str, Any]) -> None:
         max_depth = 32
     resolver_cfg["max_depth"] = max_depth
 
-    resolver_cfg["use_asyncio"] = bool(resolver_cfg.get("use_asyncio", True))
-
 
 def _expand_server_dnssec_defaults(server_cfg: dict[str, Any]) -> None:
     """Brief: Fill in server.dnssec defaults.
@@ -477,7 +471,6 @@ def _expand_server_limits_defaults(server_cfg: dict[str, Any]) -> None:
     limits_cfg.setdefault("resolver_executor_workers", None)
     limits_cfg.setdefault("bg_executor_workers", 4)
     limits_cfg.setdefault("bg_executor_max_pending", None)
-    limits_cfg.setdefault("allow_unsafe_threaded_listeners", False)
 
 
 def _expand_server_http_defaults(server_cfg: dict[str, Any]) -> None:

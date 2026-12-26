@@ -23,9 +23,8 @@ def _resolve_udp(query_bytes: bytes, client_ip: str) -> bytes:
       - bytes: Wire-format DNS response produced by the shared resolver.
 
     Notes:
-      - Enforces the UDP response size ceiling (TC=1) after resolution so
-        both asyncio and threaded UDP paths share consistent truncation
-        behavior.
+      - Enforces the UDP response size ceiling (TC=1) after resolution so the
+        asyncio UDP listener truncates consistently with the shared resolver.
     """
 
     logger = logging.getLogger("foghorn.main")
@@ -128,7 +127,6 @@ def _start_asyncio_server(
     name: str,
     *,
     listener_key: str,
-    on_permission_error: Callable[[], object] | None = None,
     record_listener_error: Callable[..., None],
     loop_threads: list[threading.Thread],
     runtime_state: RuntimeState,
@@ -142,7 +140,6 @@ def _start_asyncio_server(
       - coro_factory: Zero-arg callable returning the awaitable server coroutine.
       - name: Thread name for the listener.
       - listener_key: Runtime-state key (udp/tcp/dot/doh).
-      - on_permission_error: Optional fallback invoked on PermissionError.
       - record_listener_error: Callback to record listener failures.
       - loop_threads: Shared list of background listener threads.
       - runtime_state: Process RuntimeState for readiness tracking.
@@ -164,25 +161,15 @@ def _start_asyncio_server(
             finally:
                 loop.close()
         except PermissionError as e:
-            # Environment forbids creating asyncio self-pipe/socketpair (e.g., restricted seccomp).
-            # When a fallback is provided, treat it as a successful start and
-            # do not mark the listener as failed.
-            if callable(on_permission_error):
-                try:
-                    on_permission_error()
-                except Exception as fallback_exc:
-                    record_listener_error(listener_key, fallback_exc)
-                    logging.getLogger("foghorn.main").exception(
-                        "Asyncio listener %s failed while handling PermissionError fallback: %s",
-                        name,
-                        fallback_exc,
-                    )
-            else:
-                record_listener_error(listener_key, e)
-                logging.getLogger("foghorn.main").error(
-                    "Asyncio loop creation failed with PermissionError for %s; no fallback provided",
-                    name,
-                )
+            # Environment forbids creating asyncio self-pipe/socketpair (e.g.,
+            # restricted seccomp). Threaded fallbacks have been removed, so the
+            # listener cannot start; record the failure for the exit code.
+            record_listener_error(listener_key, e)
+            logging.getLogger("foghorn.main").error(
+                "Asyncio loop creation failed with PermissionError for %s; "
+                "Foghorn refuses to start without asyncio support",
+                name,
+            )
         except Exception as e:  # pragma: no cover - best-effort readiness tracking
             record_listener_error(listener_key, e)
             _log = logging.getLogger("foghorn.main")
@@ -243,7 +230,6 @@ def _run_keepalive_loop(
     sigusr1_pending: threading.Event,
     sigusr2_pending: threading.Event,
     process_usr_signal: Callable[[str], None],
-    get_udp_error: Callable[[], Exception | None],
     listener_failures: dict[str, str],
     enabled_listeners: dict[str, bool],
     loop_threads: list[threading.Thread],
@@ -257,7 +243,6 @@ def _run_keepalive_loop(
         code. Shared with signal handlers so SIGTERM/SIGINT updates are visible.
       - sigusr1_pending/sigusr2_pending: Coalesced USR signal flags.
       - process_usr_signal: Handler invoked for drained USR signals.
-      - get_udp_error: Callable returning any UDP thread exception.
       - listener_failures: Fatal listener error map.
       - enabled_listeners: Which listeners are expected to be up.
       - loop_threads: Background listener threads to monitor.
@@ -291,18 +276,6 @@ def _run_keepalive_loop(
                     process_usr_signal("SIGUSR2")
                 except Exception:
                     logger.exception("SIGUSR2: unhandled error while processing signal")
-
-            # If the UDP server thread has reported an unhandled exception,
-            # mirror the legacy behaviour by logging it and treating it as a
-            # server-level failure for main()'s exit code.
-            udp_error = get_udp_error()
-            if udp_error is not None:
-                logger.exception(
-                    "Unhandled exception during UDP server operation %s", udp_error
-                )
-                if exit_code_state[0] == 0:
-                    exit_code_state[0] = 1
-                break
 
             fatal_listener_errors = [
                 f"{name}: {error}"
@@ -351,7 +324,6 @@ def _teardown_main_process(
     *,
     logger: logging.Logger,
     udp_handle: object | None,
-    server: object | None,
     udp_thread: threading.Thread | None,
     stats_reporter: object | None,
     stats_persistence_store: object | None,
@@ -366,7 +338,6 @@ def _teardown_main_process(
     Inputs:
       - logger: Main logger.
       - udp_handle: Optional asyncio UDP handle with stop().
-      - server: Optional threaded UDP server object.
       - udp_thread: Optional UDP listener thread.
       - stats_reporter: Optional StatsReporter.
       - stats_persistence_store: Optional persistence store.
@@ -390,26 +361,6 @@ def _teardown_main_process(
             udp_handle.stop()  # type: ignore[attr-defined]
         except Exception:
             logger.exception("Unexpected error while stopping asyncio UDP listener")
-
-    if server is not None:
-        try:
-            if hasattr(server, "stop"):
-                # Preferred path: delegate shutdown/close to the UDP server
-                # abstraction so all UDP-specific details live in the UDP
-                # module.
-                server.stop()  # type: ignore[union-attr]
-            elif hasattr(server, "shutdown") and hasattr(server, "server_close"):
-                # socketserver.ThreadingUDPServer and compatible servers.
-                try:
-                    server.shutdown()  # type: ignore[union-attr]
-                except Exception:
-                    logger.exception("Error while shutting down UDP server")
-                try:
-                    server.server_close()  # type: ignore[union-attr]
-                except Exception:
-                    logger.exception("Error while closing UDP server socket")
-        except Exception:
-            logger.exception("Unexpected error during UDP server teardown")
 
     if udp_thread is not None:
         try:

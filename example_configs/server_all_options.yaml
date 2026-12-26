@@ -1,7 +1,7 @@
 # server_all_options.yaml
 #
 # Brief: A single-file example that enumerates the server.* configuration surface,
-# including the DoS-hardening knobs added for asyncio TCP/DoT and threaded fallbacks.
+# including the DoS-hardening knobs added for the asyncio TCP/DoT listeners.
 #
 # Notes:
 # - This is intended as a reference. Not every key below is required.
@@ -19,9 +19,6 @@ server:
     # - integer: explicit max worker count
     resolver_executor_workers: 32
 
-    # Allow threaded listeners on non-loopback addresses (DANGEROUS: DoS-vulnerable).
-    # This is only for restricted environments where asyncio is unavailable.
-    allow_unsafe_threaded_listeners: false
 
     # Bounded background executor for cache refresh / NOTIFY-style work.
     bg_executor_workers: 4
@@ -52,13 +49,6 @@ server:
       max_query_bytes: 512         # max accepted DNS query message size
       max_response_bytes: 4096     # max response size emitted (null = default)
 
-      # UDP listener uses asyncio by default, except on localhost.
-      # Set use_asyncio: false to force the legacy threaded implementation.
-      use_asyncio: true
-      allow_threaded_fallback: true
-      # If the asyncio listener fails to start, exit instead of falling back.
-      # Default false (fall back to threaded). true = fail closed.
-      exit_on_asyncio_failure: false
 
     tcp:
       enabled: false
@@ -67,7 +57,7 @@ server:
       # Overload policy used for connection-limit rejections.
       overload_response: drop # servfail | refused | drop
 
-      # Connection hardening (asyncio and threaded TCP listeners)
+      # Connection hardening (asyncio TCP listener)
       max_connections: 1024
       max_connections_per_ip: 64
       max_queries_per_connection: 100
@@ -101,9 +91,6 @@ server:
       cert_file: null
       key_file: null
 
-      # When false, refuse to start the threaded stdlib DoH fallback when
-      # FastAPI/uvicorn or asyncio is unavailable.
-      allow_threaded_fallback: true
 
   # ----- DNSSEC / EDNS defaults -----
   dnssec:
@@ -153,9 +140,6 @@ server:
     allow_private_destinations: true
     destination_allowlist: []
 
-    # Master switch for asyncio-based listeners and uvicorn-based admin/DoH.
-    # When false, threaded fallbacks are used where available.
-    use_asyncio: true
 
     # Short-name qualification (search-domain style, applied before resolving).
     search:

@@ -39,7 +39,6 @@ def test_sigusr2_calls_plugin_handlers(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
     )
 
     class DummyPlugin:

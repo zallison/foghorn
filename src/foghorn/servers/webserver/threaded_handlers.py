@@ -27,7 +27,6 @@ from foghorn.utils.exception_logging import warn_suppressed_exception
 
 from ...security_limits import MAX_ADMIN_JSON_BODY_BYTES, maybe_parse_content_length
 from ...stats import StatsCollector, StatsSnapshot
-from ..udp_server import DNSUDPHandler
 from . import admin_logic as _admin_logic
 from . import admin_rate_limit as _admin_rate_limit
 from . import config_persistence as _config_persistence

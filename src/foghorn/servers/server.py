@@ -528,7 +528,7 @@ def _schedule_cache_refresh(data: bytes, client_ip: str) -> None:
             _BG_CACHE_INFLIGHT.discard(key)
         logger.debug("Failed to schedule cache refresh task")
 
-    # Periodic upstream health cleanup can be called via DNSUDPHandler._cleanup_upstream_health
+    # Periodic upstream health cleanup can be driven by listener shutdown paths.
 
 
 @registered_lru_cache(maxsize=1024)
@@ -1001,7 +1001,7 @@ def _stage_gate(ctx: ResolutionContext) -> _ResolveCoreResult | None:
         request_result_meta["tsig_had"] = True
     ctx.request_result_meta = request_result_meta
 
-    # Record query stats (mirrors DNSUDPHandler.handle)
+    # Record query stats (shared by all transports)
     if stats is not None:
         try:
             from foghorn.servers.resolve_telemetry import (
@@ -1535,9 +1535,9 @@ def resolve_query_bytes(
     Outputs:
       - bytes: Wire-format DNS response.
 
-    This helper reuses DNSUDPHandler's class-level configuration (plugins,
-    upstreams, DNSSEC knobs, and optional StatsCollector) so that TCP/DoT/DoH
-    and other non-UDP callers share the same behavior and statistics pipeline.
+    This helper reuses the shared runtime configuration (plugins, upstreams,
+    DNSSEC knobs, and optional StatsCollector) so that UDP/TCP/DoT/DoH callers
+    share the same behavior and statistics pipeline.
 
     DNS response caching is provided by `foghorn.plugins.resolve.base.DNS_CACHE`.
 

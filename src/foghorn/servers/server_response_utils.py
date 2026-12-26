@@ -471,7 +471,7 @@ def _attach_ede_option(
       - None; best-effort mutation of resp. On any error, resp is left unchanged.
 
     Behaviour:
-      - Only runs when DNSUDPHandler.enable_ede is truthy.
+      - Only runs when DNSRuntimeState.enable_ede is truthy.
       - Only attaches EDE when the client advertised EDNS(0) via an OPT RR.
       - Reuses an existing OPT in resp when present; otherwise copies the first
         client OPT into resp before appending the EDE option.

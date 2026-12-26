@@ -1642,8 +1642,7 @@ Outputs:
 - Success: HTTP 200 with `Content-Type: application/dns-message` and a DNS wire-format response body.
 - Errors:
   - HTTP 400 for missing/invalid `dns` parameter.
-  - FastAPI DoH path: HTTP 504 when the shared resolver returns an empty response (interpreted as drop/timeout).
-  - Threaded DoH fallback: when the shared resolver returns an empty response, the server closes the connection without an HTTP response.
+  - HTTP 504 when the shared resolver returns an empty response (interpreted as drop/timeout).
 
 ### POST `/dns-query`
 Auth: none
@@ -1672,8 +1671,7 @@ Outputs:
 - Success: HTTP 200 with `Content-Type: application/dns-message`.
 - Errors:
   - HTTP 415 when `Content-Type` is not `application/dns-message`.
-  - FastAPI DoH path: HTTP 504 when the shared resolver returns an empty response (interpreted as drop/timeout).
-  - Threaded DoH fallback: when the shared resolver returns an empty response, the server closes the connection without an HTTP response.
+  - HTTP 504 when the shared resolver returns an empty response (interpreted as drop/timeout).
 
 ---
 

@@ -68,14 +68,14 @@ Optional operational knobs that are policy rather than protocol requirements:
 ### 2.1 DNS over UDP and TCP (RFC 1035, RFC 7766)
 
 - **UDP:**
-  - Standard UDP DNS listener for queries (asyncio by default).
+  - Standard UDP DNS listener for queries (asyncio).
   - Uses the same parsing, caching, plugin, and statistics pipeline as other transports.
   - Supports in-flight caps, optional response ceilings, and `max_query_bytes` packet size limits.
 - **TCP (RFC 7766):**
   - Implements length-prefixed DNS messages over TCP.
   - Uses connection pooling for upstream TCP resolvers.
   - Supports persistent connections with one in-flight query per connection at a time.
-  - Applies connection/query/idle hardening knobs on both asyncio and threaded TCP paths.
+  - Applies connection/query/idle hardening knobs on the asyncio TCP listener.
 
 Foghorn follows the protocol requirements in RFC 7766 for framing and basic
 connection handling; some of the more detailed operational guidance (e.g.,
@@ -102,7 +102,7 @@ pulls and outbound NOTIFY targets.
   - Uses base64url encoding **without padding** for the `dns` query parameter.
   - Validates HTTPS connections with configurable verification and CA bundle settings.
 - **Downstream DoH server:**
-  - Exposes `/dns-query` over HTTP/HTTPS using both FastAPI-based and threaded HTTP handlers.
+  - Exposes `/dns-query` over HTTP/HTTPS via the FastAPI/uvicorn server.
   - Implements `GET /dns-query?dns=<base64url>` and `POST /dns-query` with `application/dns-message`.
   - Forwards wire-format DNS queries through the same resolver pipeline as UDP/TCP/DoT.
   - Enforces request-size caps (GET decode and POST body) and returns HTTP 413 for oversized requests.
