@@ -9,9 +9,10 @@ Outputs:
 Notes:
   - Covers recovery from connection loss (errno 2006/2013) on the batched
     flush path, the synchronous write path, read-only admin methods and the
-    health probe; a persistent outage must retain pending writes, warn once
-    per episode and trip the reconnect cooldown instead of hammering the
-    server. Also covers the errno 1153 split-in-half flush.
+    health probe; a persistent outage must retain pending writes, log the
+    connection loss once per episode at debug and trip the reconnect cooldown
+    instead of hammering the server. Also covers the errno 1153
+    split-in-half flush.
 """
 
 from __future__ import annotations
@@ -60,9 +61,7 @@ class _ConnLostError(Exception):
 class _PacketTooLargeError(Exception):
     """Brief: Driver error carrying the MySQL max_allowed_packet errno."""
 
-    def __init__(
-        self, msg: str = "Got a packet bigger than 'max_allowed_packet' bytes"
-    ) -> None:
+    def __init__(self, msg: str = "Got a packet bigger than 'max_allowed_packet' bytes") -> None:
         super().__init__(msg)
         self.errno = 1153
 
@@ -97,10 +96,7 @@ class _FakeCursor:
             raise conn.scripted_errors.pop(0)
 
         conn.exec_since_sync += 1
-        if (
-            conn.oversize_limit is not None
-            and conn.exec_since_sync >= conn.oversize_limit
-        ):
+        if conn.oversize_limit is not None and conn.exec_since_sync >= conn.oversize_limit:
             raise _PacketTooLargeError()
 
         if params is None:
@@ -351,10 +347,10 @@ def test_sync_write_reconnects_on_lost(driver: _FakeDriver) -> None:
     assert backend._pending_ops == []  # type: ignore[attr-defined]
 
 
-def test_persistent_outage_retains_pending_and_warns_once(
+def test_persistent_outage_retains_pending_and_logs_once_at_debug(
     driver: _FakeDriver, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Brief: A persistent outage retains queued writes and warns once per episode.
+    """Brief: A persistent outage retains queued writes and logs the loss once at debug.
 
     Inputs:
       - driver: fake driver whose reconnect attempts always fail.
@@ -362,7 +358,7 @@ def test_persistent_outage_retains_pending_and_warns_once(
 
     Outputs:
       - None; asserts pending retention, the reconnect cooldown and a single
-        rate-limited warning across repeated failed flush attempts.
+        rate-limited debug record across repeated failed flush attempts.
     """
     backend = _make_backend(driver, batch_writes=True, batch_max_size=2)
     conn1 = driver.conns[0]
@@ -370,9 +366,7 @@ def test_persistent_outage_retains_pending_and_warns_once(
     driver.fail_count = 100
     conn1.scripted_errors = [_ConnLostError(2006)]
 
-    with caplog.at_level(
-        logging.WARNING, logger="foghorn.plugins.querylog.mysql_mariadb"
-    ):
+    with caplog.at_level(logging.DEBUG, logger="foghorn.plugins.querylog.mysql_mariadb"):
         backend.increment_count("totals", "queries", 1)
         backend.increment_count("totals", "queries", 2)
 
@@ -381,10 +375,9 @@ def test_persistent_outage_retains_pending_and_warns_once(
         assert backend._conn is None  # type: ignore[attr-defined]
         assert len(backend._pending_ops) == 2  # type: ignore[attr-defined]
         assert backend._conn_down_until > time.time()  # type: ignore[attr-defined]
-        warnings_once = [
-            r for r in caplog.records if "connection lost" in r.getMessage()
-        ]
-        assert len(warnings_once) == 1
+        lost_once = [r for r in caplog.records if "connection lost" in r.getMessage()]
+        assert len(lost_once) == 1
+        assert lost_once[0].levelno == logging.DEBUG
 
         # While the cooldown is armed, further writes queue without paying
         # reconnect backoff: no new connect attempts.
@@ -396,15 +389,13 @@ def test_persistent_outage_retains_pending_and_warns_once(
 
         # After the cooldown expires the next write retries the reconnect
         # (three bounded attempts) and still fails; writes stay retained and
-        # the outage warning is not repeated within its interval.
+        # the outage message is not repeated within its interval.
         backend._conn_down_until = 0.0  # type: ignore[attr-defined]
         backend.increment_count("totals", "queries", 5)
         assert driver.connect_calls == connect_calls_before + 3
         assert len(backend._pending_ops) == 5  # type: ignore[attr-defined]
-        warnings_after = [
-            r for r in caplog.records if "connection lost" in r.getMessage()
-        ]
-        assert len(warnings_after) == 1
+        lost_after = [r for r in caplog.records if "connection lost" in r.getMessage()]
+        assert len(lost_after) == 1
 
 
 def test_health_check_reconnects_after_loss(driver: _FakeDriver) -> None:
@@ -425,9 +416,7 @@ def test_health_check_reconnects_after_loss(driver: _FakeDriver) -> None:
     assert backend._conn is driver.conns[1]  # type: ignore[attr-defined]
 
 
-def test_read_path_reconnects_once(
-    driver: _FakeDriver, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_read_path_reconnects_once(driver: _FakeDriver, monkeypatch: pytest.MonkeyPatch) -> None:
     """Brief: A decorated read method reconnects and retries exactly once.
 
     Inputs:
@@ -512,16 +501,12 @@ def test_single_op_oversized_batch_is_retained_not_split(
     Outputs:
       - None; asserts the op stays queued and the failure is logged.
     """
-    backend = _make_backend(
-        driver, batch_writes=True, batch_max_size=100, batch_time_sec=0.0
-    )
+    backend = _make_backend(driver, batch_writes=True, batch_max_size=100, batch_time_sec=0.0)
     conn1 = driver.conns[0]
     conn1.oversize_limit = 1
     commits_before = conn1.commit_calls  # includes the schema-setup commit
 
-    with caplog.at_level(
-        logging.ERROR, logger="foghorn.plugins.querylog.mysql_mariadb"
-    ):
+    with caplog.at_level(logging.ERROR, logger="foghorn.plugins.querylog.mysql_mariadb"):
         backend.increment_count("totals", "a", 1)
 
     # len(ops) == 1 cannot be split; the error is logged and the op retained.

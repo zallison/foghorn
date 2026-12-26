@@ -349,8 +349,8 @@ class PostgresStatsStore(SqlStatsStoreBase):
             bool: True when a fresh connection was established, False otherwise.
 
         Notes:
-            Rate-limited to one warning per outage episode; the warner is reset
-            on success so a later outage warns again. A failed reconnect arms a
+            Rate-limited to one message per outage episode; the warner is reset
+            on success so a later outage logs again. A failed reconnect arms a
             short cooldown so queued writes do not each block on reconnect
             backoff during a persistent outage. On total failure the connection
             is left as None and queued writes are retained for a later attempt.
@@ -364,6 +364,7 @@ class PostgresStatsStore(SqlStatsStoreBase):
         self._outage.warn(
             "conn_lost",
             "connection lost; reconnecting (queued writes " "retained until recovery)",
+            level=logging.DEBUG,
         )
         new_conn = reconnect_connection(
             self._conn,

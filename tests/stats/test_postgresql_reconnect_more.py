@@ -9,9 +9,10 @@ Outputs:
 Notes:
   - Covers recovery from connection loss (SQLSTATE class 08) on the batched
     flush path, the synchronous write path, read-only admin methods and the
-    health probe; a persistent outage must retain pending writes, warn once
-    per episode and trip the reconnect cooldown. PostgreSQL has no
-    MySQL-style packet-size limit, so there is no split-in-half path here.
+    health probe; a persistent outage must retain pending writes, log the
+    connection loss once per episode at debug and trip the reconnect cooldown.
+    PostgreSQL has no MySQL-style packet-size limit, so there is no
+    split-in-half path here.
 """
 
 from __future__ import annotations
@@ -304,9 +305,7 @@ def test_sync_write_reconnects_on_lost(driver: _FakeDriver) -> None:
     """
     backend = _make_backend(driver)
     conn1 = driver.conns[0]
-    conn1.scripted_errors = [
-        _PgLostError("08S01", "Connection done in an unexpected manner")
-    ]
+    conn1.scripted_errors = [_PgLostError("08S01", "Connection done in an unexpected manner")]
 
     backend.increment_count("totals", "queries", 5)
 
@@ -316,10 +315,10 @@ def test_sync_write_reconnects_on_lost(driver: _FakeDriver) -> None:
     assert backend._pending_ops == []  # type: ignore[attr-defined]
 
 
-def test_persistent_outage_retains_pending_and_warns_once(
+def test_persistent_outage_retains_pending_and_logs_once_at_debug(
     driver: _FakeDriver, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Brief: A persistent outage retains queued writes and warns once per episode.
+    """Brief: A persistent outage retains queued writes and logs the loss once at debug.
 
     Inputs:
       - driver: fake driver whose reconnect attempts always fail.
@@ -327,7 +326,7 @@ def test_persistent_outage_retains_pending_and_warns_once(
 
     Outputs:
       - None; asserts pending retention, the reconnect cooldown and a single
-        rate-limited warning across repeated failed flush attempts.
+        rate-limited debug record across repeated failed flush attempts.
     """
     backend = _make_backend(driver, batch_writes=True, batch_max_size=2)
     conn1 = driver.conns[0]
@@ -335,7 +334,7 @@ def test_persistent_outage_retains_pending_and_warns_once(
     driver.fail_count = 100
     conn1.scripted_errors = [_PgLostError("08003")]
 
-    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.querylog.postgresql"):
+    with caplog.at_level(logging.DEBUG, logger="foghorn.plugins.querylog.postgresql"):
         backend.increment_count("totals", "queries", 1)
         backend.increment_count("totals", "queries", 2)
 
@@ -344,10 +343,9 @@ def test_persistent_outage_retains_pending_and_warns_once(
         assert backend._conn is None  # type: ignore[attr-defined]
         assert len(backend._pending_ops) == 2  # type: ignore[attr-defined]
         assert backend._conn_down_until > time.time()  # type: ignore[attr-defined]
-        warnings_once = [
-            r for r in caplog.records if "connection lost" in r.getMessage()
-        ]
-        assert len(warnings_once) == 1
+        lost_once = [r for r in caplog.records if "connection lost" in r.getMessage()]
+        assert len(lost_once) == 1
+        assert lost_once[0].levelno == logging.DEBUG
 
         # While the cooldown is armed, further writes queue without paying
         # reconnect backoff: no new connect attempts.
@@ -359,15 +357,13 @@ def test_persistent_outage_retains_pending_and_warns_once(
 
         # After the cooldown expires the next write retries the reconnect
         # (three bounded attempts) and still fails; writes stay retained and
-        # the outage warning is not repeated within its interval.
+        # the outage message is not repeated within its interval.
         backend._conn_down_until = 0.0  # type: ignore[attr-defined]
         backend.increment_count("totals", "queries", 5)
         assert driver.connect_calls == connect_calls_before + 3
         assert len(backend._pending_ops) == 5  # type: ignore[attr-defined]
-        warnings_after = [
-            r for r in caplog.records if "connection lost" in r.getMessage()
-        ]
-        assert len(warnings_after) == 1
+        lost_after = [r for r in caplog.records if "connection lost" in r.getMessage()]
+        assert len(lost_after) == 1
 
 
 def test_health_check_reconnects_after_loss(driver: _FakeDriver) -> None:
@@ -388,9 +384,7 @@ def test_health_check_reconnects_after_loss(driver: _FakeDriver) -> None:
     assert backend._conn is driver.conns[1]  # type: ignore[attr-defined]
 
 
-def test_read_path_reconnects_once(
-    driver: _FakeDriver, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_read_path_reconnects_once(driver: _FakeDriver, monkeypatch: pytest.MonkeyPatch) -> None:
     """Brief: A decorated read method reconnects and retries exactly once.
 
     Inputs:
