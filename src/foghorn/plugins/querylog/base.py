@@ -297,6 +297,8 @@ class BaseStatsStore:
           - This is called on the enqueue hot path and must remain lightweight.
           - Warnings are rate-limited by bucket and also emitted immediately when
             transitioning between buckets.
+          - Nothing is emitted below 10% full; the message logs at debug under
+            25% and at warning from 25% up.
         """
 
         q = getattr(self, "_op_queue", None)
@@ -313,8 +315,8 @@ class BaseStatsStore:
 
         bucket, pct_full, remind_s = self._queue_pressure_bucket(size=size, capacity=cap)
         # Keep low-volume noise out of logs; only emit pressure logs once the
-        # queue is over 5% full.
-        if pct_full <= 5.0:
+        # queue is over 10% full.
+        if pct_full <= 10.0:
             return
         now = time.time()
 
@@ -374,7 +376,7 @@ class BaseStatsStore:
         if bucket >= 25:
             log.warning(msg)
         else:
-            log.info(msg)
+            log.debug(msg)
 
     def _record_queue_drop(self, op_name: str, reason: str = "full") -> None:
         """Brief: Increment best-effort counters for a dropped queue operation.

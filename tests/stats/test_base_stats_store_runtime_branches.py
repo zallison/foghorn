@@ -445,19 +445,19 @@ def test_maybe_warn_queue_pressure_returns_for_unbounded_small_and_broken_queue(
       - caplog: Captures log output.
 
     Outputs:
-      - None; asserts no logs for queue-missing, unbounded, <=5%, and bad qsize.
+      - None; asserts no logs for queue-missing, unbounded, <=10%, and bad qsize.
     """
 
     store = _RuntimeStore()
 
-    with caplog.at_level(logging.INFO, logger=base_mod.__name__):
+    with caplog.at_level(logging.DEBUG, logger=base_mod.__name__):
         store._maybe_warn_queue_pressure()
 
         store._op_queue = queue.Queue(maxsize=0)
         store._maybe_warn_queue_pressure()
 
         store._op_queue = queue.Queue(maxsize=100)
-        for i in range(5):
+        for i in range(10):
             store._op_queue.put_nowait(("op", (i,), {}))
         store._maybe_warn_queue_pressure()
 
@@ -467,36 +467,39 @@ def test_maybe_warn_queue_pressure_returns_for_unbounded_small_and_broken_queue(
     assert not caplog.records
 
 
-def test_maybe_warn_queue_pressure_logs_info_and_tolerates_state_errors(
+def test_maybe_warn_queue_pressure_logs_debug_below_25_and_tolerates_state_errors(
     monkeypatch, caplog
 ) -> None:
-    """Brief: _maybe_warn_queue_pressure logs info-level bucket and swallows state errors.
+    """Brief: _maybe_warn_queue_pressure logs the sub-25% tier at debug and swallows state errors.
 
     Inputs:
       - monkeypatch: Freezes time.time for deterministic due logic.
-      - caplog: Captures INFO log output.
+      - caplog: Captures DEBUG log output.
 
     Outputs:
-      - None; asserts info log still emits under defensive exception paths.
+      - None; asserts debug log still emits under defensive exception paths.
     """
 
     monkeypatch.setattr(base_mod.time, "time", lambda: 2000.0)
     store = _RuntimeStore()
     store._op_queue = queue.Queue(maxsize=100)
-    for i in range(10):
+    for i in range(20):
         store._op_queue.put_nowait(("op", (i,), {}))
 
     # Trigger the defensive exception branches for last_ts/update-state/drops.
     store._op_queue_warn_last_ts = (1,)
     store._op_queue_drops_total = _BadInt()
 
-    with caplog.at_level(logging.INFO, logger=base_mod.__name__):
+    with caplog.at_level(logging.DEBUG, logger=base_mod.__name__):
         store._maybe_warn_queue_pressure()
 
-    assert any("bucket=0%" in rec.message for rec in caplog.records)
-    assert any("drops=0" in rec.message for rec in caplog.records)
-    assert any("full=0" in rec.message for rec in caplog.records)
-    assert any("low_priority=0" in rec.message for rec in caplog.records)
+    pressure = [rec for rec in caplog.records if "Querylog async queue pressure" in rec.message]
+    assert len(pressure) == 1
+    assert pressure[0].levelno == logging.DEBUG
+    assert "bucket=0%" in pressure[0].message
+    assert "drops=0" in pressure[0].message
+    assert "full=0" in pressure[0].message
+    assert "low_priority=0" in pressure[0].message
 
 
 def test_maybe_warn_queue_pressure_logs_drop_reason_breakdown(caplog) -> None:
