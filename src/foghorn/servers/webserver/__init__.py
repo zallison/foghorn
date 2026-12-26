@@ -46,11 +46,7 @@ from .runtime import (
     _thread_is_alive,
     evaluate_readiness,
 )
-from .server_management import (
-    _AdminHTTPServer,
-    _start_admin_server_threaded,
-    start_webserver,
-)
+from .server_management import start_webserver
 from .stats_helpers import (
     _STATS_SNAPSHOT_CACHE_LOCK,
     _STATS_SNAPSHOT_CACHE_TTL_SECONDS,
@@ -63,7 +59,6 @@ from .stats_helpers import (
     _utc_now_iso,
     get_system_info,
 )
-from .threaded_handlers import _ThreadedAdminRequestHandler
 from .types_and_buffers import WebServerHandle
 
 __all__ = [
@@ -78,7 +73,6 @@ __all__ = [
     "resolve_www_root",
     "sanitize_config",
     "start_webserver",
-    "_AdminHTTPServer",
     "_CONFIG_TEXT_CACHE_LOCK",
     "_CONFIG_TEXT_CACHE_TTL_SECONDS",
     "_RATE_LIMIT_CACHE_LOCK",
@@ -86,7 +80,6 @@ __all__ = [
     "_STATS_SNAPSHOT_CACHE_LOCK",
     "_STATS_SNAPSHOT_CACHE_TTL_SECONDS",
     "_Suppress2xxAccessFilter",
-    "_ThreadedAdminRequestHandler",
     "_build_stats_payload_from_snapshot",
     "_build_traffic_payload_from_snapshot",
     "_collect_rate_limit_stats",
@@ -107,7 +100,6 @@ __all__ = [
     "_read_proc_meminfo",
     "_redact_yaml_text_preserving_layout",
     "_split_yaml_value_and_comment",
-    "_start_admin_server_threaded",
     "_thread_is_alive",
     "_trim_top_fields",
     "_ts_to_utc_iso",

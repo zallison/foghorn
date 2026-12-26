@@ -581,7 +581,6 @@ class ServerHttpConfig(StrictModel):
     )
     host: str = Field(default="127.0.0.1")
     port: PortInt = Field(default=5380)
-    allow_threaded_fallback: bool = Field(default=False)
     enable_tls: bool | str | None = Field(
         default=None,
         description=(

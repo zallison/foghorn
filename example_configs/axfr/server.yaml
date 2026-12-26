@@ -29,7 +29,6 @@ server:
   # Optional: Admin HTTP UI (disabled by default)
   http:
     enabled: false
-    allow_threaded_fallback: true
   dnssec:
     mode: ignore          # or 'validate' if you’re signing zones
     validation: upstream_ad

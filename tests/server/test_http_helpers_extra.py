@@ -692,34 +692,3 @@ def test_validate_or_400_maps_validation_failure_to_http_400() -> None:
 
     ok = http_helpers._validate_or_400(_CountModel, {"count": 3})
     assert ok.count == 3
-
-
-def test_threaded_validation_detail_uses_shared_formatter() -> None:
-    """Brief: threaded_handlers raises ValueError with the shared detail format.
-
-    Inputs:
-      - A pydantic model validated through threaded_handlers._validate_or_400.
-
-    Outputs:
-      - None; asserts the ValueError detail equals the shared formatter output
-        (audit #65: one formatting implementation, two exception surfaces).
-    """
-
-    from pydantic import BaseModel, ValidationError
-
-    from foghorn.servers.webserver import threaded_handlers
-
-    class _CountModel(BaseModel):
-        count: int
-
-    with pytest.raises(ValueError) as exc_info:
-        threaded_handlers._validate_or_400(_CountModel, {"count": "abc"})
-
-    assert "count" in str(exc_info.value)
-
-    try:
-        _CountModel.model_validate({"count": "abc"})
-    except ValidationError as exc:
-        assert str(exc_info.value) == http_helpers._format_validation_error(exc)
-    else:
-        raise AssertionError("expected ValidationError")

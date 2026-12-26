@@ -199,8 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     # fatal when http.enabled is true.
     web_handle = None
 
-    # Shared in-memory log buffer passed into the FastAPI admin app; this is
-    # also used when starting the threaded admin HTTP fallback.
+    # Shared in-memory log buffer passed into the FastAPI admin app.
     web_log_buffer: RingBuffer | None = None
 
     # Runtime state used by /ready readiness probes exposed by the admin webserver.

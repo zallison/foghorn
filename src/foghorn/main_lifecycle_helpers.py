@@ -377,9 +377,8 @@ def _teardown_main_process(
     if stats_persistence_store is not None:
         logger.info("Closing statistics persistence store")
         stats_persistence_store.close()  # type: ignore[attr-defined]
-    # Stop webserver thread on shutdown. The handle abstraction lets both
-    # the FastAPI-based web UI and the threaded admin HTTP server share the
-    # same shutdown semantics (is_running/stop).
+    # Stop webserver thread on shutdown. The handle abstraction lets the
+    # FastAPI-based web UI share the same shutdown semantics (is_running/stop).
     if web_handle is not None:
         logger.info("Stopping webserver")
         web_handle.stop()  # type: ignore[attr-defined]

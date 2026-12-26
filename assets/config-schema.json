@@ -8510,12 +8510,6 @@
           "default": null,
           "description": "Type: null."
         },
-        "allow_threaded_fallback": {
-          "default": false,
-          "description": "Type: boolean. Default: false.",
-          "title": "Allow Threaded Fallback",
-          "type": "boolean"
-        },
         "api_request_audit": {
           "anyOf": [
             {
@@ -19925,12 +19919,6 @@
                 "object",
                 "null"
               ]
-            },
-            "allow_threaded_fallback": {
-              "default": false,
-              "description": "Type: boolean. Default: false.",
-              "title": "Allow Threaded Fallback",
-              "type": "boolean"
             },
             "api_request_audit": {
               "additionalProperties": false,

@@ -499,7 +499,7 @@ def _expand_server_http_defaults(server_cfg: dict[str, Any]) -> None:
     # Overwrite so that falsey values like 0 are normalized to a bool.
     http_cfg["enabled"] = enabled
 
-    # Bind defaults used by the threaded fallback and typical uvicorn configs.
+    # Bind defaults used by the uvicorn admin server.
     http_cfg.setdefault("host", "127.0.0.1")
     http_cfg.setdefault("port", 5380)
 
@@ -509,7 +509,6 @@ def _expand_server_http_defaults(server_cfg: dict[str, Any]) -> None:
     http_cfg.setdefault("enable_schema", False)
     http_cfg.setdefault("enable_docs", False)
 
-    http_cfg.setdefault("allow_threaded_fallback", False)
     http_cfg.setdefault("cert_file", None)
     http_cfg.setdefault("key_file", None)
     http_cfg.setdefault("generate", "no")

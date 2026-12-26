@@ -1,12 +1,11 @@
 # Foghorn Admin HTTP API (Webserver + Resolve plugin integration)
 
 This document lists the HTTP API endpoints implemented under:
-- `src/foghorn/servers/webserver/` (FastAPI + threaded fallback)
+- `src/foghorn/servers/webserver/` (FastAPI/uvicorn)
 - `src/foghorn/plugins/resolve/` (endpoints that expose Resolve plugin data via the webserver)
 
 Notes:
 - The canonical API is versioned under `/api/v1/...`, with a small set of convenience aliases (for example `/stats`).
-- The FastAPI and threaded fallback implementations are intended to expose the same URLs.
 
 ## Example placeholders used in this doc
 All examples use dummy values; replace them with your real deployment values.

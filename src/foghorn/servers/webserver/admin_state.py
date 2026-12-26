@@ -1,8 +1,7 @@
 """Shared in-memory admin runtime state for webserver action APIs.
 
-This module provides a thread-safe state container used by both:
-- FastAPI handlers (via app.state), and
-- the threaded fallback handler (via _AdminHTTPServer attributes).
+This module provides a thread-safe state container used by the FastAPI
+handlers (via app.state). The threaded fallback handler has been removed.
 """
 
 from __future__ import annotations
