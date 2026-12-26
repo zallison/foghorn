@@ -149,10 +149,12 @@ async def _handle_conn(
             try:
                 writer.close()
                 await writer.wait_closed()
-            except Exception:
-                warn_suppressed_exception(
-                    "best-effort operation failed in servers/dot_server.py:_handle_conn",
-                    logger=logger,
+            except Exception as exc:
+                logger.debug(
+                    "best-effort operation failed in servers/dot_server.py:_handle_conn"
+                    " (%s: %s)",
+                    type(exc).__name__,
+                    exc,
                 )
             return
 
@@ -230,12 +232,11 @@ async def _handle_conn(
         try:
             writer.close()
             await writer.wait_closed()
-        except (
-            Exception
-        ):  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
-            warn_suppressed_exception(
-                "best-effort operation failed in servers/dot_server.py:_handle_conn",
-                logger=logger,
+        except Exception as exc:
+            logger.debug(
+                "best-effort operation failed in servers/dot_server.py:_handle_conn" " (%s: %s)",
+                type(exc).__name__,
+                exc,
             )
         if limiter is not None and acquired:
             try:

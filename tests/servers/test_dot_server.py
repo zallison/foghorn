@@ -9,6 +9,7 @@ Outputs:
 """
 
 import asyncio
+import logging
 import socket
 import ssl
 import subprocess
@@ -96,6 +97,29 @@ class _FakeWriter:
         """
 
         return None
+
+
+class _ResetOnCloseWriter(_FakeWriter):
+    """Brief: Fake writer whose close() raises a peer connection reset.
+
+    Inputs:
+      - peer: Optional peername returned from get_extra_info("peername").
+
+    Outputs:
+      - Instance that records writes like _FakeWriter but raises on close.
+    """
+
+    def close(self) -> None:
+        """Brief: Raise ConnectionResetError like a peer-reset connection.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - None; raises ConnectionResetError(104).
+        """
+
+        raise ConnectionResetError(104, "Connection reset by peer")
 
 
 def test_read_exact_reads_full_payload() -> None:
@@ -307,6 +331,124 @@ def test_handle_conn_rejected_by_limiter_sends_refused_when_configured() -> None
     assert (body[3] & 0x0F) == 5
     assert limiter.acquire_calls == ["1.2.3.4"]
     assert limiter.release_calls == []
+
+
+def test_handle_conn_logs_close_reset_at_debug_not_warn(caplog) -> None:
+    """Brief: _handle_conn logs cleanup close failures at debug, not warn.
+
+    Inputs:
+      - caplog: Captures log records from the DoT server logger.
+
+    Outputs:
+      - None; asserts one DEBUG best-effort record and no WARNING records.
+    """
+
+    writer = _ResetOnCloseWriter()
+
+    async def _run() -> None:
+        reader = asyncio.StreamReader()
+        reader.feed_eof()
+        await dot_server_mod._handle_conn(
+            reader=reader,
+            writer=writer,
+            resolver=lambda q, ip: q,
+        )
+
+    with caplog.at_level(logging.DEBUG, logger="foghorn.servers.dot_server"):
+        asyncio.run(_run())
+
+    best_effort = [
+        rec
+        for rec in caplog.records
+        if "best-effort operation failed in servers/dot_server.py:_handle_conn" in rec.message
+    ]
+    assert len(best_effort) == 1
+    assert best_effort[0].levelno == logging.DEBUG
+    assert "ConnectionResetError" in best_effort[0].message
+    assert "[Errno 104] Connection reset by peer" in best_effort[0].message
+    assert not [rec for rec in caplog.records if rec.levelno >= logging.WARNING]
+
+
+def test_handle_conn_overload_close_reset_logs_debug_not_warn(caplog) -> None:
+    """Brief: _handle_conn logs overload-reject close failures at debug, not warn.
+
+    Inputs:
+      - caplog: Captures log records from the DoT server logger.
+
+    Outputs:
+      - None; asserts one DEBUG best-effort record and no WARNING records.
+    """
+
+    class _DenyLimiter:
+        async def acquire(self, client_ip: str) -> bool:
+            return False
+
+        async def release(self, client_ip: str) -> None:
+            return None
+
+    writer = _ResetOnCloseWriter()
+
+    async def _run() -> None:
+        await dot_server_mod._handle_conn(
+            reader=object(),
+            writer=writer,
+            resolver=lambda q, ip: q,
+            limiter=_DenyLimiter(),
+        )
+
+    with caplog.at_level(logging.DEBUG, logger="foghorn.servers.dot_server"):
+        asyncio.run(_run())
+
+    best_effort = [
+        rec
+        for rec in caplog.records
+        if "best-effort operation failed in servers/dot_server.py:_handle_conn" in rec.message
+    ]
+    assert len(best_effort) == 1
+    assert best_effort[0].levelno == logging.DEBUG
+    assert "ConnectionResetError" in best_effort[0].message
+    assert not [rec for rec in caplog.records if rec.levelno >= logging.WARNING]
+
+
+def test_handle_conn_limiter_release_failure_stays_warn(caplog) -> None:
+    """Brief: _handle_conn keeps limiter-release failures at warning level.
+
+    Inputs:
+      - caplog: Captures log records from the DoT server logger.
+
+    Outputs:
+      - None; asserts the release-failure best-effort record stays WARNING.
+    """
+
+    class _RaisingLimiter:
+        async def acquire(self, client_ip: str) -> bool:
+            return True
+
+        async def release(self, client_ip: str) -> None:
+            raise RuntimeError("scripted release failure")
+
+    writer = _FakeWriter()
+
+    async def _run() -> None:
+        reader = asyncio.StreamReader()
+        reader.feed_eof()
+        await dot_server_mod._handle_conn(
+            reader=reader,
+            writer=writer,
+            resolver=lambda q, ip: q,
+            limiter=_RaisingLimiter(),
+        )
+
+    with caplog.at_level(logging.DEBUG, logger="foghorn.servers.dot_server"):
+        asyncio.run(_run())
+
+    best_effort = [
+        rec
+        for rec in caplog.records
+        if "best-effort operation failed in servers/dot_server.py:_handle_conn" in rec.message
+    ]
+    assert len(best_effort) == 1
+    assert best_effort[0].levelno == logging.WARNING
 
 
 def test_handle_conn_breaks_on_short_header(monkeypatch: pytest.MonkeyPatch) -> None:
