@@ -407,11 +407,11 @@ Without `trust-ad`, glibc clears the AD flag before handing answers to applicati
 	- `allow_private_destinations` (default `true`): when `false`, skip non-global next-hop glue (private/loopback/link-local/etc.).
 	- `destination_allowlist`: optional IP/CIDR exceptions still accepted when private destinations are blocked.
   - `max_depth` defaults to `12` and is clamped to `1..32`.
-  - Short-name qualification under `server.resolver.search` (search-domain style, applied before resolving):
+  - Short-name qualification under `server.resolver.search` (search-domain style, applied before resolving). "Qualify" means appending `search.domain` as a suffix so a short/relative name becomes absolute — with `domain: lan`, `lemur` becomes `lemur.lan` — mirroring the `search` domains a system resolver takes from `resolv.conf`. Names that are already absolute (trailing dot) or end in a real public TLD are never qualified. A "proper TLD" is a label that looks like a delegated public TLD (`.com`, `.org`, a country code); a "non-proper TLD" is a purely local label like `.lab`, `.corp`, `.lan`, `.prod`, or `.local`:
 	- `search.domain`: search-domain suffix (no trailing dot) appended to short names (default `""`).
-	- `search.qualify_single_label` (default `true`): append the search domain to single-label queries (e.g. `localhost`).
-	- `search.qualify_non_proper_tld` (default `false`): qualify names under non-proper TLDs; `true` qualifies any, a list qualifies only the listed suffixes/names.
-	- `search.non_proper_tld_mode` (default `suffix`): how list entries in `qualify_non_proper_tld` are matched (`suffix` | `exact`).
+	- `search.qualify_single_label` (default `true`): qualify single-label queries (no dots, e.g. `localhost`) by appending `search.domain`.
+	- `search.qualify_non_proper_tld` (default `false`): qualify names whose right-most label is not a proper TLD; `true` qualifies any such name, a list qualifies only names matching an entry.
+	- `search.non_proper_tld_mode` (default `suffix`): how list entries in `qualify_non_proper_tld` are matched (`suffix` = name equals/ends with the entry; `exact` = whole name must equal it).
 - `server.http`
   - Admin web UI / control-plane HTTP listener.
   - Surface gates (all default `false`; enable only what you need):
