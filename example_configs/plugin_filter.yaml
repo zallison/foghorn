@@ -67,6 +67,9 @@ plugins:
       deny_response: ip
       deny_response_ip4: 0.0.0.0
       deny_response_ip6: '::'
+      # Used when deny_response is 'ip' but the query type is not A/AAAA
+      # (no IP answer can be synthesized).
+      deny_response_ip_fallback: nxdomain
 
       # Extra (supported) options: per-qtype allow/deny
       allow_qtypes:
@@ -113,6 +116,15 @@ plugins:
         - gambling
       blocked_keywords_files:
         - ./config/deny/keywords.txt
+
+      # Fail startup if any configured list path/glob matches no file
+      # (false = skip missing paths with a warning).
+      strict_file_loading: false
+      # Limits on deeply nested names: suffix-match candidates consider at
+      # most this many labels; FQDNs longer than max_pattern_match_domain_length
+      # are denied before regex matching.
+      max_domain_labels: 32
+      max_pattern_match_domain_length: 253
 
       blocked_ips:
         - ip: 198.51.100.0/24

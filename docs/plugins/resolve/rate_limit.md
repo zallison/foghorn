@@ -126,10 +126,12 @@ plugins:
 	  burst_reset_windows: 20        # consecutive below-threshold windows before reset
 	  limit_recalc_windows: 10       # recalculate per-bucket limits every N windows
 	  min_enforce_rps: 50.0          # do not enforce on low-traffic keys
+	  min_burst_threshold: 50.0      # floor for derived burst threshold (unset => min_enforce_rps)
 	  max_enforce_rps: 5000.0         # hard ceiling per key (0 => disabled)
 
 	  # Persistence
 	  db_path: ./config/var/dbs/rate_limit.db
+	  active_window_max_keys: 2048   # max keys tracked in-memory for the active window (clamped to max_profiles)
 
 	  # Deny behaviour
 	  deny_response: nxdomain        # nxdomain|refused|servfail|noerror_empty|ip
@@ -140,6 +142,11 @@ plugins:
 	  assume_udp_when_listener_missing: true  # apply UDP prefix bucketing when listener is unknown
 	  bucket_network_prefix_v4: 24   # CIDR prefix used for insecure UDP client buckets
 	  bucket_network_prefix_v6: 56   # CIDR prefix used for insecure UDP client buckets
+
+	  # Rate-limit identity: use the query's effective target IP (the address
+	  # ECS-driven plugin targeting resolves to when trusted inbound ECS is
+	  # present) instead of the transport source IP. Default false.
+	  use_effective_target_ip: false
 	  psl_strict: false              # fail startup if PSL extraction is unavailable
 	  stats_log_interval_seconds: 900  # periodic summary logging fallback when stats_window_seconds is 0
 	  stats_window_seconds: 3600       # logs every 3600s and summarizes only the last 3600s
@@ -189,8 +196,17 @@ plugins:
 - `min_enforce_rps: float`
   - Minimum baseline RPS required before enforcement is considered; protects
 	low-traffic keys from being throttled by a few extra queries.
+- `min_burst_threshold: float | null`
+  - Floor for the burst threshold derived as `avg_rps * burst_factor`. When
+	unset (default), it falls back to `min_enforce_rps`, so the derived burst
+	ceiling never drops below the minimum enforcement rate.
 - `max_enforce_rps: float`
   - Hard upper bound on allowed RPS per key. `0` disables this cap.
+- `active_window_max_keys: int`
+  - Maximum number of keys tracked in memory for the currently active request
+	window (>= 1). Bounds request-path memory overhead used for admin snapshot
+	visibility and window rollover flush handling. Values above `max_profiles`
+	are clamped to `max_profiles` with a warning. Default `2048`.
 - `db_path: str`
   - sqlite3 file path used to persist learned profiles across restarts.
 - `deny_response: str`
@@ -206,6 +222,13 @@ plugins:
 - `assume_udp_when_listener_missing: bool`
   - When `true`, missing/unknown listener metadata on insecure transports
 	uses UDP CIDR prefix bucketing as a spoofing fallback.
+- `use_effective_target_ip: bool`
+  - Default `false`. When `true`, rate-limit identity uses the query's
+	*effective target IP* (`ctx.effective_target_ip`) instead of the transport
+	source IP (`ctx.client_ip`). The two normally match; they differ when
+	ECS-driven plugin targeting is active and the request carries trusted
+	inbound ECS, in which case the effective target IP is the ECS-reported
+	address.
 - `ttl: int`
   - TTL for synthetic IP answers when `deny_response == 'ip'`.
 - `stats_log_interval_seconds: int`

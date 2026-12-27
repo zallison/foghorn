@@ -62,6 +62,11 @@ plugins:
 	  deny:
 		- 203.0.113.0/24
 		- 198.51.100.23/32
+
+	  # Evaluate allow/deny against the query's effective target IP (the address
+	  # ECS-driven plugin targeting resolves to when trusted inbound ECS is
+	  # present) instead of the transport source IP. Default false.
+	  use_effective_target_ip: false
 ```
 
 ## Options
@@ -84,6 +89,13 @@ plugins:
     - `deny_response: nxdomain` returns `PluginDecision(action="deny")`
     - `deny_response: drop` returns `PluginDecision(action="drop")`
     - other supported values (`servfail`, `noerror_empty`/`nodata`, `ip`) return `action="override"`
+- `use_effective_target_ip: bool`
+  - Default `false`. When `true`, allow/deny rules are evaluated against the
+	query's *effective target IP* (`ctx.effective_target_ip`) instead of the
+	transport source IP (`ctx.client_ip`). The two normally match; they differ
+	when ECS-driven plugin targeting is active and the request carries trusted
+	inbound ECS, in which case the effective target IP is the ECS-reported
+	address.
 
 ### Behaviour
 

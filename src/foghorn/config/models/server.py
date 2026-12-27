@@ -261,9 +261,16 @@ class ServerListenConfig(StrictModel):
 class ResolverSearchConfig(StrictModel):
     """Brief: server.resolver.search domain qualification settings.
 
+    "Qualify" means appending ``domain`` as a suffix so a short/relative name
+    becomes absolute (e.g. with domain "lan", "lemur" -> "lemur.lan"), mirroring
+    the search domains a system resolver reads from resolv.conf. Names already
+    absolute (trailing dot) or ending in a real public TLD are never qualified.
+    A "proper TLD" looks like a delegated public TLD (.com, .org, ccTLD); a
+    "non-proper TLD" is a local label like .lab/.corp/.lan/.prod/.local.
+
     Inputs:
-      - domain: Search/qualification suffix (e.g. lan domain).
-      - qualify_single_label: Append domain to single-label queries.
+      - domain: Search/qualification suffix appended to short names (e.g. lan).
+      - qualify_single_label: Qualify single-label queries by appending domain.
       - qualify_non_proper_tld: Bool or list of non-proper TLD suffixes to qualify.
       - non_proper_tld_mode: Match mode for list entries (suffix|exact).
 
@@ -271,21 +278,34 @@ class ResolverSearchConfig(StrictModel):
       - ResolverSearchConfig nested under server.resolver.search.
     """
 
-    domain: str = Field(default="", description="Search domain suffix without trailing dot.")
+    domain: str = Field(
+        default="",
+        description=(
+            "Search domain suffix (no trailing dot) appended to short names when "
+            "qualifying (e.g. 'lan' so 'lemur' -> 'lemur.lan')."
+        ),
+    )
     qualify_single_label: bool = Field(
         default=True,
-        description="When true, append search domain to single-label queries.",
+        description=(
+            "When true, qualify single-label queries (no dots, e.g. 'localhost') "
+            "by appending the search domain."
+        ),
     )
     qualify_non_proper_tld: bool | list[str] = Field(
         default=False,
         description=(
-            "When true, qualify names under non-proper TLDs; when a list, "
-            "only those suffixes/names are qualified."
+            "Qualify names whose right-most label is not a proper public TLD "
+            "(local labels like .lab/.corp/.lan/.prod/.local). true = qualify any; "
+            "a list = only names matching an entry; false = off."
         ),
     )
     non_proper_tld_mode: Literal["suffix", "exact"] = Field(
         default="suffix",
-        description="How list entries in qualify_non_proper_tld are matched.",
+        description=(
+            "How list entries in qualify_non_proper_tld are matched: 'suffix' = name "
+            "equals/ends with the entry; 'exact' = whole name must equal it."
+        ),
     )
 
 

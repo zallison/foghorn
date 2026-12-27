@@ -70,6 +70,8 @@ Headless Services (`clusterIP: None`) are skipped. Non-Running pods are skipped.
 | `label_selector` / `field_selector` | K8s list filters |
 | `dns_name_label` | Label key for explicit DNS names (default `dns_name`) |
 | `poll_interval_seconds` | Reload interval; `0` disables background poll |
+| `max_list_pages` | Hard cap on API list pagination pages (`0` disables); exceeding it aborts the scan with an error |
+| `max_list_items` | Hard cap on items collected across pages (`0` disables); exceeding it aborts the scan with an error |
 | `suffix` | DNS suffix |
 | `ttl` | Answer TTL |
 | `expose_txt_in_additional` | Attach k8s=… TXT on A/AAAA |

@@ -43,6 +43,11 @@ plugins:
       suffix: "${DOMAIN}"
       ttl: 30
       poll_interval_seconds: 30
+      # Hard caps on Kubernetes API list amplification (0 disables a cap).
+      # Exceeding either aborts the scan with an error instead of pulling
+      # cluster listings without bound.
+      max_list_pages: 50
+      max_list_items: 20000
       use_ipv4: true
       use_ipv6: true
       expose_txt_in_additional: false

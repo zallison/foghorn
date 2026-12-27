@@ -48,17 +48,28 @@ plugins:
       burst_windows: 6
       limit_recalc_windows: 10
       min_enforce_rps: 4.0
+      # Floor for the derived burst threshold (avg_rps * burst_factor).
+      # Unset falls back to min_enforce_rps.
+      min_burst_threshold: 10.0
       global_max_rps: 50.0
       db_path: ./config/var/dbs/rate_limit.db # :memory:
 
       # sqlite profile bounding/pruning
       max_profiles: 10000
+      # Max keys tracked in-memory for the active request window (clamped to
+      # max_profiles). Bounds request-path memory overhead.
+      active_window_max_keys: 2048
       profile_ttl_seconds: 604800  # 7 days
       prune_interval_seconds: 60
 
       # Spoofing-robust UDP keying via CIDR bucketing
       bucket_network_prefix_v4: 24
       bucket_network_prefix_v6: 56
+
+      # Rate-limit identity: use the query's effective target IP (the address
+      # ECS-driven plugin targeting resolves to when trusted inbound ECS is
+      # present) instead of the transport source IP. Default false.
+      use_effective_target_ip: false
 
       deny_response: ip  # options: nxdomain | refused | servfail
                          #     noerror_empty | nodata  | ip

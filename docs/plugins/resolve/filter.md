@@ -159,6 +159,10 @@ plugins:
     - `"drop"`: send no response (client observes a timeout).
 - `deny_response_ip4: str | null`, `deny_response_ip6: str | null`
   - Replacement IPs used when `deny_response == 'ip'`.
+- `deny_response_ip_fallback: str`
+  - Response code used when `deny_response == 'ip'` but the query type is not
+    A/AAAA (no IP answer can be synthesized). Accepts the same values as
+    `deny_response` except `'ip'` (default: `"nxdomain"`).
 - `clear: int`
   - When non-zero (default `0`), drop and recreate the internal `blocked_domains` table on startup so it reflects current files and inline config.
   - Set to `0` to preserve existing rows across restarts (for example when pre-populating the database).
@@ -171,6 +175,18 @@ plugins:
   - Regex patterns applied to the FQDN.
 - `blocked_keywords`, `blocked_keywords_files`
   - Simple substring matches inside the FQDN.
+- `strict_file_loading: bool`
+  - Default `false`. When `true`, setup fails (`FileNotFoundError`) if any
+    configured path or glob (domain/pattern/keyword/IP list files) matches no
+    file. When `false`, missing paths are skipped with a warning.
+- `max_domain_labels: int`
+  - Maximum number of labels considered when building suffix-match candidates
+    for list/pattern rules (default `32`, minimum `1`). Names deeper than this
+    only match rules whose suffix falls within the right-most labels.
+- `max_pattern_match_domain_length: int`
+  - Maximum FQDN length considered for regex pattern matching (default `253`,
+    the DNS wire-name limit). Longer names are denied before patterns are
+    evaluated, so oversized queries cannot stress the regex engine.
 
 ### IP-side options
 

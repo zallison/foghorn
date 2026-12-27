@@ -124,6 +124,38 @@ These fields are defined by `MdnsBridgeConfig` and live under the plugin
     (e.g. `"_http._tcp.local."`). When empty, MdnsBridge first browses
     `_services._dns-sd._udp.local.` and also falls back to a curated default
     list of common types.
+- `cache_ttl_seconds: int`
+  - TTL for records cached in memory. `0` disables caching. Default: `1800`.
+- `cache_prune_interval_seconds: int`
+  - Minimum seconds between cache prune passes that evict expired entries.
+    Default: `60`.
+- `cache_max_entries: int`
+  - Hard cap on the number of cache owners tracked. `0` disables the cap.
+    Default: `20000`.
+- `response_max_rrs: int`
+  - Maximum total RRs (answer plus additional section) per synthesized
+    response. Once the cap is reached, further records are dropped and the
+    truncated (TC) flag is set on the response. `0` disables the cap.
+    Default: `100`.
+- `response_max_ips_per_host: int`
+  - Maximum A/AAAA records appended per host as additional glue. `0`
+    disables the cap. Default: `4`.
+- `response_max_txt_strings: int`
+  - Maximum strings emitted per TXT record. `0` disables the cap.
+    Default: `16`.
+- `response_max_txt_bytes: int`
+  - Maximum UTF-8 bytes emitted per TXT record. `0` disables the cap.
+    Default: `1024`.
+- `enable_rrtype_fallback: bool`
+  - When `true`, A/AAAA queries for DNS-SD service-type/browse names (e.g.
+    `_http._tcp`, `_services._dns-sd._udp`) are answered like PTR lookups
+    using cached PTR data. This helps clients that mistakenly issue A queries
+    for browse names discover available instances. Non-standard fallback;
+    default `false`.
+- `enable_additional_glue: bool`
+  - When `true` (default), A/AAAA records for service hosts are appended as
+    additional-section glue. Glue is only appended when the host is under one
+    of the configured suffixes, avoiding surprising cross-domain glue.
 
 ### Behaviour
 
