@@ -17,6 +17,6 @@ jobs:
           python -m pip install --upgrade pip
           sudo apt update
           sudo apt install libmariadb3 libmariadb-dev
-          make env-dev build
+          make env-dev
       - name: Test with pytest
-        run: ./venv/bin/activate && ./venv/bin/pytest -v
+        run: ./venv/bin/pytest -v
