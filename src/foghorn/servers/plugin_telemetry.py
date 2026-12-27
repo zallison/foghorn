@@ -8,8 +8,9 @@ Brief:
 
 Inputs:
   - None directly; the helpers are called from the plugin loops in
-    foghorn.servers.server (_resolve_core) and foghorn.servers.udp_server
-    (DNSUDPHandler._apply_pre_plugins / _apply_post_plugins).
+    foghorn.servers.server_resolve_plugins (_run_pre_plugins /
+    _run_post_plugins), which the shared resolve pipeline (_resolve_core)
+    invokes for every transport.
 
 Outputs:
   - PluginExecution records appended to caller-provided lists, one DEBUG

@@ -1,7 +1,7 @@
 # server_all_options.yaml
 #
 # Brief: A single-file example that enumerates the server.* configuration surface,
-# including the DoS-hardening knobs added for asyncio TCP/DoT and threaded fallbacks.
+# including the DoS-hardening knobs added for the asyncio TCP/DoT listeners.
 #
 # Notes:
 # - This is intended as a reference. Not every key below is required.
@@ -19,9 +19,6 @@ server:
     # - integer: explicit max worker count
     resolver_executor_workers: 32
 
-    # Allow threaded listeners on non-loopback addresses (DANGEROUS: DoS-vulnerable).
-    # This is only for restricted environments where asyncio is unavailable.
-    allow_unsafe_threaded_listeners: false
 
     # Bounded background executor for cache refresh / NOTIFY-style work.
     bg_executor_workers: 4
@@ -46,19 +43,12 @@ server:
       overload_response: servfail # servfail | refused | drop
 
       # In-flight query caps (load shedding).
-      max_inflight: 0              # global concurrent-query cap (0 = unlimited)
-      max_inflight_per_ip: 0       # per-client-IP cap (0 = unlimited)
+      max_inflight: 1024           # global concurrent-query cap (min 1)
+      max_inflight_per_ip: 64      # per-client-IP cap (min 1)
       max_inflight_by_cidr: []     # per-CIDR caps: [{cidr, max_inflight}]
       max_query_bytes: 512         # max accepted DNS query message size
       max_response_bytes: 4096     # max response size emitted (null = default)
 
-      # UDP listener uses asyncio by default, except on localhost.
-      # Set use_asyncio: false to force the legacy threaded implementation.
-      use_asyncio: true
-      allow_threaded_fallback: true
-      # If the asyncio listener fails to start, exit instead of falling back.
-      # Default false (fall back to threaded). true = fail closed.
-      exit_on_asyncio_failure: false
 
     tcp:
       enabled: false
@@ -67,7 +57,7 @@ server:
       # Overload policy used for connection-limit rejections.
       overload_response: drop # servfail | refused | drop
 
-      # Connection hardening (asyncio and threaded TCP listeners)
+      # Connection hardening (asyncio TCP listener)
       max_connections: 1024
       max_connections_per_ip: 64
       max_queries_per_connection: 100
@@ -101,9 +91,6 @@ server:
       cert_file: null
       key_file: null
 
-      # When false, refuse to start the threaded stdlib DoH fallback when
-      # FastAPI/uvicorn or asyncio is unavailable.
-      allow_threaded_fallback: true
 
   # ----- DNSSEC / EDNS defaults -----
   dnssec:
@@ -153,9 +140,6 @@ server:
     allow_private_destinations: true
     destination_allowlist: []
 
-    # Master switch for asyncio-based listeners and uvicorn-based admin/DoH.
-    # When false, threaded fallbacks are used where available.
-    use_asyncio: true
 
     # Short-name qualification (search-domain style, applied before resolving).
     # "Qualify" = append `domain` below as a suffix so a short/relative name
@@ -227,12 +211,12 @@ server:
     enabled: false               # default false
     require_tsig: false          # require TSIG on transfer requests
     allow_clients: []            # client IPs/CIDRs allowed to request transfers
-    max_zone_rrs: 0              # cap RR count per transfer (0 = unlimited)
+    max_zone_rrs: 100000          # cap RR count per transfer (min 1; default 100000)
     max_concurrent_transfers: 1  # simultaneous transfers
     message_max_bytes: 65535     # per-message size cap
     # Rate limiting for transfer requests.
     rate_limit_per_client_per_second: 0
-    rate_limit_burst: 0
+    rate_limit_burst: 2.0
     max_transfer_rate_bytes_per_second: 0
     # TSIG used to authorize zone transfers.
     tsig:
@@ -269,17 +253,17 @@ server:
     tls_days: 365                # validity days for generated certs
     # Static admin UI.
     www_root: null               # override static admin UI root directory
-    index: null                  # override index document
+    index: true                  # serve / and /index.html
     # Caching / concurrency.
     config_cache_ttl_seconds: null    # TTL for cached config snapshots
     stats_snapshot_ttl_seconds: null  # TTL for cached stats snapshots
     system_info_ttl_seconds: null     # TTL for cached system info
-    system_metrics_detail: false      # expose detailed system metrics
+    system_metrics_detail: full       # system metrics detail level (basic | full)
     limit_concurrency: null            # uvicorn concurrency cap override
     debug_timings: false               # include internal timings in responses
-    redact_keys: true                   # redact secret-like keys in API output
+    redact_keys: []                     # extra secret key names redacted in /config responses
     logs:
-      buffer_size: 0                    # ring buffer size for admin log tail
+      buffer_size: 500                  # ring buffer size for admin log tail
     # CORS for the admin API.
     cors:
       enabled: false                    # default false

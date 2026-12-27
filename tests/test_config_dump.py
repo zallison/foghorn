@@ -171,7 +171,6 @@ def test_expand_server_resolver_defaults_handles_invalid_ints_and_preserves_mode
             "timeout_ms": "bad",
             "per_try_timeout_ms": None,
             "max_depth": "bad",
-            "use_asyncio": False,
         }
     }
 
@@ -182,7 +181,6 @@ def test_expand_server_resolver_defaults_handles_invalid_ints_and_preserves_mode
     assert r["timeout_ms"] == 2000
     assert r["per_try_timeout_ms"] == 2000
     assert r["max_depth"] == 12
-    assert r["use_asyncio"] is False
 
 
 def test_expand_server_resolver_defaults_coerces_non_mapping_resolver_block() -> None:
@@ -522,7 +520,6 @@ def test_expand_server_resolver_defaults_clamps_max_depth() -> None:
     default = {"resolver": {}}
     config_dump._expand_server_resolver_defaults(default)
     assert default["resolver"]["max_depth"] == 12
-    assert default["resolver"]["use_asyncio"] is True
 
 
 def test_build_effective_config_for_display_redacts_secret_like_keys() -> None:

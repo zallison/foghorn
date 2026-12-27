@@ -18,7 +18,7 @@ import pytest
 pytestmark = pytest.mark.slow
 
 import foghorn.servers.tcp_server as tcp_server_mod
-from foghorn.servers.tcp_server import serve_tcp, serve_tcp_threaded
+from foghorn.servers.tcp_server import serve_tcp
 
 
 def test__handle_conn_breaks_on_short_body(monkeypatch) -> None:
@@ -432,46 +432,6 @@ def test_tcp_server_oversized_frame_closes_connection(monkeypatch) -> None:
         s.close()
 
 
-def test_tcphandler_oversized_frame_breaks_without_sending(monkeypatch) -> None:
-    """Brief: _TCPHandler breaks on oversize frame and sends nothing.
-
-    Inputs:
-      - monkeypatch: patches _recv_exact.
-
-    Outputs:
-      - None; asserts handle exits without sending a response frame.
-    """
-
-    from foghorn.security_limits import MAX_DNS_TCP_MESSAGE_BYTES
-
-    class _Sock:
-        def __init__(self):
-            self.timeout = None
-            self.sent = []
-
-        def settimeout(self, t: float) -> None:
-            self.timeout = t
-
-        def sendall(self, data: bytes) -> None:
-            self.sent.append(data)
-
-    calls = {"n": 0}
-
-    def fake_recv_exact(sock, n):  # noqa: ARG001
-        calls["n"] += 1
-        if calls["n"] == 1 and n == 2:
-            oversize = int(MAX_DNS_TCP_MESSAGE_BYTES) + 1
-            return oversize.to_bytes(2, "big")
-        return b""
-
-    monkeypatch.setattr(tcp_server_mod, "_recv_exact", fake_recv_exact)
-
-    sock = _Sock()
-    tcp_server_mod._TCPHandler(sock, ("1.2.3.4", 5353), None)
-
-    assert sock.sent == []
-
-
 @pytest.fixture
 def running_tcp_server_max_queries() -> tuple[str, int]:
     """Brief: Start serve_tcp with max_queries_per_connection=2.
@@ -552,207 +512,89 @@ def test_tcp_server_max_queries_per_connection_closes(
         s.close()
 
 
-def test__recv_exact_returns_bytes_and_none() -> None:
-    """Brief: _recv_exact returns bytes on success and None on early close.
+def test__handle_conn_uses_default_client_ip_when_peer_not_tuple() -> None:
+    """Brief: _handle_conn falls back to 0.0.0.0 when peername is not a tuple.
 
     Inputs:
-      - None.
+      - A fake writer whose get_extra_info("peername") returns a non-tuple.
 
     Outputs:
-      - None; asserts correct return values.
+      - None; the resolver receives client_ip 0.0.0.0.
     """
 
-    class _Sock:
-        def __init__(self, chunks):
-            self._chunks = list(chunks)
+    from dnslib import DNSRecord
 
-        def recv(self, n: int) -> bytes:
-            if self._chunks:
-                return self._chunks.pop(0)
+    class _Reader:
+        def __init__(self, chunks: list[bytes]) -> None:
+            self._buffer = b"".join(chunks)
+
+        async def read(self, n: int) -> bytes:
+            if self._buffer:
+                out, self._buffer = self._buffer[:n], self._buffer[n:]
+                return out
             return b""
 
-    # Successful read of exact length
-    s_ok = _Sock([b"ab", b"c"])
-    data = tcp_server_mod._recv_exact(s_ok, 3)
-    assert data == b"abc"
+    class _Writer:
+        def __init__(self) -> None:
+            self.transport = type(
+                "T", (), {"set_write_buffer_limits": lambda self, n: None}
+            )()
+            self.written: list[bytes] = []
+            self.closed = False
 
-    # Early close: first recv returns EOF -> None from helper
-    s_eof = _Sock([])
-    assert tcp_server_mod._recv_exact(s_eof, 1) is None
+        def get_extra_info(self, key: str):
+            if key == "peername":
+                return "not-a-tuple"
+            return None
 
+        def write(self, data: bytes) -> None:
+            self.written.append(data)
 
-def test__tcphandler_handle_happy_path_and_short_header(monkeypatch) -> None:
-    # Ensure class-level handler knobs are defaults (other tests may mutate them).
-    tcp_server_mod._TCPHandler.idle_timeout_seconds = 15.0
-    tcp_server_mod._TCPHandler.max_queries_per_connection = 100
-    tcp_server_mod._TCPHandler.conn_limiter = None
-    """Brief: _TCPHandler.handle processes one frame then exits on short header.
+        async def drain(self) -> None:
+            return None
 
-    Inputs:
-      - monkeypatch: used to stub _recv_exact.
+        def close(self) -> None:
+            self.closed = True
 
-    Outputs:
-      - None; asserts resolver is called and response is framed.
-    """
+        async def wait_closed(self) -> None:
+            return None
 
-    class _Sock:
-        def __init__(self):
-            self.timeout = None
-            self.sent = []
+    wire = DNSRecord.question("example.com").pack()
+    frame = len(wire).to_bytes(2, "big") + wire
 
-        def settimeout(self, t: float) -> None:
-            self.timeout = t
+    seen: dict[str, object] = {"ip": None, "n": 0}
 
-        def sendall(self, data: bytes) -> None:
-            self.sent.append(data)
-
-    sock = _Sock()
-    calls = {"lens": []}
-
-    def fake_recv_exact(s, length):
-        calls["lens"].append(length)
-        if len(calls["lens"]) == 1:
-            # First call: header for 4-byte body
-            return (4).to_bytes(2, "big")
-        if len(calls["lens"]) == 2:
-            # Second call: body
-            return b"data"
-        # Third header is empty -> len != 2, loop exits
+    def resolver(q: bytes, ip: str) -> bytes:
+        seen["ip"] = ip
+        seen["n"] += 1
+        # Explicit drop: the handler breaks without writing a response.
         return b""
 
-    monkeypatch.setattr(tcp_server_mod, "_recv_exact", fake_recv_exact)
+    async def run() -> None:
+        await tcp_server_mod._handle_conn(
+            reader=_Reader([frame]),
+            writer=_Writer(),
+            resolver=resolver,
+            idle_timeout=1.0,
+        )
 
-    seen = {"calls": []}
+    asyncio.run(run())
 
-    def resolver(q: bytes, ip: str) -> bytes:
-        seen["calls"].append((q, ip))
-        return q.upper()
-
-    tcp_server_mod._TCPHandler.resolver = staticmethod(resolver)  # type: ignore[assignment]
-
-    # BaseRequestHandler.__init__ will invoke handle() immediately
-    tcp_server_mod._TCPHandler(sock, ("1.2.3.4", 5353), None)
-
-    assert sock.timeout == 15
-    assert seen["calls"] == [(b"data", "1.2.3.4")]
-    # One framed response written back
-    assert sock.sent == [len(b"DATA").to_bytes(2, "big") + b"DATA"]
+    assert seen["ip"] == "0.0.0.0"
+    assert seen["n"] == 1
 
 
-def test__tcphandler_uses_default_client_ip_when_not_tuple(monkeypatch) -> None:
-    """Brief: _TCPHandler falls back to 0.0.0.0 when client_address is not a tuple.
+
+def test__handle_conn_streams_axfr(monkeypatch) -> None:
+    """Brief: _handle_conn streams AXFR responses using iter_axfr_messages.
 
     Inputs:
-      - monkeypatch: used to stub _recv_exact.
+      - monkeypatch: stubs _read_exact, iter_axfr_messages and write_framed.
 
     Outputs:
-      - None; asserts resolver sees 0.0.0.0 as client_ip.
+      - None; asserts that two frames are written for the AXFR response.
     """
 
-    class _Sock:
-        def __init__(self):
-            self.timeout = None
-
-        def settimeout(self, t: float) -> None:
-            self.timeout = t
-
-        def sendall(self, data: bytes) -> None:
-            # Not needed for this test
-            pass
-
-    sock = _Sock()
-    calls = {"lens": []}
-
-    def fake_recv_exact(s, length):
-        calls["lens"].append(length)
-        if len(calls["lens"]) == 1:
-            return (1).to_bytes(2, "big")
-        if len(calls["lens"]) == 2:
-            return b"x"
-        return b""
-
-    monkeypatch.setattr(tcp_server_mod, "_recv_exact", fake_recv_exact)
-
-    seen = {"ips": []}
-
-    def resolver(q: bytes, ip: str) -> bytes:
-        seen["ips"].append(ip)
-        return q
-
-    tcp_server_mod._TCPHandler.resolver = staticmethod(resolver)  # type: ignore[assignment]
-
-    # Pass a non-tuple client_address to trigger 0.0.0.0 branch
-    tcp_server_mod._TCPHandler(sock, "not-a-tuple", None)
-
-    assert seen["ips"] == ["0.0.0.0"]
-
-
-def test_serve_tcp_threaded_binds_handler_and_closes(monkeypatch) -> None:
-    """Brief: serve_tcp_threaded binds _TCPHandler and closes server on error.
-
-    Inputs:
-      - monkeypatch: patches ThreadingTCPServer.
-
-    Outputs:
-      - None; asserts server lifecycle and resolver wiring.
-    """
-
-    created = {}
-    calls = {"serve": 0, "close": 0}
-
-    class DummyServer:
-        def __init__(self, addr, handler_cls):
-            created["addr"] = addr
-            created["handler_cls"] = handler_cls
-            created["server"] = self
-            self.daemon_threads = False
-
-        def serve_forever(self) -> None:
-            calls["serve"] += 1
-            raise RuntimeError("stop")
-
-        def server_close(self) -> None:
-            calls["close"] += 1
-
-    monkeypatch.setattr(tcp_server_mod.socketserver, "ThreadingTCPServer", DummyServer)
-
-    def resolver(q: bytes, ip: str) -> bytes:
-        return b"resp"
-
-    with pytest.raises(RuntimeError):
-        serve_tcp_threaded("127.0.0.1", 5300, resolver)
-
-    assert created["addr"] == ("127.0.0.1", 5300)
-    assert created["handler_cls"] is tcp_server_mod._TCPHandler
-    assert calls["serve"] == 1
-    assert calls["close"] == 1
-    # Handler resolver should be wired to provided resolver
-    assert created["handler_cls"].resolver(b"q", "1.2.3.4") == b"resp"
-    assert created["server"].daemon_threads is True
-
-
-def test__tcphandler_streams_axfr(monkeypatch) -> None:
-    """Brief: _TCPHandler.handle streams AXFR responses using iter_axfr_messages.
-
-    Inputs:
-      - monkeypatch: pytest fixture.
-
-    Outputs:
-      - None; asserts that multiple frames are written for AXFR.
-    """
-
-    class _Sock:
-        def __init__(self):
-            self.timeout = None
-            self.sent = []
-
-        def settimeout(self, t: float) -> None:
-            self.timeout = t
-
-        def sendall(self, data: bytes) -> None:
-            self.sent.append(data)
-
-    # Build a minimal AXFR query.
     from dnslib import DNSRecord
 
     q = DNSRecord.question("example.com.", qtype="AXFR")
@@ -761,7 +603,7 @@ def test__tcphandler_streams_axfr(monkeypatch) -> None:
 
     calls = {"n": 0, "iter": 0}
 
-    def fake_recv_exact(sock, n):  # noqa: ARG001
+    async def fake_read_exact(reader, n: int) -> bytes:
         calls["n"] += 1
         if calls["n"] == 1:
             return frame[:2]
@@ -769,27 +611,70 @@ def test__tcphandler_streams_axfr(monkeypatch) -> None:
             return frame[2:]
         return b""
 
-    monkeypatch.setattr(tcp_server_mod, "_recv_exact", fake_recv_exact)
+    monkeypatch.setattr(tcp_server_mod, "_read_exact", fake_read_exact)
 
     # Fake iter_axfr_messages to emit two messages without relying on dnslib RR/A.
-    def fake_iter_axfr_messages(req):  # noqa: D401,ARG001
+    def fake_iter_axfr_messages(req, *args):  # noqa: D401,ARG001,ARG002
         """Inputs: req. Outputs: two AXFR response wires."""
 
         calls["iter"] += 1
-        # Content does not matter for _TCPHandler; any non-empty wire is fine.
+        # Content does not matter for _handle_conn; any non-empty wire is fine.
         return [b"\x00" * 12, b"\x01" * 12]
 
     import foghorn.plugins.resolve.zone_records as zr_mod
 
     monkeypatch.setattr(zr_mod, "iter_axfr_messages", fake_iter_axfr_messages)
 
-    sock = _Sock()
-    tcp_server_mod._TCPHandler(sock, ("1.2.3.4", 5353), None)
+    written: list[bytes] = []
+
+    async def fake_write_framed(writer, wire, **kwargs) -> bool:  # noqa: ARG001
+        written.append(wire)
+        return True
+
+    monkeypatch.setattr(tcp_server_mod, "write_framed", fake_write_framed)
+
+    class _Reader:
+        async def read(self, n: int) -> bytes:  # pragma: no cover - _read_exact stubbed
+            return b""
+
+    class _Writer:
+        def __init__(self) -> None:
+            self.transport = type(
+                "T", (), {"set_write_buffer_limits": lambda self, n: None}
+            )()
+            self.closed = False
+
+        def get_extra_info(self, key: str):
+            if key == "peername":
+                return ("1.2.3.4", 5353)
+            return None
+
+        def write(self, data: bytes) -> None:
+            return None
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+        async def wait_closed(self) -> None:
+            return None
+
+    async def run() -> None:
+        await tcp_server_mod._handle_conn(
+            reader=_Reader(),
+            writer=_Writer(),
+            resolver=lambda q, ip: q,
+            idle_timeout=1.0,
+        )
+
+    asyncio.run(run())
 
     # AXFR helper should have been invoked once.
     assert calls["iter"] == 1
 
-    # Two length-prefixed frames should have been sent.
-    assert len(sock.sent) == 2
-    for payload in sock.sent:
+    # Two length-prefixed frames should have been written.
+    assert len(written) == 2
+    for payload in written:
         assert len(payload) >= 4

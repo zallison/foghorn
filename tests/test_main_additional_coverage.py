@@ -25,6 +25,29 @@ from foghorn.plugins.cache.none import NullCache
 from foghorn.plugins.resolve.base import BasePlugin
 
 
+class _DummyAliveThread:
+    """Thread stub that reports alive so the keepalive loop keeps running."""
+
+    def start(self) -> None:
+        return None
+
+    def is_alive(self) -> bool:
+        return True
+
+    def join(self, timeout: float | None = None) -> None:
+        return None
+
+
+class _DummyUdpHandle:
+    """Handle stub returned in place of start_udp_asyncio_threaded."""
+
+    def __init__(self) -> None:
+        self.thread = _DummyAliveThread()
+
+    def stop(self) -> None:
+        return None
+
+
 def test_normalize_upstream_config_missing_host_and_optional_fields():
     """Brief: normalize_upstream_config enforces host and preserves optional fields.
 
@@ -505,15 +528,11 @@ def test_main_returns_one_when_run_setup_plugins_fails(monkeypatch, caplog):
         "plugins: []\n"
     )
 
-    import socketserver
 
-    def forbidden_udp_server(*_a: Any, **_kw: Any) -> None:  # pragma: no cover
-        raise AssertionError("ThreadingUDPServer should not be constructed when setup fails")
 
     def boom_run_setup(_plugins: list[Any], **_kwargs: Any) -> None:
         raise RuntimeError("setup failed")
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", forbidden_udp_server)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod, "run_setup_plugins", boom_run_setup)
 
@@ -950,8 +969,6 @@ def test_sigusr1_skip_reset_and_coalescing(monkeypatch, caplog):
         the handler returns early.
     """
 
-    import socketserver
-    import threading
     import time
 
     yaml_data = (
@@ -964,7 +981,6 @@ def test_sigusr1_skip_reset_and_coalescing(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -975,20 +991,6 @@ def test_sigusr1_skip_reset_and_coalescing(monkeypatch, caplog):
         "  enabled: true\n"
         "  sigusr2_resets_stats: false\n"
     )
-
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
 
     # First run: invoke SIGUSR1 once and ensure the reset-skipped log is emitted.
     handler_info = _capture_sig_handlers()
@@ -1010,7 +1012,7 @@ def test_sigusr1_skip_reset_and_coalescing(monkeypatch, caplog):
         # Second sleep: exit after keepalive loop had a chance to process.
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
     monkeypatch.setattr(
@@ -1049,7 +1051,7 @@ def test_sigusr1_skip_reset_and_coalescing(monkeypatch, caplog):
         handler(None, None)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
     monkeypatch.setattr(
@@ -1074,8 +1076,6 @@ def test_sigusr1_registration_failure_logs_warning(monkeypatch, caplog):
       - None: asserts warning log is emitted and main() still returns cleanly.
     """
 
-    import socketserver
-    import threading
     import time
 
     yaml_data = (
@@ -1088,7 +1088,6 @@ def test_sigusr1_registration_failure_logs_warning(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1097,25 +1096,11 @@ def test_sigusr1_registration_failure_logs_warning(monkeypatch, caplog):
         "      port: 53\n"
     )
 
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
-
     def fake_signal(sig, handler):
         if sig == _signal.SIGUSR1:
             raise RuntimeError("no SIGUSR1")
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt))
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -1142,8 +1127,6 @@ def test_sigusr2_error_paths_more(monkeypatch, caplog):
         Event is set, the handler exits early.
     """
 
-    import socketserver
-    import threading
     import time
 
     yaml_data = (
@@ -1156,7 +1139,6 @@ def test_sigusr2_error_paths_more(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1167,20 +1149,6 @@ def test_sigusr2_error_paths_more(monkeypatch, caplog):
         "  enabled: true\n"
         "  sigusr2_resets_stats: true\n"
     )
-
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
 
     handler_info = _capture_sig_handlers()
     captured = handler_info["captured"]
@@ -1238,7 +1206,7 @@ def test_sigusr2_error_paths_more(monkeypatch, caplog):
         handler(None, None)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(DummyPlugin, "post_setup", lambda self: None, raising=False)
     monkeypatch.setattr(main_mod, "StatsCollector", lambda **kw: ErrorCollector())
@@ -1271,8 +1239,6 @@ def test_sigusr2_logs_no_collector_active(monkeypatch, caplog):
       - None: asserts informational log about skipping reset when no collector exists.
     """
 
-    import socketserver
-    import threading
     import time
 
     yaml_data = (
@@ -1285,7 +1251,6 @@ def test_sigusr2_logs_no_collector_active(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1296,20 +1261,6 @@ def test_sigusr2_logs_no_collector_active(monkeypatch, caplog):
         "  enabled: true\n"
         "  sigusr2_resets_stats: true\n"
     )
-
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
 
     handler_info = _capture_sig_handlers()
     captured = handler_info["captured"]
@@ -1330,7 +1281,7 @@ def test_sigusr2_logs_no_collector_active(monkeypatch, caplog):
 
     # StatsCollector returns None so the SIGUSR2 handler sees no active collector.
     monkeypatch.setattr(main_mod, "StatsCollector", lambda **kw: None)
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -1359,8 +1310,6 @@ def test_sigusr2_registration_failure_logs_warning(monkeypatch, caplog):
       - None: asserts warning log is emitted and main() still returns cleanly.
     """
 
-    import socketserver
-    import threading
     import time
 
     yaml_data = (
@@ -1373,7 +1322,6 @@ def test_sigusr2_registration_failure_logs_warning(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1382,25 +1330,11 @@ def test_sigusr2_registration_failure_logs_warning(monkeypatch, caplog):
         "      port: 53\n"
     )
 
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
-
     def fake_signal(sig, handler):
         if sig == _signal.SIGUSR2:
             raise RuntimeError("no SIGUSR2")
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt))
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -1438,7 +1372,6 @@ def test_sighup_with_udp_enabled_exits_cleanly(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1455,23 +1388,7 @@ def test_sighup_with_udp_enabled_exits_cleanly(monkeypatch, caplog):
         if sig == _signal.SIGHUP:
             captured["sighup"] = handler
 
-    import socketserver
-    import threading
     import time
-
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
 
     def _sleep_once(_seconds: float) -> None:
         handler = captured.get("sighup")
@@ -1479,7 +1396,7 @@ def test_sighup_with_udp_enabled_exits_cleanly(monkeypatch, caplog):
         handler(None, None)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -1543,15 +1460,16 @@ def test_start_without_udp_uses_keepalive_loop(monkeypatch, caplog):
     assert any("Starting Foghorn without UDP listener" in r.message for r in caplog.records)
 
 
-def test_tcp_permission_error_falls_back_to_threaded(monkeypatch, caplog):
-    """Brief: TCP listener falls back to serve_tcp_threaded when asyncio loop creation fails.
+def test_tcp_permission_error_refuses_start_without_asyncio(monkeypatch, caplog):
+    """Brief: TCP listener refuses to start when asyncio loop creation fails.
 
     Inputs:
-      - monkeypatch/caplog fixtures; asyncio.new_event_loop raises PermissionError and
-        threading.Thread is replaced so runner executes synchronously.
+      - monkeypatch/caplog fixtures; listen.tcp.enabled is true, asyncio.new_event_loop
+        raises PermissionError, and threading.Thread runs runner synchronously.
 
     Outputs:
-      - None: asserts serve_tcp_threaded is invoked.
+      - None: asserts error log is emitted for the TCP listener and startup exits
+        non-zero (no threaded fallback exists anymore).
     """
 
     yaml_data = (
@@ -1577,18 +1495,6 @@ def test_tcp_permission_error_falls_back_to_threaded(monkeypatch, caplog):
         "      port: 53\n"
     )
 
-    class DummyServer:
-        def __init__(self, *a: Any, **kw: Any) -> None:
-            pass
-
-        def serve_forever(self) -> None:
-            raise KeyboardInterrupt
-
-    called = {"threaded": 0}
-
-    def fake_serve_tcp_threaded(*a: Any, **kw: Any) -> None:
-        called["threaded"] += 1
-
     def fake_new_event_loop():
         raise PermissionError("blocked")
 
@@ -1612,20 +1518,21 @@ def test_tcp_permission_error_falls_back_to_threaded(monkeypatch, caplog):
     monkeypatch.setattr(
         main_mod, "start_webserver", lambda *a, **k: SimpleNamespace(stop=lambda: None)
     )
-    # Patch the underlying tcp_server module so that when main() imports
-    # serve_tcp_threaded, it receives our stub.
-    monkeypatch.setattr("foghorn.servers.tcp_server.serve_tcp_threaded", fake_serve_tcp_threaded)
-    # Patch asyncio's global new_event_loop so that the instance imported in
-    # foghorn.main sees the PermissionError.
+    # Patch asyncio's global new_event_loop so the listener runner sees the
+    # PermissionError when it creates its loop.
     monkeypatch.setattr(_asyncio, "new_event_loop", fake_new_event_loop)
     monkeypatch.setattr(main_mod.threading, "Thread", DummyThread)
 
     with patch("builtins.open", mock_open(read_data=yaml_data)):
-        with caplog.at_level(logging.INFO, logger="foghorn.main"):
+        with caplog.at_level(logging.ERROR, logger="foghorn.main"):
             rc = main_mod.main(["--config", "cfg.yaml"])
 
-    assert rc == 0
-    assert called["threaded"] >= 1
+    assert rc == 1
+    assert any(
+        "Asyncio loop creation failed with PermissionError for foghorn-tcp"
+        in r.message
+        for r in caplog.records
+    )
 
 
 def test_dot_permission_error_logs_without_fallback(monkeypatch, caplog):
@@ -2054,7 +1961,6 @@ def test_webserver_stop_called_on_shutdown(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -2063,23 +1969,7 @@ def test_webserver_stop_called_on_shutdown(monkeypatch, caplog):
         "      port: 53\n"
     )
 
-    import socketserver
-    import threading
     import time
-
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
 
     class DummyWebHandle:
         def __init__(self) -> None:
@@ -2093,7 +1983,7 @@ def test_webserver_stop_called_on_shutdown(monkeypatch, caplog):
     def fake_start_webserver(*a: Any, **k: Any) -> DummyWebHandle:
         return handle
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt))
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod, "start_webserver", fake_start_webserver)
@@ -2173,7 +2063,6 @@ def test_main_sigusr_dispatch_uses_unified_hook(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -2201,23 +2090,7 @@ def test_main_sigusr_dispatch_uses_unified_hook(monkeypatch, caplog):
         elif sig == _signal.SIGUSR2:
             captured["sigusr2"] = handler
 
-    import socketserver
-    import threading
     import time
-
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
 
     called = {"sent": False}
 
@@ -2233,7 +2106,7 @@ def test_main_sigusr_dispatch_uses_unified_hook(monkeypatch, caplog):
             return
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -2291,7 +2164,6 @@ def test_sigterm_sigint_hard_kill_timer_and_early_return(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -2327,23 +2199,7 @@ def test_sigterm_sigint_hard_kill_timer_and_early_return(monkeypatch, caplog):
             # Do not invoke the callback automatically; tests call it explicitly.
             return None
 
-    import socketserver
-    import threading
     import time
-
-    class DummyUDPServer:
-        def __init__(self, *_a: Any, **_kw: Any) -> None:
-            self.daemon_threads = False
-            self._stop = threading.Event()
-
-        def serve_forever(self) -> None:
-            self._stop.wait()
-
-        def shutdown(self) -> None:
-            self._stop.set()
-
-        def server_close(self) -> None:
-            return None
 
     kills: dict[str, Any] = {"calls": []}
     exits: dict[str, Any] = {"code": None}
@@ -2374,7 +2230,7 @@ def test_sigterm_sigint_hard_kill_timer_and_early_return(monkeypatch, caplog):
 
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -2404,14 +2260,15 @@ def test_sigterm_sigint_hard_kill_timer_and_early_return(monkeypatch, caplog):
     force_exit()
 
 
-def test_udp_teardown_logs_shutdown_close_and_join_errors(monkeypatch, caplog):
-    """Brief: main() logs errors when UDP server shutdown/close/join raise during teardown.
+def test_udp_teardown_logs_stop_and_join_errors(monkeypatch, caplog):
+    """Brief: main() logs errors when the asyncio UDP handle stop/thread join raise.
 
     Inputs:
-      - monkeypatch/caplog fixtures; socketserver.ThreadingUDPServer and threading.Thread patched.
+      - monkeypatch/caplog fixtures; start_udp_asyncio_threaded patched to return a
+        handle whose stop() raises and whose thread join() raises.
 
     Outputs:
-      - None: asserts that shutdown, close, and join error messages are logged.
+      - None: asserts that the stop and join error messages are logged.
     """
 
     yaml_data = (
@@ -2424,7 +2281,6 @@ def test_udp_teardown_logs_shutdown_close_and_join_errors(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -2432,18 +2288,6 @@ def test_udp_teardown_logs_shutdown_close_and_join_errors(monkeypatch, caplog):
         "    - host: 1.1.1.1\n"
         "      port: 53\n"
     )
-
-    import socketserver
-
-    class DummyFailingUDPServer:
-        def serve_forever(self) -> None:
-            return None
-
-        def shutdown(self) -> None:
-            raise RuntimeError("shutdown-fail")
-
-        def server_close(self) -> None:
-            raise RuntimeError("close-fail")
 
     class DummyThread:
         def __init__(self, target=None, name=None, daemon=None) -> None:
@@ -2463,13 +2307,21 @@ def test_udp_teardown_logs_shutdown_close_and_join_errors(monkeypatch, caplog):
         def join(self, timeout: float | None = None) -> None:
             raise RuntimeError("join-fail")
 
+    class DummyHandle:
+        def __init__(self) -> None:
+            self.thread = DummyThread()
+
+        def stop(self) -> None:
+            raise RuntimeError("stop-fail")
+
+    from foghorn.servers import udp_asyncio_server as udp_mod
+
     monkeypatch.setattr(
-        socketserver,
-        "ThreadingUDPServer",
-        lambda *_a, **_kw: DummyFailingUDPServer(),
+        udp_mod,
+        "start_udp_asyncio_threaded",
+        lambda *_a, **_kw: DummyHandle(),
     )
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
-    monkeypatch.setattr(main_mod.threading, "Thread", DummyThread)
     monkeypatch.setattr(
         main_mod,
         "start_webserver",
@@ -2482,83 +2334,5 @@ def test_udp_teardown_logs_shutdown_close_and_join_errors(monkeypatch, caplog):
 
     assert rc == 0
     messages = [r.message for r in caplog.records]
-    assert any("Error while shutting down UDP server" in m for m in messages)
-    assert any("Error while closing UDP server socket" in m for m in messages)
+    assert any("Unexpected error while stopping asyncio UDP listener" in m for m in messages)
     assert any("Error while waiting for UDP server thread to exit" in m for m in messages)
-
-
-def test_udp_teardown_outer_exception_logs_unexpected_error(monkeypatch, caplog):
-    """Brief: main() logs an unexpected error when UDP server teardown handler raises.
-
-    Inputs:
-      - monkeypatch/caplog fixtures; socketserver.ThreadingUDPServer patched to return a stub
-        whose stop() raises.
-
-    Outputs:
-      - None: asserts outer teardown except block logs the unexpected error message.
-    """
-
-    yaml_data = (
-        "server:\n"
-        "  listen:\n"
-        "    udp:\n"
-        "      enabled: true\n"
-        "      host: 127.0.0.1\n"
-        "      port: 5354\n"
-        "  resolver:\n"
-        "    mode: forward\n"
-        "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
-        "upstreams:\n"
-        "  strategy: failover\n"
-        "  max_concurrent: 1\n"
-        "  endpoints:\n"
-        "    - host: 1.1.1.1\n"
-        "      port: 53\n"
-    )
-
-    import socketserver
-
-    class DummyBrokenUDPServer:
-        def serve_forever(self) -> None:
-            return None
-
-        def stop(self) -> None:
-            raise RuntimeError("broken-server-attr")
-
-    class DummyThread:
-        def __init__(self, target=None, name=None, daemon=None) -> None:
-            """Thread stub that keeps UDP thread inactive for shutdown tests."""
-
-            self._target = target
-            self.name = name
-            self.daemon = daemon
-
-        def start(self) -> None:
-            return None
-
-        def is_alive(self) -> bool:
-            return False
-
-        def join(self, timeout: float | None = None) -> None:
-            return None
-
-    monkeypatch.setattr(
-        socketserver,
-        "ThreadingUDPServer",
-        lambda *_a, **_kw: DummyBrokenUDPServer(),
-    )
-    monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
-    monkeypatch.setattr(main_mod.threading, "Thread", DummyThread)
-    monkeypatch.setattr(
-        main_mod,
-        "start_webserver",
-        lambda *a, **k: SimpleNamespace(stop=lambda: None),
-    )
-
-    with patch("builtins.open", mock_open(read_data=yaml_data)):
-        with caplog.at_level(logging.ERROR, logger="foghorn.main"):
-            rc = main_mod.main(["--config", "teardown_outer.yaml"])
-
-    assert rc == 0
-    assert any("Unexpected error during UDP server teardown" in r.message for r in caplog.records)

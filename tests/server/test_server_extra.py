@@ -13,34 +13,7 @@ from dnslib import QTYPE, RCODE, RR, A, DNSRecord
 import foghorn.servers.server as srv
 from foghorn.plugins.cache.in_memory_ttl import InMemoryTTLCache
 from foghorn.plugins.resolve import base as plugin_base
-from foghorn.servers.udp_server import DNSUDPHandler, _set_response_id
-
-
-def _mk_handler(query_wire: bytes, client_ip: str = "127.0.0.1"):
-    """
-    Brief: Build a DNSUDPHandler instance with a fake socket.
-
-    Inputs:
-      - query_wire (bytes): packed DNS query
-      - client_ip (str): client address
-    Outputs:
-      - (handler, sock): a tuple with configured handler and fake sock that records sendto calls
-    """
-    h = DNSUDPHandler.__new__(DNSUDPHandler)
-
-    class _Sock:
-        def __init__(self):
-            self.sent = []
-
-        def sendto(self, data, addr):
-            self.sent.append((data, addr))
-
-    sock = _Sock()
-    h.request = (query_wire, sock)
-    h.client_address = (client_ip, 55335)
-    # Reset cache by swapping the instance.
-    plugin_base.DNS_CACHE = InMemoryTTLCache()
-    return h, sock
+from foghorn.servers.udp_server import _set_response_id
 
 
 def test__set_response_id_overwrites_first_two_bytes():
@@ -61,12 +34,13 @@ def test__set_response_id_overwrites_first_two_bytes():
 
 def test__ensure_edns_does_not_crash_in_all_modes(monkeypatch, set_runtime_snapshot):
     """
-    Brief: handle() should tolerate EDNS adjustments across modes without crashing.
+    Brief: resolve_query_bytes should tolerate EDNS adjustments across modes
+    without crashing.
 
     Inputs:
       - monkeypatch: pytest fixture
     Outputs:
-      - None; asserts a response is sent for each dnssec_mode
+      - None; asserts a response is returned for each dnssec_mode
     """
     q = DNSRecord.question("example.com", "A")
 
@@ -94,29 +68,9 @@ def test__ensure_edns_does_not_crash_in_all_modes(monkeypatch, set_runtime_snaps
             resolver_mode="forward",
             forward_local=False,
         )
-        h, sock = _mk_handler(q.pack())
-        h.handle()
-        assert len(sock.sent) >= 1
-
-
-def test__ensure_edns_sets_do_bit_for_validate_mode():
-    """Brief: EDNS flags helper sets DO only for passthrough/validate modes.
-
-    Inputs:
-      - None
-
-    Outputs:
-      - None; asserts DO bit mapping for dnssec_mode values.
-    """
-    from foghorn.servers.udp_server import _edns_flags_for_mode
-
-    flags_ignore = _edns_flags_for_mode("ignore")
-    flags_passthrough = _edns_flags_for_mode("passthrough")
-    flags_validate = _edns_flags_for_mode("validate")
-
-    assert flags_ignore & 0x8000 == 0
-    assert flags_passthrough & 0x8000 == 0x8000
-    assert flags_validate & 0x8000 == 0x8000
+        plugin_base.DNS_CACHE = InMemoryTTLCache()
+        out = srv.resolve_query_bytes(q.pack(), "127.0.0.1")
+        assert out
 
 
 def test_resolve_query_bytes_cache_store_variants(monkeypatch, set_runtime_snapshot):
@@ -184,37 +138,6 @@ def test_resolve_query_bytes_cache_store_variants(monkeypatch, set_runtime_snaps
     # 3) SERVFAIL response is not cached
     srv.resolve_query_bytes(q_sf.pack(), "127.0.0.1")
     assert plugin_base.DNS_CACHE.get((name_sf, QTYPE.A)) is None
-
-
-def test__apply_pre_plugins_override_short_circuits(set_runtime_snapshot):
-    """
-    Brief: pre plugin override should send response and return.
-
-    Inputs:
-      - None
-    Outputs:
-      - None; asserts the overridden response is sent and not forwarded
-    """
-    q = DNSRecord.question("pre.example", "A")
-    h, sock = _mk_handler(q.pack())
-
-    class _PreOverride:
-        pre_priority = 1
-
-        def pre_resolve(self, qname, qtype, data, ctx):
-            rep = DNSRecord.parse(data).reply()
-            rep.header.rcode = RCODE.NXDOMAIN
-            return plugin_base.PluginDecision(action="override", response=rep.pack())
-
-        def post_resolve(self, qname, qtype, data, ctx):
-            return None
-
-    set_runtime_snapshot(plugins=[_PreOverride()], upstream_addrs=[])
-
-    h.handle()
-    assert len(sock.sent) >= 1
-    last = DNSRecord.parse(sock.sent[-1][0])
-    assert last.header.rcode == RCODE.NXDOMAIN
 
 
 def test_pre_override_sets_ad_for_secure_dnssec_status(monkeypatch, set_runtime_snapshot):
@@ -345,14 +268,14 @@ def test_forward_path_clears_ad_for_unsigned_dnssec_status(monkeypatch, set_runt
     assert resp.header.ad == 0
 
 
-def test__apply_post_plugins_override_path(monkeypatch, set_runtime_snapshot):
+def test_post_plugins_override_path(monkeypatch, set_runtime_snapshot):
     """
     Brief: post plugin override path should replace reply.
 
     Inputs:
       - monkeypatch: pytest fixture
     Outputs:
-      - None; asserts overridden wire is sent
+      - None; asserts the overridden wire is returned
     """
     q = DNSRecord.question("post.example", "A")
     ok = q.reply().pack()
@@ -388,9 +311,8 @@ def test__apply_post_plugins_override_path(monkeypatch, set_runtime_snapshot):
         forward_local=False,
     )
 
-    h, sock = _mk_handler(q.pack())
-    h.handle()
-    last = DNSRecord.parse(sock.sent[-1][0])
+    out = srv.resolve_query_bytes(q.pack(), "127.0.0.1")
+    last = DNSRecord.parse(out)
     assert last.header.rcode == RCODE.NXDOMAIN
 
 

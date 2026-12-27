@@ -159,14 +159,14 @@ def test_load_plugins_skips_missing_module():
 
 def test_main_starts_server_and_handles_keyboardinterrupt(monkeypatch):
     """
-    Brief: main() loads YAML, configures DNSServer, and exits on KeyboardInterrupt.
+    Brief: main() loads YAML, starts the asyncio UDP listener, and exits on KeyboardInterrupt.
 
     Inputs:
       - argv: --config file path
-      - monkeypatch: patch DNSServer and init_logging
+      - monkeypatch: patch start_udp_asyncio_threaded and init_logging
 
     Outputs:
-      - None: Asserts return code 0 and DNSServer called with expected args
+      - None: Asserts return code 0 and the UDP listener received the configured host/port
     """
     yaml_data = (
         "server:\n"
@@ -178,7 +178,6 @@ def test_main_starts_server_and_handles_keyboardinterrupt(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 777\n"
-        "    use_asyncio: false\n"
         "  cache:\n"
         "    module: in_memory_ttl\n"
         "    config:\n"
@@ -192,27 +191,29 @@ def test_main_starts_server_and_handles_keyboardinterrupt(monkeypatch):
         "plugins: []\n"
     )
 
-    import socketserver
-    import threading
     import time
+
+    from foghorn.servers import udp_asyncio_server as udp_asyncio_mod
 
     called = {}
 
-    class DummyUDPServer:
-        def __init__(self, addr, handler_cls):
-            called["udp_addr"] = addr
-            called["handler_cls"] = handler_cls
-            self.daemon_threads = False
-            self._stop = threading.Event()
+    class DummyThread:
+        def is_alive(self) -> bool:
+            return False
 
-        def serve_forever(self):
-            self._stop.wait()
+        def join(self, timeout=None):
+            return None
 
-        def shutdown(self):
-            self._stop.set()
+    class DummyHandle:
+        def __init__(self) -> None:
+            self.thread = DummyThread()
 
-        def server_close(self):
-            called["server_close"] = True
+        def stop(self) -> None:
+            return None
+
+    def fake_start(host, port, resolver, **kw):
+        called["udp_addr"] = (host, port)
+        return DummyHandle()
 
     def dummy_init_logging(cfg):
         called["init_logging"] = cfg
@@ -220,7 +221,7 @@ def test_main_starts_server_and_handles_keyboardinterrupt(monkeypatch):
     def _raise_keyboardinterrupt(_seconds: float) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
+    monkeypatch.setattr(udp_asyncio_mod, "start_udp_asyncio_threaded", fake_start)
     monkeypatch.setattr(time, "sleep", _raise_keyboardinterrupt)
     monkeypatch.setattr(main_mod, "init_logging", dummy_init_logging)
 
@@ -247,10 +248,10 @@ def test_normalize_upstream_config_rejects_non_mapping_entries():
 
 def test_main_returns_one_on_exception_alt(monkeypatch):
     """
-    Brief: main() returns 1 on unexpected exception from server.
+    Brief: main() returns 1 when the asyncio UDP listener fails to start.
 
     Inputs:
-      - monkeypatch: patch DNSServer.serve_forever to raise ValueError
+      - monkeypatch: patch start_udp_asyncio_threaded to raise ValueError
 
     Outputs:
       - None: Asserts return code 1
@@ -265,7 +266,6 @@ def test_main_returns_one_on_exception_alt(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -274,24 +274,12 @@ def test_main_returns_one_on_exception_alt(monkeypatch):
         "      port: 53\n"
     )
 
-    import socketserver
-    import time
+    from foghorn.servers import udp_asyncio_server as udp_asyncio_mod
 
-    class DummyUDPServer:
-        def __init__(self, *_a, **_kw):
-            self.daemon_threads = False
+    def boom_start(*_a, **_kw):
+        raise ValueError("boom2")
 
-        def serve_forever(self):
-            raise ValueError("boom2")
-
-        def shutdown(self):
-            return None
-
-        def server_close(self):
-            return None
-
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
-    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    monkeypatch.setattr(udp_asyncio_mod, "start_udp_asyncio_threaded", boom_start)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
 
     with patch("builtins.open", mock_open(read_data=yaml_data)):

@@ -141,9 +141,6 @@ class ListenerUdp(StrictModel):
     enabled: bool | None = None
     host: str | None = None
     port: PortInt | None = None
-    use_asyncio: bool = Field(default=True)
-    allow_threaded_fallback: bool = Field(default=False)
-    exit_on_asyncio_failure: bool = Field(default=False)
     max_inflight: int = Field(default=1024, ge=1)
     max_inflight_per_ip: int = Field(default=64, ge=1)
     max_query_bytes: BytesInt = Field(default=4096, ge=12)
@@ -233,7 +230,6 @@ class ListenerDoh(StrictModel):
             "Secrets ref for TLS private key: " "{id|backend: <backend-id>, key: <secret-key>}."
         ),
     )
-    allow_threaded_fallback: bool = Field(default=False)
     overload_response: OverloadResponse | None = None
 
 
@@ -353,7 +349,6 @@ class ServerResolverConfig(StrictModel):
         ),
     )
     per_try_timeout_ms: int = Field(default=2000, ge=0)
-    use_asyncio: bool = Field(default=True)
     search: ResolverSearchConfig | None = Field(
         default=None,
         description="Optional search-domain qualification for short names.",
@@ -366,13 +361,6 @@ class ServerLimitsConfig(StrictModel):
     resolver_executor_workers: int | None = Field(default=None, ge=1)
     bg_executor_workers: int | None = Field(default=4, ge=1)
     bg_executor_max_pending: int | None = Field(default=None, ge=1)
-    allow_unsafe_threaded_listeners: bool = Field(
-        default=False,
-        description=(
-            "When true, allow threaded UDP/TCP listeners on non-loopback binds "
-            "(DoS-exposed; asyncio is preferred)."
-        ),
-    )
 
 
 class ServerCacheConfig(StrictModel):
@@ -613,7 +601,6 @@ class ServerHttpConfig(StrictModel):
     )
     host: str = Field(default="127.0.0.1")
     port: PortInt = Field(default=5380)
-    allow_threaded_fallback: bool = Field(default=False)
     enable_tls: bool | str | None = Field(
         default=None,
         description=(

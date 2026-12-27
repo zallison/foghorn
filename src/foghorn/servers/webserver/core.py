@@ -133,7 +133,6 @@ from ...security_limits import (
     read_async_body_with_limit,
 )
 from ...stats import StatsCollector, StatsSnapshot, get_process_uptime_seconds
-from ..udp_server import DNSUDPHandler
 from .routes_core import (
     _register_admin_routes,
     _register_config_routes,
@@ -466,17 +465,10 @@ def create_app(
     return app
 
 
-# Import server management classes and functions from extracted modules
+# Import server management functions from extracted modules. The threaded
+# admin fallback (_AdminHTTPServer/_start_admin_server_threaded) has been
+# removed; only the uvicorn-based entry points remain.
 from .server_management import (
-    _AdminHTTPServer,
     _is_loopback_bind_host,
-    _start_admin_server_threaded,
     start_webserver,
 )
-from .threaded_handlers import _ThreadedAdminRequestHandler
-
-# The following classes and functions have been extracted to separate modules:
-# - _AdminHTTPServer: now in server_management.py
-# - _ThreadedAdminRequestHandler: now in threaded_handlers.py
-# - _start_admin_server_threaded: now in server_management.py
-# - start_webserver: now in server_management.py

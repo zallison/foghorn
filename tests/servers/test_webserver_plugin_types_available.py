@@ -51,7 +51,7 @@ def _cfg(*, auth: dict[str, Any] | None = None) -> dict[str, Any]:
     }
     if auth is not None:
         http["auth"] = auth
-    return {"server": {"http": http}, "foghorn": {"use_asyncio": False}}
+    return {"server": {"http": http}}
 
 
 def _client(*, auth: dict[str, Any] | None = None) -> TestClient:

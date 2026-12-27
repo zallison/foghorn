@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import foghorn.servers.webserver as web_mod
-from foghorn.servers.udp_server import DNSUDPHandler
 from foghorn.servers.webserver import RingBuffer, RuntimeState, create_app
 
 
@@ -362,12 +361,14 @@ def test_query_log_endpoints_disabled_when_no_store() -> None:
 
 def test_upstream_status_more_defensive_branches(
     monkeypatch: pytest.MonkeyPatch,
+    set_runtime_snapshot,
 ) -> None:
     """Brief: Exercise additional defensive branches in /api/v1/upstream_status.
 
     Inputs:
-      - App with upstreams configured as non-list and list containing invalid entries.
-      - Monkeypatched upstream_max_concurrent and health with bad values.
+      - App with upstreams configured as non-list.
+      - Runtime snapshot with invalid upstream entries, negative
+        upstream_max_concurrent, and health state with bad values.
 
     Outputs:
       - Endpoint returns a payload without raising.
@@ -375,15 +376,24 @@ def test_upstream_status_more_defensive_branches(
 
     import asyncio
 
+    from foghorn.servers.dns_runtime_state import DNSRuntimeState
+
     cfg = {"webserver": {"enabled": True}, "upstreams": "not-a-list"}
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
 
     # Use a truthy negative value so the "or 1" doesn't short-circuit to 1.
-    monkeypatch.setattr(DNSUDPHandler, "upstream_max_concurrent", -1, raising=False)
+    set_runtime_snapshot(
+        upstream_max_concurrent=-1,
+        upstream_addrs=[
+            "not-a-dict",
+            {},
+            {"host": "1.1.1.1", "port": 53, "transport": "udp"},
+        ],
+    )
     monkeypatch.setattr(
-        DNSUDPHandler,
+        DNSRuntimeState,
         "upstream_health",
-        {"health-only": {"fail_count": "bad", "down_until": "bad"}},
+        {"1.1.1.1:53": {"fail_count": "bad", "down_until": "bad"}},
         raising=False,
     )
 
@@ -395,15 +405,6 @@ def test_upstream_status_more_defensive_branches(
         body1 = await route.endpoint()  # type: ignore[func-returns-value]
         assert body1["max_concurrent"] == 1
 
-        # Now switch config to include invalid upstream entries.
-        app.state.config = {
-            "webserver": {"enabled": True},
-            "upstreams": [
-                "not-a-dict",
-                {},
-                {"host": "1.1.1.1", "port": 53, "transport": "udp"},
-            ],
-        }
         body2 = await route.endpoint()  # type: ignore[func-returns-value]
         assert "items" in body2
 

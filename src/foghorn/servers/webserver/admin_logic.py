@@ -1,10 +1,10 @@
 """Shared business logic for the admin webserver.
 
-This module contains framework-neutral helpers used by both:
-- the FastAPI/uvicorn implementation (routes_*.py), and
-- the threaded stdlib http.server fallback (threaded_handlers.py).
+This module contains framework-neutral helpers used by the FastAPI/uvicorn
+implementation (routes_*.py). The threaded stdlib http.server fallback
+(threaded_handlers.py) has been removed.
 
-The functions here deliberately avoid importing FastAPI or http.server types.
+The functions here deliberately avoid importing FastAPI types.
 """
 
 from __future__ import annotations

@@ -23,14 +23,12 @@ server:
   # Optional: Admin HTTP UI (disabled by default)
   http:
     enabled: false
-    allow_threaded_fallback: true
   dnssec:
     mode: ignore
     validation: upstream_ad
     udp_payload_size: 1232
   resolver:
     timeout_ms: 2000
-    use_asyncio: true
 
 upstreams:
   strategy: failover

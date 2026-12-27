@@ -1115,12 +1115,6 @@
       "additionalProperties": false,
       "description": "Brief: DNS-over-HTTPS listener configuration under server.listen.doh.",
       "properties": {
-        "allow_threaded_fallback": {
-          "default": false,
-          "description": "Type: boolean. Default: false.",
-          "title": "Allow Threaded Fallback",
-          "type": "boolean"
-        },
         "cert_file": {
           "anyOf": [
             {
@@ -1683,12 +1677,6 @@
       "additionalProperties": false,
       "description": "Brief: UDP listener configuration under server.listen.udp.\n\nInputs:\n  - enabled/host/port plus in-flight and size limits.\n\nOutputs:\n  - ListenerUdp model.",
       "properties": {
-        "allow_threaded_fallback": {
-          "default": false,
-          "description": "Type: boolean. Default: false.",
-          "title": "Allow Threaded Fallback",
-          "type": "boolean"
-        },
         "comment": {
           "anyOf": [
             {
@@ -1719,12 +1707,6 @@
           "default": null,
           "description": "Types: boolean, null.",
           "title": "Enabled"
-        },
-        "exit_on_asyncio_failure": {
-          "default": false,
-          "description": "Type: boolean. Default: false.",
-          "title": "Exit On Asyncio Failure",
-          "type": "boolean"
         },
         "host": {
           "anyOf": [
@@ -1842,12 +1824,6 @@
           "default": null,
           "description": "Types: integer, null.",
           "title": "Port"
-        },
-        "use_asyncio": {
-          "default": true,
-          "description": "Type: boolean. Default: true.",
-          "title": "Use Asyncio",
-          "type": "boolean"
         }
       },
       "title": "ListenerUdp",
@@ -8534,12 +8510,6 @@
           "default": null,
           "description": "Type: null."
         },
-        "allow_threaded_fallback": {
-          "default": false,
-          "description": "Type: boolean. Default: false.",
-          "title": "Allow Threaded Fallback",
-          "type": "boolean"
-        },
         "api_request_audit": {
           "anyOf": [
             {
@@ -8930,12 +8900,6 @@
       "additionalProperties": false,
       "description": "Brief: server.limits hardening knobs.",
       "properties": {
-        "allow_unsafe_threaded_listeners": {
-          "default": false,
-          "description": "When true, allow threaded UDP/TCP listeners on non-loopback binds (DoS-exposed; asyncio is preferred). Default: false.",
-          "title": "Allow Unsafe Threaded Listeners",
-          "type": "boolean"
-        },
         "bg_executor_max_pending": {
           "anyOf": [
             {
@@ -9232,12 +9196,6 @@
           "minimum": 0,
           "title": "Timeout Ms",
           "type": "integer"
-        },
-        "use_asyncio": {
-          "default": true,
-          "description": "Type: boolean. Default: true.",
-          "title": "Use Asyncio",
-          "type": "boolean"
         }
       },
       "title": "ServerResolverConfig",
@@ -19962,12 +19920,6 @@
                 "null"
               ]
             },
-            "allow_threaded_fallback": {
-              "default": false,
-              "description": "Type: boolean. Default: false.",
-              "title": "Allow Threaded Fallback",
-              "type": "boolean"
-            },
             "api_request_audit": {
               "additionalProperties": false,
               "default": null,
@@ -20709,12 +20661,6 @@
           "default": null,
           "description": "Brief: server.limits hardening knobs.",
           "properties": {
-            "allow_unsafe_threaded_listeners": {
-              "default": false,
-              "description": "When true, allow threaded UDP/TCP listeners on non-loopback binds (DoS-exposed; asyncio is preferred). Default: false.",
-              "title": "Allow Unsafe Threaded Listeners",
-              "type": "boolean"
-            },
             "bg_executor_max_pending": {
               "anyOf": [
                 {
@@ -20902,12 +20848,6 @@
               "default": null,
               "description": "Brief: DNS-over-HTTPS listener configuration under server.listen.doh.",
               "properties": {
-                "allow_threaded_fallback": {
-                  "default": false,
-                  "description": "Type: boolean. Default: false.",
-                  "title": "Allow Threaded Fallback",
-                  "type": "boolean"
-                },
                 "cert_file": {
                   "anyOf": [
                     {
@@ -21506,12 +21446,6 @@
               "default": null,
               "description": "Brief: UDP listener configuration under server.listen.udp.\n\nInputs:\n  - enabled/host/port plus in-flight and size limits.\n\nOutputs:\n  - ListenerUdp model.",
               "properties": {
-                "allow_threaded_fallback": {
-                  "default": false,
-                  "description": "Type: boolean. Default: false.",
-                  "title": "Allow Threaded Fallback",
-                  "type": "boolean"
-                },
                 "comment": {
                   "anyOf": [
                     {
@@ -21542,12 +21476,6 @@
                   "default": null,
                   "description": "Types: boolean, null.",
                   "title": "Enabled"
-                },
-                "exit_on_asyncio_failure": {
-                  "default": false,
-                  "description": "Type: boolean. Default: false.",
-                  "title": "Exit On Asyncio Failure",
-                  "type": "boolean"
                 },
                 "host": {
                   "anyOf": [
@@ -21717,12 +21645,6 @@
                   "default": null,
                   "description": "Types: integer, null.",
                   "title": "Port"
-                },
-                "use_asyncio": {
-                  "default": true,
-                  "description": "Type: boolean. Default: true.",
-                  "title": "Use Asyncio",
-                  "type": "boolean"
                 }
               },
               "type": [
@@ -21910,12 +21832,6 @@
               "minimum": 0,
               "title": "Timeout Ms",
               "type": "integer"
-            },
-            "use_asyncio": {
-              "default": true,
-              "description": "Type: boolean. Default: true.",
-              "title": "Use Asyncio",
-              "type": "boolean"
             }
           },
           "type": [

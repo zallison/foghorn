@@ -8,14 +8,12 @@ Outputs:
   - None
 """
 
-import asyncio
 import base64
 import http.client
-import threading
+import socket
 import time
 
 import pytest
-
 from dnslib import DNSRecord
 
 from foghorn.servers.doh_api import start_doh_server
@@ -32,52 +30,32 @@ pytestmark = pytest.mark.slow
 @pytest.fixture
 def running_doh_server():
     host = "127.0.0.1"
-    ready = threading.Event()
-    actual = {}
 
-    def runner():
-        asyncio.set_event_loop(asyncio.new_event_loop())
-        loop = asyncio.get_event_loop()
+    # Reserve an ephemeral port and release it so the DoH server can bind it.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind((host, 0))
+        port = sock.getsockname()[1]
 
-        async def _start():
-            await asyncio.start_server(lambda r, w: None, host, 0)
+    handle = start_doh_server(host, port, _echo_resolver)
 
-        # Start our DoH server
-        async def main():
-            await asyncio.start_server(lambda r, w: None, host, 0)
+    # uvicorn binds the port asynchronously in its own thread. Wait until it
+    # actually accepts connections; a fixed sleep is racy under load and caused
+    # ConnectionRefusedError in CI.
+    deadline = time.monotonic() + 10.0
+    listening = False
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.25):
+                listening = True
+                break
+        except OSError:
+            if not handle.is_running():
+                pytest.skip("DoH server thread exited during startup")
+            time.sleep(0.05)
+    if not listening:
+        pytest.skip("DoH server did not become ready in time")
 
-        async def start_and_mark():
-            await asyncio.start_server(lambda r, w: None, host, 0)
-
-        async def real_start():
-            await asyncio.start_server(lambda r, w: None, host, 0)
-
-        # Use serve_doh directly to bind ephemeral port, but need to know address first.
-        async def bind_and_run():
-            srv = await asyncio.start_server(lambda r, w: None, host, 0)
-            addr = srv.sockets[0].getsockname()
-            actual["port"] = addr[1]
-            ready.set()
-            # Close temp and start real DoH on same port using FastAPI/uvicorn
-            srv.close()
-            await srv.wait_closed()
-            # Start DoH server in background thread using echo resolver
-            start_doh_server(host, actual["port"], _echo_resolver)
-
-        loop.create_task(bind_and_run())
-        loop.run_forever()
-
-    t = threading.Thread(target=runner, daemon=True)
-    t.start()
-    if not ready.wait(1.0):
-        pytest.skip("failed to start loop")
-    # Allow bind-to-ready handoff
-    time.sleep(0.15)
-    try:
-        yield host, actual["port"]
-    finally:
-        # Best-effort: allow thread to continue as daemon
-        pass
+    yield host, port
 
 
 def test_doh_post_roundtrip(running_doh_server):

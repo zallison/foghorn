@@ -19,7 +19,6 @@ import logging
 import os
 import signal
 import sqlite3
-import threading
 from pathlib import Path
 
 import pytest
@@ -73,12 +72,6 @@ def start_webserver(*args, **kwargs):  # type: ignore[no-redef]
     if "config" in kwargs:
         kwargs["config"] = _normalize_web_cfg_layout(kwargs.get("config"))
     return _start_webserver(*args, **kwargs)
-
-
-def _threaded_cfg(config: dict | None) -> dict | None:
-    """Brief: Normalize config for direct _AdminHTTPServer constructions in tests."""
-
-    return _normalize_web_cfg_layout(config)
 
 
 def test_sanitize_config_redacts_simple_keys() -> None:
@@ -891,246 +884,6 @@ def test_stats_includes_upstreams_and_upstream_rcodes() -> None:
 
     # Legacy top_upstreams key should no longer be present.
     assert "top_upstreams" not in data
-
-
-def test_stats_fastapi_and_threaded_payloads_match(monkeypatch) -> None:
-    """Brief: /stats JSON from FastAPI and threaded HTTP servers must match in shape and values.
-
-    Inputs:
-      - StatsCollector with representative data (queries, upstreams, qtype_qnames, etc.).
-
-    Outputs:
-      - FastAPI /stats JSON equals threaded /stats JSON after accounting for trivial
-        differences (e.g., server_time timestamp field).
-    """
-
-    import foghorn.servers.webserver as web_mod
-
-    # Ensure deterministic behaviour in tests: the stats snapshot cache is keyed
-    # by id(collector), so clear it to avoid any potential id reuse collisions.
-    with web_mod._STATS_SNAPSHOT_CACHE_LOCK:
-        web_mod._last_stats_snapshots.clear()
-
-    # Build a collector with enough data to exercise the rich stats fields.
-    collector = StatsCollector(
-        track_uniques=True,
-        include_qtype_breakdown=True,
-        include_top_clients=True,
-        include_top_domains=True,
-        top_n=5,
-        track_latency=True,
-    )
-    # Queries to populate totals/qtypes/uniques/top lists/qtype_qnames.
-    collector.record_query("192.0.2.1", "example.com", "A")
-    collector.record_query("192.0.2.2", "example.com", "AAAA")
-    collector.record_query("192.0.2.3", "ptr.example.com", "PTR")
-    collector.record_response_rcode("NOERROR", qname="example.com")
-    collector.record_response_rcode("NXDOMAIN", qname="nx.example.com")
-
-    # Upstream stats so that upstreams, upstream_rcodes, upstream_qtypes are present.
-    collector.record_upstream_result("8.8.8.8:53", "success", qtype="A")
-    collector.record_upstream_result("1.1.1.1:53", "timeout", qtype="AAAA")
-    collector.record_upstream_rcode("8.8.8.8:53", "NOERROR")
-
-    # Cache domain stats for cache_hit_domains/cache_miss_domains and their
-    # subdomain-only counterparts.
-    collector.record_cache_hit("example.com")
-    collector.record_cache_hit("www.example.com")
-    collector.record_cache_miss("other.example.com")
-    collector.record_cache_miss("api.other.example.com")
-
-    base_cfg = {"webserver": {"enabled": True, "auth": {"mode": "none"}}}
-
-    # ---- FastAPI /stats ----
-    app = create_app(stats=collector, config=base_cfg, log_buffer=RingBuffer())
-    fastapi_client = TestClient(app)
-    fastapi_resp = fastapi_client.get("/stats")
-    assert fastapi_resp.status_code == 200
-    fastapi_data = fastapi_resp.json()
-
-    # ---- Threaded HTTP /stats ----
-    # Build a threaded admin server and send a real HTTP request to /stats.
-    httpd = web_mod._AdminHTTPServer(
-        ("127.0.0.1", 0),
-        web_mod._ThreadedAdminRequestHandler,
-        stats=collector,
-        config=_threaded_cfg(base_cfg),
-        log_buffer=RingBuffer(),
-        config_path=None,
-    )
-
-    host, port = httpd.server_address
-
-    def _serve_once() -> None:
-        try:
-            httpd.handle_request()
-        except Exception:
-            httpd.server_close()
-            raise
-
-    t = threading.Thread(target=_serve_once, daemon=True)
-    t.start()
-
-    import http.client
-
-    conn = http.client.HTTPConnection(host, port, timeout=5)
-    try:
-        conn.request("GET", "/stats")
-        resp = conn.getresponse()
-        assert resp.status == 200
-        body = resp.read().decode("utf-8")
-    finally:
-        conn.close()
-        httpd.server_close()
-        t.join(timeout=1.0)
-
-    threaded_data = json.loads(body)
-
-    # Normalize expected non-deterministic fields.
-    def _normalize(payload: dict) -> dict:
-        cleaned = dict(payload)
-        # server_time and created_at can legitimately differ; drop them.
-        cleaned.pop("server_time", None)
-        cleaned.pop("created_at", None)
-        # meta may contain timestamps; drop it entirely for shape/value comparison.
-        cleaned.pop("meta", None)
-        return cleaned
-
-    norm_fast = _normalize(fastapi_data)
-    norm_thread = _normalize(threaded_data)
-
-    # Ensure both payloads expose the exact same top-level keys.
-    assert set(norm_fast.keys()) == set(norm_thread.keys())
-    # And that all corresponding values match.
-    assert norm_fast == norm_thread
-
-    # New subdomain-oriented metrics should be present in the /stats payload
-    # when cache and rcode statistics are recorded.
-    assert "cache_hit_domains" in fastapi_data
-    assert "cache_miss_domains" in fastapi_data
-    assert "cache_hit_subdomains" in fastapi_data
-    assert "cache_miss_subdomains" in fastapi_data
-    assert "rcode_domains" in fastapi_data
-    assert "rcode_subdomains" in fastapi_data
-
-
-def test_stats_table_endpoint_fastapi_and_threaded_match() -> None:
-    """Brief: /api/v1/stats/table must work in both FastAPI and threaded servers.
-
-    Inputs:
-      - StatsCollector seeded with cache miss and qtype top-list activity.
-
-    Outputs:
-      - FastAPI and threaded payloads match for successful table responses.
-      - Grouped tables require group_key and return 400 otherwise.
-      - Unknown table_id returns 404.
-    """
-
-    import http.client
-
-    import foghorn.servers.webserver as web_mod
-
-    collector = StatsCollector(
-        track_uniques=True,
-        include_qtype_breakdown=True,
-        include_top_clients=True,
-        include_top_domains=True,
-        top_n=50,
-    )
-
-    # Populate cache miss domain counters.
-    collector.record_cache_miss("b.com")
-    collector.record_cache_miss("b.com")
-    collector.record_cache_miss("a.com")
-
-    # Populate qtype_qnames grouped counters.
-    collector.record_query("192.0.2.1", "b.com", "A")
-    collector.record_query("192.0.2.2", "a.com", "A")
-    collector.record_query("192.0.2.3", "c.com", "AAAA")
-
-    cfg = {"webserver": {"enabled": True, "auth": {"mode": "none"}}}
-
-    # ---- FastAPI ----
-    app = create_app(stats=collector, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
-
-    fastapi_resp = client.get("/api/v1/stats/table/cache_miss_domains")
-    assert fastapi_resp.status_code == 200
-    fastapi_data = fastapi_resp.json()
-    assert fastapi_data["sort_key"] == "count"
-    assert fastapi_data["sort_dir"] == "desc"
-    assert fastapi_data["items"][0]["name"] == "b.com"
-    assert fastapi_data["items"][0]["count"] == 2
-
-    # Grouped table.
-    fastapi_grouped = client.get("/api/v1/stats/table/qtype_qnames", params={"group_key": "A"})
-    assert fastapi_grouped.status_code == 200
-    assert fastapi_grouped.json()["group_key"] == "A"
-
-    # Missing group_key => 400.
-    missing_group = client.get("/api/v1/stats/table/qtype_qnames")
-    assert missing_group.status_code == 400
-
-    # Unknown table => 404.
-    unknown = client.get("/api/v1/stats/table/nope")
-    assert unknown.status_code == 404
-
-    # ---- Threaded ----
-    def _threaded_get(path: str) -> tuple[int, dict[str, object]]:
-        httpd = web_mod._AdminHTTPServer(
-            ("127.0.0.1", 0),
-            web_mod._ThreadedAdminRequestHandler,
-            stats=collector,
-            config=_threaded_cfg(cfg),
-            log_buffer=RingBuffer(),
-            config_path=None,
-        )
-        host, port = httpd.server_address
-
-        def _serve_once() -> None:
-            try:
-                httpd.handle_request()
-            finally:
-                httpd.server_close()
-
-        t = threading.Thread(target=_serve_once, daemon=True)
-        t.start()
-
-        conn = http.client.HTTPConnection(host, port, timeout=5)
-        try:
-            conn.request("GET", path)
-            resp = conn.getresponse()
-            status = int(resp.status)
-            body = resp.read().decode("utf-8")
-        finally:
-            conn.close()
-            t.join(timeout=1.0)
-
-        data = json.loads(body or "{}")
-        assert isinstance(data, dict)
-        return status, data
-
-    status, threaded_data = _threaded_get("/api/v1/stats/table/cache_miss_domains")
-    assert status == 200
-
-    def _normalize(payload: dict) -> dict:
-        cleaned = dict(payload)
-        cleaned.pop("server_time", None)
-        return cleaned
-
-    assert _normalize(threaded_data) == _normalize(fastapi_data)
-
-    status2, grouped2 = _threaded_get("/api/v1/stats/table/qtype_qnames?group_key=A")
-    assert status2 == 200
-    assert grouped2.get("group_key") == "A"
-
-    status3, missing3 = _threaded_get("/api/v1/stats/table/qtype_qnames")
-    assert status3 == 400
-    assert "detail" in missing3
-
-    status4, unknown4 = _threaded_get("/api/v1/stats/table/nope")
-    assert status4 == 404
-    assert "detail" in unknown4
 
 
 def test_stats_debug_timings_emit_log_when_enabled(caplog) -> None:
@@ -2258,324 +2011,6 @@ def test_config_raw_json_endpoint_reads_from_disk(tmp_path) -> None:
     parsed = data["config"] or {}
     assert parsed["webserver"]["enabled"] is True
     assert parsed["answer"] == 42
-
-
-def test_config_json_fastapi_and_threaded_payloads_match() -> None:
-    """Brief: /config.json JSON from FastAPI and threaded admin must match.
-
-    Inputs:
-      - Shared configuration containing redacted fields.
-
-    Outputs:
-      - FastAPI and threaded /config.json responses match after normalizing timestamps.
-    """
-
-    import http.client
-
-    import foghorn.servers.webserver as web_mod
-
-    cfg = {
-        "webserver": {
-            "enabled": True,
-            "auth": {"mode": "none"},
-            "redact_keys": ["token", "password"],
-        },
-        "upstreams": [
-            {"host": "1.1.1.1", "token": "upstream-token"},
-        ],
-    }
-    cfg = _normalize_web_cfg_layout(cfg)
-    assert isinstance(cfg, dict)
-
-    # FastAPI /config.json
-    app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
-    fastapi_resp = client.get("/config.json")
-    assert fastapi_resp.status_code == 200
-    fastapi_data = fastapi_resp.json()
-
-    # Threaded /config.json
-    httpd = web_mod._AdminHTTPServer(
-        ("127.0.0.1", 0),
-        web_mod._ThreadedAdminRequestHandler,
-        stats=None,
-        config=_threaded_cfg(cfg),
-        log_buffer=RingBuffer(),
-        config_path=None,
-    )
-
-    host, port = httpd.server_address
-
-    def _serve_once() -> None:
-        try:
-            httpd.handle_request()
-        finally:
-            httpd.server_close()
-
-    t = threading.Thread(target=_serve_once, daemon=True)
-    t.start()
-
-    conn = http.client.HTTPConnection(host, port, timeout=5)
-    try:
-        conn.request("GET", "/config.json")
-        resp = conn.getresponse()
-        assert resp.status == 200
-        body = resp.read().decode("utf-8")
-    finally:
-        conn.close()
-        t.join(timeout=1.0)
-
-    threaded_data = json.loads(body)
-
-    def _normalize(payload: dict) -> dict:
-        cleaned = dict(payload)
-        cleaned.pop("server_time", None)
-        return cleaned
-
-    norm_fast = _normalize(fastapi_data)
-    norm_thread = _normalize(threaded_data)
-
-    assert norm_fast == norm_thread
-
-
-def test_config_raw_threaded_endpoint_returns_plain_yaml(tmp_path) -> None:
-    """Brief: Threaded /config/raw must return plain YAML text.
-
-    Inputs:
-      - Temporary YAML config file with known contents.
-
-    Outputs:
-      - Response has a YAML content type and the body matches the on-disk YAML
-        and parses back to the same mapping.
-    """
-
-    import http.client
-
-    import foghorn.servers.webserver as web_mod
-
-    cfg_path = tmp_path / "config.yaml"
-    yaml_text = "webserver:\n  enabled: true\nanswer: 42\n"
-    cfg_path.write_text(yaml_text, encoding="utf-8")
-
-    cfg = {"webserver": {"enabled": True, "auth": {"mode": "none"}}}
-
-    httpd = web_mod._AdminHTTPServer(
-        ("127.0.0.1", 0),
-        web_mod._ThreadedAdminRequestHandler,
-        stats=None,
-        config=_threaded_cfg(cfg),
-        log_buffer=RingBuffer(),
-        config_path=str(cfg_path),
-    )
-
-    host, port = httpd.server_address
-
-    def _serve_once() -> None:
-        try:
-            httpd.handle_request()
-        finally:
-            httpd.server_close()
-
-    t = threading.Thread(target=_serve_once, daemon=True)
-    t.start()
-
-    conn = http.client.HTTPConnection(host, port, timeout=5)
-    try:
-        conn.request("GET", "/config/raw")
-        resp = conn.getresponse()
-        assert resp.status == 200
-        content_type = resp.getheader("Content-Type") or ""
-        assert content_type.startswith("application/x-yaml")
-        body = resp.read().decode("utf-8")
-    finally:
-        conn.close()
-        t.join(timeout=1.0)
-
-    assert body == yaml_text
-    parsed = yaml.safe_load(body) or {}
-    assert parsed["webserver"]["enabled"] is True
-    assert parsed["answer"] == 42
-
-
-def test_config_raw_json_threaded_endpoint_reads_from_disk(tmp_path) -> None:
-    """Brief: Threaded /config/raw.json must read config from disk and echo raw_yaml.
-
-    Inputs:
-      - Temporary YAML config file with known contents.
-
-    Outputs:
-      - JSON payload contains raw_yaml with the original text and parsed mapping.
-    """
-
-    import http.client
-
-    import foghorn.servers.webserver as web_mod
-
-    cfg_path = tmp_path / "config.yaml"
-    yaml_text = "webserver:\n  enabled: true\nanswer: 42\n"
-    cfg_path.write_text(yaml_text, encoding="utf-8")
-
-    cfg = {"webserver": {"enabled": True, "auth": {"mode": "none"}}}
-
-    httpd = web_mod._AdminHTTPServer(
-        ("127.0.0.1", 0),
-        web_mod._ThreadedAdminRequestHandler,
-        stats=None,
-        config=_threaded_cfg(cfg),
-        log_buffer=RingBuffer(),
-        config_path=str(cfg_path),
-    )
-
-    host, port = httpd.server_address
-
-    def _serve_once() -> None:
-        try:
-            httpd.handle_request()
-        finally:
-            httpd.server_close()
-
-    t = threading.Thread(target=_serve_once, daemon=True)
-    t.start()
-
-    conn = http.client.HTTPConnection(host, port, timeout=5)
-    try:
-        conn.request("GET", "/config/raw.json")
-        resp = conn.getresponse()
-        assert resp.status == 200
-        body = resp.read().decode("utf-8")
-    finally:
-        conn.close()
-        t.join(timeout=1.0)
-
-    data = json.loads(body)
-    assert data["raw_yaml"] == yaml_text
-    parsed = data["config"] or {}
-    assert parsed["webserver"]["enabled"] is True
-    assert parsed["answer"] == 42
-
-
-def test_reload_threaded_refuses_when_restart_required_but_reload_reloadable_applies(
-    tmp_path,
-) -> None:
-    """Brief: Threaded /reload refuses when restart_required but /reload_reloadable still applies.
-
-    Inputs:
-      - tmp_path: Temporary directory containing a config.yaml.
-
-    Outputs:
-      - POST /reload returns HTTP 409 and does not change runtime generation.
-      - POST /reload_reloadable returns HTTP 200 and increments runtime generation.
-    """
-
-    import http.client
-
-    import foghorn.servers.webserver as web_mod
-    from foghorn import runtime_config
-
-    cfg_path = tmp_path / "config.yaml"
-    current_yaml = (
-        "upstreams:\n"
-        "  endpoints:\n"
-        "  - host: 8.8.8.8\n"
-        "server:\n"
-        "  listen: {}\n"
-        "plugins: []\n"
-    )
-
-    restart_yaml = (
-        "upstreams:\n"
-        "  endpoints:\n"
-        "  - host: 8.8.8.8\n"
-        "server:\n"
-        "  listen:\n"
-        "    udp:\n"
-        "      enabled: true\n"
-        "      host: 127.0.0.1\n"
-        "      port: 5353\n"
-        "plugins: []\n"
-    )
-
-    httpd = None
-    t = None
-
-    runtime_config.clear_runtime()
-    try:
-        cfg_path.write_text(current_yaml, encoding="utf-8")
-        current_cfg = runtime_config.load_config_from_disk(config_path=str(cfg_path))
-        runtime_config.reload_from_config(current_cfg, mode="reload_only")
-
-        # Swap the config on disk to require restart.
-        cfg_path.write_text(restart_yaml, encoding="utf-8")
-
-        httpd = web_mod._AdminHTTPServer(
-            ("127.0.0.1", 0),
-            web_mod._ThreadedAdminRequestHandler,
-            stats=None,
-            config=_threaded_cfg(current_cfg),
-            log_buffer=RingBuffer(),
-            config_path=str(cfg_path),
-        )
-
-        host, port = httpd.server_address
-
-        t = threading.Thread(target=httpd.serve_forever, daemon=True)
-        t.start()
-
-        gen_before = runtime_config.get_runtime_snapshot().generation
-
-        conn = http.client.HTTPConnection(host, port, timeout=5)
-        try:
-            conn.request(
-                "POST",
-                "/reload",
-                body=b"{}",
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            body = resp.read().decode("utf-8")
-        finally:
-            conn.close()
-
-        assert resp.status == 409
-        payload = json.loads(body)
-        assert payload.get("analysis", {}).get("restart_required") is True
-        assert runtime_config.get_runtime_snapshot().generation == gen_before
-
-        conn2 = http.client.HTTPConnection(host, port, timeout=5)
-        try:
-            conn2.request(
-                "POST",
-                "/reload_reloadable",
-                body=b"{}",
-                headers={"Content-Type": "application/json"},
-            )
-            resp2 = conn2.getresponse()
-            body2 = resp2.read().decode("utf-8")
-        finally:
-            conn2.close()
-
-        assert resp2.status == 200
-        payload2 = json.loads(body2)
-        assert payload2.get("analysis", {}).get("restart_required") is True
-        assert payload2.get("reload", {}).get("ok") is True
-        assert payload2.get("reload", {}).get("restart_required") is True
-        assert runtime_config.get_runtime_snapshot().generation == gen_before + 1
-
-    finally:
-        if httpd is not None:
-            try:
-                httpd.shutdown()
-            except Exception:
-                pass
-            try:
-                httpd.server_close()
-            except Exception:
-                pass
-
-        if t is not None:
-            t.join(timeout=1.0)
-
-        runtime_config.clear_runtime()
 
 
 def test_save_config_persists_raw_yaml_and_returns_analysis(tmp_path) -> None:
@@ -3790,89 +3225,50 @@ def test_webserver_handle_stop_logs_thread_join_error(caplog) -> None:
     )
 
 
-def test_start_webserver_permission_error_uses_threaded_fallback(monkeypatch) -> None:
-    """Brief: PermissionError during asyncio loop creation forces threaded fallback.
+def test_start_webserver_permission_error_raises_runtime_error(monkeypatch) -> None:
+    """Brief: PermissionError during asyncio loop creation raises RuntimeError.
 
     Inputs:
-      - monkeypatch replacing asyncio.new_event_loop and core _start_admin_server_threaded.
+      - monkeypatch replacing asyncio.new_event_loop to raise PermissionError.
 
     Outputs:
-      - start_webserver returns handle from threaded fallback.
+      - start_webserver raises RuntimeError; threaded admin fallback is removed.
     """
 
     import asyncio
-    import threading
-
-    import foghorn.servers.webserver.core as web_core
 
     def boom_new_loop() -> None:
         raise PermissionError("no self-pipe")
 
-    monkeypatch.setattr(asyncio, "new_event_loop", lambda: boom_new_loop(), raising=True)
-
-    calls: dict[str, object] = {}
-
-    def fake_threaded(stats, config, log_buffer, config_path=None):
-        calls["args"] = (stats, config, log_buffer, config_path)
-        return WebServerHandle(threading.Thread())
-
-    monkeypatch.setattr(web_core, "_start_admin_server_threaded", fake_threaded, raising=True)
+    monkeypatch.setattr(asyncio, "new_event_loop", boom_new_loop, raising=True)
     monkeypatch.setattr(os.path, "exists", lambda p: False, raising=False)
 
     cfg2 = {"server": {"http": {"enabled": True, "port": 0}}}
-    handle = start_webserver(stats=None, config=cfg2, log_buffer=RingBuffer())
-
-    assert isinstance(handle, WebServerHandle)
-    assert "args" in calls
+    with pytest.raises(RuntimeError, match="no longer supports threaded"):
+        start_webserver(stats=None, config=cfg2, log_buffer=RingBuffer())
 
 
-def test_start_webserver_other_asyncio_error_keeps_async_path(monkeypatch) -> None:
-    """Brief: Non-PermissionError from asyncio.new_event_loop does not disable async path.
+def test_start_webserver_other_asyncio_error_propagates(monkeypatch) -> None:
+    """Brief: Non-PermissionError from asyncio.new_event_loop propagates.
 
     Inputs:
       - monkeypatch causing asyncio.new_event_loop to raise RuntimeError.
 
     Outputs:
-      - start_webserver still uses uvicorn path via dummy uvicorn module.
+      - start_webserver raises RuntimeError; there is no threaded fallback.
     """
 
     import asyncio
-    import sys
-    import types
 
     def boom_new_loop2() -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(asyncio, "new_event_loop", lambda: boom_new_loop2(), raising=True)
-
-    state2: dict[str, object] = {}
-
-    class DummyConfig2:
-        def __init__(self, app, host, port, log_level):
-            self.app = app
-            self.host = host
-            self.port = port
-            self.log_level = log_level
-
-    class DummyServer2:
-        def __init__(self, config):
-            state2["config"] = config
-
-        def run(self) -> None:
-            state2["ran"] = True
-
-    dummy_uvicorn2 = types.SimpleNamespace(Config=DummyConfig2, Server=DummyServer2)
-    monkeypatch.setitem(sys.modules, "uvicorn", dummy_uvicorn2)
+    monkeypatch.setattr(asyncio, "new_event_loop", boom_new_loop2, raising=True)
+    monkeypatch.setattr(os.path, "exists", lambda p: False, raising=False)
 
     cfg3 = {"server": {"http": {"enabled": True, "host": "127.0.0.1", "port": 0}}}
-    handle = start_webserver(stats=None, config=cfg3, log_buffer=RingBuffer())
-    assert isinstance(handle, WebServerHandle)
-
-    import time
-
-    time.sleep(0.05)
-
-    assert state2.get("ran") is True
+    with pytest.raises(RuntimeError, match="boom"):
+        start_webserver(stats=None, config=cfg3, log_buffer=RingBuffer())
 
 
 def test_derive_uvicorn_limit_concurrency_missing_override_is_quiet(monkeypatch, caplog) -> None:
@@ -4259,15 +3655,15 @@ def test_resolve_admin_tls_files_requires_both_or_neither() -> None:
       - ValueError for half-configured TLS; normalized paths otherwise.
     """
 
-    import foghorn.servers.webserver.server_management as web_mgmt
+    from foghorn.servers.webserver import tls_certs
 
-    assert web_mgmt._resolve_admin_tls_files({}) == (None, None)
-    assert web_mgmt._resolve_admin_tls_files({"cert_file": "a.pem", "key_file": "a.key"}) == (
+    assert tls_certs.resolve_admin_tls_files({}) == (None, None)
+    assert tls_certs.resolve_admin_tls_files({"cert_file": "a.pem", "key_file": "a.key"}) == (
         "a.pem",
         "a.key",
     )
     try:
-        web_mgmt._resolve_admin_tls_files({"cert_file": "a.pem"})
+        tls_certs.resolve_admin_tls_files({"cert_file": "a.pem"})
         raise AssertionError("expected ValueError")
     except ValueError as exc:
         assert "both cert_file and key_file" in str(exc)
@@ -4438,64 +3834,6 @@ def test_start_webserver_no_plaintext_warning_when_tls_enabled(
     assert not any("over plaintext HTTP" in rec.getMessage() for rec in caplog.records)
 
 
-def test_threaded_admin_webserver_wraps_socket_for_tls(monkeypatch, tmp_path) -> None:
-    """Brief: threaded admin fallback wraps the listen socket when TLS is configured.
-
-    Inputs:
-      - Temporary cert/key paths and a fake SSLContext.
-
-    Outputs:
-      - wrap_socket is invoked and a handle is returned.
-    """
-
-    import foghorn.servers.webserver.server_management as web_mgmt
-
-    cert = tmp_path / "admin.pem"
-    key = tmp_path / "admin.key"
-    cert.write_text("CERT", encoding="utf-8")
-    key.write_text("KEY", encoding="utf-8")
-
-    wrapped: dict[str, object] = {}
-
-    class FakeSocket:
-        pass
-
-    class FakeContext:
-        def __init__(self, protocol):
-            self.protocol = protocol
-            self.minimum_version = None
-            self.loaded = None
-
-        def load_cert_chain(self, certfile=None, keyfile=None):
-            self.loaded = (certfile, keyfile)
-
-        def wrap_socket(self, sock, server_side=False):
-            wrapped["sock"] = sock
-            wrapped["server_side"] = server_side
-            return FakeSocket()
-
-    monkeypatch.setattr(web_mgmt.ssl, "SSLContext", FakeContext, raising=True)
-
-    # Force threaded path.
-    cfg = {
-        "foghorn": {"use_asyncio": False},
-        "server": {
-            "http": {
-                "enabled": True,
-                "host": "127.0.0.1",
-                "port": 0,
-                "cert_file": str(cert),
-                "key_file": str(key),
-            }
-        },
-    }
-    handle = start_webserver(stats=None, config=cfg, log_buffer=RingBuffer())
-    assert isinstance(handle, WebServerHandle)
-    assert isinstance(wrapped.get("sock"), object)
-    assert wrapped.get("server_side") is True
-    handle.stop()
-
-
 def test_start_webserver_warns_for_public_openapi_and_docs_exposure(monkeypatch, caplog) -> None:
     """Brief: start_webserver warns when OpenAPI/docs are enabled on public bind.
 
@@ -4616,117 +3954,6 @@ def test_start_webserver_warns_for_permissive_public_cors(monkeypatch, caplog) -
     assert isinstance(handle, WebServerHandle)
     assert any(
         "CORS is permissive on a non-loopback admin bind" in rec.getMessage()
-        for rec in caplog.records
-    )
-
-
-def test_start_webserver_refuses_public_threaded_fallback_without_opt_in(
-    monkeypatch, caplog
-) -> None:
-    """Brief: start_webserver refuses threaded fallback on public bind (fail closed).
-
-    Inputs:
-      - Config with non-loopback host, asyncio disabled, and no
-        server.limits.allow_unsafe_threaded_listeners opt-in.
-
-    Outputs:
-      - None; warnings name the disabled threaded fallback and the refusal,
-        and the fake threaded starter is never reached.
-    """
-
-    import foghorn.servers.webserver.core as web_core
-
-    def fake_threaded(stats, config, log_buffer, config_path=None):
-        raise AssertionError("threaded fallback must not start on refusal path")
-
-    monkeypatch.setattr(
-        web_core,
-        "_start_admin_server_threaded",
-        fake_threaded,
-        raising=True,
-    )
-
-    cfg = {
-        "foghorn": {"use_asyncio": False},
-        "server": {
-            "http": {
-                "enabled": True,
-                "host": "0.0.0.0",
-                "port": 0,
-                "auth": {"mode": "token", "token": "abc123"},
-                "enable_schema": False,
-                "enable_docs": False,
-            }
-        },
-    }
-
-    with caplog.at_level("WARNING", logger="foghorn.webserver"):
-        handle = start_webserver(stats=None, config=cfg, log_buffer=RingBuffer())
-
-    assert handle is None
-    assert any(
-        "disabling threaded fallback unless server.limits.allow_unsafe_threaded_listeners=true"
-        in rec.getMessage()
-        for rec in caplog.records
-    )
-    assert any(
-        "Refusing to start admin webserver without uvicorn/FastAPI" in rec.getMessage()
-        for rec in caplog.records
-    )
-
-
-def test_start_webserver_allows_public_threaded_fallback_with_opt_in(monkeypatch, caplog) -> None:
-    """Brief: explicit unsafe-threaded opt-in still starts threaded fallback publicly.
-
-    Inputs:
-      - Config with non-loopback host, asyncio disabled, and
-        server.limits.allow_unsafe_threaded_listeners=true.
-
-    Outputs:
-      - WebServerHandle from the threaded fallback; the non-loopback warning
-        is kept so operators still see the exposure.
-    """
-
-    import foghorn.servers.webserver.core as web_core
-
-    class DummyThread:
-        def is_alive(self) -> bool:
-            return True
-
-        def join(self, timeout: float) -> None:
-            return None
-
-    def fake_threaded(stats, config, log_buffer, config_path=None):
-        return WebServerHandle(DummyThread())
-
-    monkeypatch.setattr(
-        web_core,
-        "_start_admin_server_threaded",
-        fake_threaded,
-        raising=True,
-    )
-
-    cfg = {
-        "foghorn": {"use_asyncio": False},
-        "server": {
-            "limits": {"allow_unsafe_threaded_listeners": True},
-            "http": {
-                "enabled": True,
-                "host": "0.0.0.0",
-                "port": 0,
-                "auth": {"mode": "token", "token": "abc123"},
-                "enable_schema": False,
-                "enable_docs": False,
-            },
-        },
-    }
-
-    with caplog.at_level("WARNING", logger="foghorn.webserver"):
-        handle = start_webserver(stats=None, config=cfg, log_buffer=RingBuffer())
-
-    assert isinstance(handle, WebServerHandle)
-    assert any(
-        "threaded fallback is serving on a non-loopback host" in rec.getMessage()
         for rec in caplog.records
     )
 

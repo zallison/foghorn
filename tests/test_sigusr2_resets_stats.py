@@ -42,7 +42,6 @@ def test_sigusr2_resets_stats_when_configured(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "stats:\n  enabled: true\n  sigusr2_resets_stats: true\n"
     )
 

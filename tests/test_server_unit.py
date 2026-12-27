@@ -11,11 +11,12 @@ Outputs:
 import threading
 from dnslib import QTYPE, RCODE, RR, A, DNSRecord
 
+import foghorn.servers.server as srv_mod
 from foghorn.plugins.cache.in_memory_ttl import InMemoryTTLCache
 from foghorn.plugins.resolve import base as plugin_base
-from foghorn.servers.server import send_query_with_failover
+from foghorn.servers.server import resolve_query_bytes, send_query_with_failover
 from foghorn.servers.server_response_utils import compute_effective_ttl
-from foghorn.servers.udp_server import DNSUDPHandler, _set_response_id
+from foghorn.servers.udp_server import _set_response_id
 
 
 def test_set_response_id_rewrites_first_two_bytes():
@@ -278,40 +279,22 @@ def test_send_query_with_failover_concurrent_path_limits_scheduling_window():
     assert "u4" not in attempted_hosts
 
 
-def _make_handler_for_cache_tests(min_cache_ttl: int):
-    """Brief: Construct a bare DNSUDPHandler instance suitable for calling _cache_and_send_response.
+def test_pipeline_caches_with_effective_ttl_floor(monkeypatch, set_runtime_snapshot):
+    """
+    Brief: The pipeline caches a successful reply using the min_cache_ttl floor.
 
     Inputs:
-      - min_cache_ttl: int minimum cache TTL to configure on the handler
+      - monkeypatch: capture DNS_CACHE.set and force a low-TTL upstream reply
+      - set_runtime_snapshot: min_cache_ttl higher than the RR TTL
 
     Outputs:
-      - DNSUDPHandler instance with fake cache and client metadata
-    """
-    handler = DNSUDPHandler.__new__(DNSUDPHandler)
-    plugin_base.DNS_CACHE = InMemoryTTLCache()
-    handler.min_cache_ttl = min_cache_ttl
-    handler.client_address = ("127.0.0.1", 12345)
-    return handler
-
-
-def test_cache_and_send_response_uses_effective_ttl(monkeypatch):
-    """
-    Brief: _cache_and_send_response applies compute_effective_ttl and caches with the floor.
-
-    Inputs:
-      - response with low TTL and min_cache_ttl higher than RR TTL
-
-    Outputs:
-      - None: Asserts cache.set is called with TTL equal to compute_effective_ttl
+      - None: Asserts cache.set is called with TTL equal to the floor.
     """
 
-    handler = _make_handler_for_cache_tests(min_cache_ttl=60)
-
-    # Build a NOERROR response with two answers (30 and 120 second TTL)
     q = DNSRecord.question("example.com", "A")
     resp = q.reply()
-    resp.add_answer(RR("domain1.example.com", QTYPE.A, rdata=A("1.2.3.4"), ttl=30))
-    resp.add_answer(RR("domain2.example.com", QTYPE.A, rdata=A("2.3.4.5"), ttl=120))
+    resp.add_answer(RR("example.com", QTYPE.A, rdata=A("1.2.3.4"), ttl=30))
+    resp.add_answer(RR("example.com", QTYPE.A, rdata=A("2.3.4.5"), ttl=120))
     wire = resp.pack()
 
     cache_calls = {"ttl": None, "key": None}
@@ -323,51 +306,39 @@ def test_cache_and_send_response_uses_effective_ttl(monkeypatch):
     # Patch at the class level so the assertion is stable even if another test
     # swaps out plugin_base.DNS_CACHE concurrently.
     monkeypatch.setattr(InMemoryTTLCache, "set", fake_set)
-
     plugin_base.DNS_CACHE = InMemoryTTLCache()
 
-    class DummySock:
-        def __init__(self):
-            self.sent = []
-
-        def sendto(self, data, addr):
-            self.sent.append((data, addr))
-
-    sock = DummySock()
-    cache_key = ("example.com", QTYPE.A)
-
-    handler._cache_and_send_response(
-        wire,
-        q,
-        "example.com",
-        QTYPE.A,
-        sock,
-        handler.client_address,
-        cache_key,
+    # Force the upstream to return our low-TTL reply.
+    monkeypatch.setattr(
+        srv_mod,
+        "send_query_with_failover",
+        lambda *a, **kw: (wire, {"host": "1.1.1.1", "port": 53}, "ok"),
     )
 
+    set_runtime_snapshot(
+        plugins=[],
+        upstream_addrs=[{"host": "1.1.1.1", "port": 53}],
+        min_cache_ttl=60,
+    )
+
+    resolve_query_bytes(q.pack(), "127.0.0.1")
+
     assert cache_calls["ttl"] == 60
-    assert cache_calls["key"] == cache_key
-    assert len(sock.sent) == 1
+    assert cache_calls["key"] == ("example.com", QTYPE.A)
 
 
-def test_cache_and_send_response_never_caches_servfail(monkeypatch):
+def test_pipeline_never_caches_servfail(monkeypatch, set_runtime_snapshot):
     """
-    Brief: _cache_and_send_response does not cache SERVFAIL responses.
+    Brief: SERVFAIL responses are never stored in the DNS cache.
 
     Inputs:
-      - SERVFAIL DNSRecord
+      - monkeypatch: capture DNS_CACHE.set and force all upstreams to fail
 
     Outputs:
-      - None: Asserts cache.set is never called
+      - None: Asserts cache.set is never called.
     """
 
-    handler = _make_handler_for_cache_tests(min_cache_ttl=60)
-
     q = DNSRecord.question("example.com", "A")
-    resp = q.reply()
-    resp.header.rcode = RCODE.SERVFAIL
-    wire = resp.pack()
 
     cache_calls = {"called": False}
 
@@ -377,28 +348,21 @@ def test_cache_and_send_response_never_caches_servfail(monkeypatch):
     # Patch at the class level so the assertion is stable even if another test
     # swaps out plugin_base.DNS_CACHE concurrently.
     monkeypatch.setattr(InMemoryTTLCache, "set", fake_set)
-
     plugin_base.DNS_CACHE = InMemoryTTLCache()
 
-    class DummySock:
-        def __init__(self):
-            self.sent = []
-
-        def sendto(self, data, addr):
-            self.sent.append((data, addr))
-
-    sock = DummySock()
-    cache_key = ("example.com", QTYPE.A)
-
-    handler._cache_and_send_response(
-        wire,
-        q,
-        "example.com",
-        QTYPE.A,
-        sock,
-        handler.client_address,
-        cache_key,
+    # Force complete upstream failure -> synthesized SERVFAIL.
+    monkeypatch.setattr(
+        srv_mod,
+        "send_query_with_failover",
+        lambda *a, **kw: (None, None, "all_failed"),
     )
 
+    set_runtime_snapshot(
+        plugins=[],
+        upstream_addrs=[{"host": "1.1.1.1", "port": 53}],
+        min_cache_ttl=60,
+    )
+
+    resolve_query_bytes(q.pack(), "127.0.0.1")
+
     assert cache_calls["called"] is False
-    assert len(sock.sent) == 1

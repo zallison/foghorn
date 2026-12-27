@@ -153,7 +153,6 @@ def web_config(tmp_path: Path) -> dict[str, Any]:
                 "index": True,
             }
         },
-        "foghorn": {"use_asyncio": False},
         "www_root": str(www_root),
     }
 
@@ -366,49 +365,6 @@ def test_index_and_static_www_serving(
     # Path traversal outside root must return 404.
     r_traverse = client.get("/../secret.txt")
     assert r_traverse.status_code == 404
-
-
-def test_start_webserver_threaded_fallback(
-    monkeypatch: pytest.MonkeyPatch, web_config: dict[str, Any]
-) -> None:
-    """Brief: start_webserver falls back to minimal _start_admin_server_threaded call.
-
-    Inputs:
-      - monkeypatch: pytest monkeypatch fixture.
-
-    Outputs:
-      - None; asserts fallback path is taken when initial call raises.
-    """
-
-    from foghorn.servers.webserver import core as ws_core
-
-    # Ensure webserver is enabled and use_asyncio is False so threaded path is used.
-    cfg = dict(web_config)
-
-    calls: dict[str, int] = {"n": 0}
-
-    class DummyHandle:
-        pass
-
-    def fake_start_threaded(stats_obj, cfg_obj, buf_obj, **kwargs):  # type: ignore[no-untyped-def]
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise RuntimeError("boom")
-        return DummyHandle()
-
-    monkeypatch.setattr(ws_core, "_start_admin_server_threaded", fake_start_threaded)
-
-    handle = start_webserver(
-        stats=None,
-        config=cfg,
-        log_buffer=None,
-        config_path=None,
-        runtime_state=None,
-        plugins=[],
-    )
-
-    assert isinstance(handle, DummyHandle)
-    assert calls["n"] == 2
 
 
 def test_admin_index_html_includes_ede_tooltips_and_section_title() -> None:

@@ -1,17 +1,17 @@
-"""Integration tests for statistics collection in server."""
+"""Integration tests for statistics collection in the resolver pipeline."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from dnslib import QTYPE, DNSRecord
 
 from foghorn.plugins.cache.in_memory_ttl import InMemoryTTLCache
 from foghorn.plugins.resolve import base as plugin_base
-from foghorn.servers.udp_server import DNSUDPHandler
+from foghorn.servers.server import resolve_query_bytes
 from foghorn.stats import StatsCollector
 
 
 def test_stats_collected_on_query(set_runtime_snapshot):
-    """Verify stats are collected when handling a query."""
+    """Verify stats are collected when resolving a query."""
     # Create a stats collector
     collector = StatsCollector(track_latency=True)
 
@@ -28,27 +28,15 @@ def test_stats_collected_on_query(set_runtime_snapshot):
     query = DNSRecord.question("example.com", "A")
     query_wire = query.pack()
 
-    # Mock the socket
-    mock_sock = Mock()
-
     # Mock upstream response
     response = query.reply()
     response_wire = response.pack()
-
-    # Create handler without calling __init__ (which calls handle())
-    handler = DNSUDPHandler.__new__(DNSUDPHandler)
-    handler.request = (query_wire, mock_sock)
-    handler.client_address = ("192.0.2.1", 12345)
 
     with patch(
         "foghorn.servers.server.send_query_with_failover",
         return_value=(response_wire, {"host": "8.8.8.8", "port": 53}, "ok"),
     ):
-        try:
-            handler.handle()
-        except Exception:  # pragma: no cover
-            # Socket operations may fail in test, that's OK
-            pass  # pragma: no cover
+        resolve_query_bytes(query_wire, "192.0.2.1")
 
     # Verify stats were collected
     snapshot = collector.snapshot()
@@ -92,17 +80,7 @@ def test_stats_cache_hit(set_runtime_snapshot):
     cache_key = ("cached.example.com", QTYPE.A)
     plugin_base.DNS_CACHE.set(cache_key, 300, response_wire)
 
-    # Create handler without calling __init__
-    handler = DNSUDPHandler.__new__(DNSUDPHandler)
-    query_wire = query.pack()
-    mock_sock = Mock()
-    handler.request = (query_wire, mock_sock)
-    handler.client_address = ("192.0.2.1", 12345)
-
-    try:
-        handler.handle()
-    except Exception:  # pragma: no cover
-        pass  # pragma: no cover
+    resolve_query_bytes(query.pack(), "192.0.2.1")
 
     # Verify cache hit was recorded
     snapshot = collector.snapshot()
@@ -120,21 +98,13 @@ def test_stats_disabled_no_overhead(set_runtime_snapshot):
         forward_local=False,
     )
 
-    handler = DNSUDPHandler.__new__(DNSUDPHandler)
     query = DNSRecord.question("example.com", "A")
-    query_wire = query.pack()
-    mock_sock = Mock()
-    handler.request = (query_wire, mock_sock)
-    handler.client_address = ("192.0.2.1", 12345)
-
     response = query.reply()
     response_wire = response.pack()
 
-    with patch.object(DNSRecord, "send", return_value=response_wire):
-        try:
-            handler.handle()
-            # Should complete without errors even with no stats collector
-        except Exception as e:
-            # Socket errors are OK in test
-            if "send" not in str(e).lower():
-                raise
+    with patch(
+        "foghorn.servers.server.send_query_with_failover",
+        return_value=(response_wire, {"host": "8.8.8.8", "port": 53}, "ok"),
+    ):
+        # Should complete without errors even with no stats collector
+        resolve_query_bytes(query.pack(), "192.0.2.1")

@@ -38,7 +38,6 @@ server:
   resolver:
     mode: forward
     timeout_ms: 2000
-    use_asyncio: true
 logging:
   async: true
   backends:
@@ -179,7 +178,6 @@ def test_main_persistence_unconfigured_skips_store(monkeypatch, tmp_path: Path) 
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "stats:\n"
         "  enabled: true\n"
         "  interval_seconds: 1\n"

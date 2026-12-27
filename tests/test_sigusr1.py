@@ -41,7 +41,6 @@ def test_sigusr1_resets_stats_and_notifies_plugins(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "stats:\n  enabled: true\n  sigusr1_resets_stats: true\n"
     )
 

@@ -13,25 +13,8 @@ from dnslib import QTYPE, RCODE, RR, A, DNSRecord
 
 import foghorn.servers.server as srv
 from foghorn.plugins.resolve import base as plugin_base
-from foghorn.servers.udp_server import DNSUDPHandler
 
 send_query_with_failover = srv.send_query_with_failover
-
-
-class _Sock:
-    def __init__(self):
-        self.sent = []
-
-    def sendto(self, data, addr):
-        self.sent.append((data, addr))
-
-
-def _mk_handler(query_wire: bytes, client_ip: str = "127.0.0.1"):
-    h = DNSUDPHandler.__new__(DNSUDPHandler)
-    sock = _Sock()
-    h.request = (query_wire, sock)
-    h.client_address = (client_ip, 55335)
-    return h, sock
 
 
 def _mk_ok_reply(q: DNSRecord, *, ad: int = 0) -> bytes:
@@ -128,8 +111,7 @@ def test_stats_hooks_are_called(monkeypatch, path, set_runtime_snapshot):
         stats_collector=stats,
     )
 
-    h, sock = _mk_handler(data)
-    h.handle()
+    srv.resolve_query_bytes(data, "127.0.0.1")
 
     # basic sanity: some stats were recorded including latency
     kinds = [k for k, _ in stats.calls]
@@ -222,11 +204,8 @@ def test_handle_pre_deny_records_stats_and_query_result(monkeypatch, set_runtime
         stats_collector=stats,
     )
 
-    h, sock = _mk_handler(q.pack())
-    h.handle()
-
-    wire = sock.sent[-1][0]
-    resp = DNSRecord.parse(wire)
+    out = srv.resolve_query_bytes(q.pack(), "127.0.0.1")
+    resp = DNSRecord.parse(out)
     assert resp.header.rcode == RCODE.NXDOMAIN
 
     kinds = [k for k, _ in stats.calls]
@@ -272,11 +251,8 @@ def test_handle_pre_override_records_stats_and_query_result(monkeypatch, set_run
         stats_collector=stats,
     )
 
-    h, sock = _mk_handler(q.pack())
-    h.handle()
-
-    wire = sock.sent[-1][0]
-    resp = DNSRecord.parse(wire)
+    out = srv.resolve_query_bytes(q.pack(), "127.0.0.1")
+    resp = DNSRecord.parse(out)
     assert resp.header.rcode == RCODE.NXDOMAIN
 
     kinds = [k for k, _ in stats.calls]
@@ -300,11 +276,8 @@ def test_handle_no_upstreams_with_stats_records_query_result(set_runtime_snapsho
     stats = _Stats()
     set_runtime_snapshot(plugins=[], upstream_addrs=[], stats_collector=stats)
 
-    h, sock = _mk_handler(q.pack())
-    h.handle()
-
-    wire = sock.sent[-1][0]
-    resp = DNSRecord.parse(wire)
+    out = srv.resolve_query_bytes(q.pack(), "127.0.0.1")
+    resp = DNSRecord.parse(out)
     assert resp.header.rcode == RCODE.SERVFAIL
 
     kinds = [k for k, _ in stats.calls]
@@ -343,8 +316,7 @@ def test_handle_all_failed_with_stats_records_upstream_rcode(monkeypatch, set_ru
         stats_collector=stats,
     )
 
-    h, sock = _mk_handler(q.pack())
-    h.handle()
+    srv.resolve_query_bytes(q.pack(), "127.0.0.1")
 
     kinds = [k for k, _ in stats.calls]
     assert "record_upstream_result" in kinds
@@ -391,8 +363,7 @@ def test_handle_upstream_success_records_query_result_upstream_id_and_url(
         stats_collector=stats,
     )
 
-    h, _sock = _mk_handler(q.pack())
-    h.handle()
+    srv.resolve_query_bytes(q.pack(), "127.0.0.1")
 
     query_result_entries = [
         payload for kind, payload in stats.calls if kind == "record_query_result"
@@ -430,9 +401,8 @@ def testfoghorn_dnssec_dnssec_validate_upstream_ad_pass(monkeypatch, set_runtime
         dnssec_validation="upstream_ad",
     )
 
-    h1, sock1 = _mk_handler(base_q.pack())
-    h1.handle()
-    r1 = DNSRecord.parse(sock1.sent[-1][0])
+    out = srv.resolve_query_bytes(base_q.pack(), "127.0.0.1")
+    r1 = DNSRecord.parse(out)
     assert r1.header.rcode == RCODE.NOERROR
 
 
@@ -469,9 +439,8 @@ def testfoghorn_dnssec_dnssec_validate_local_true(monkeypatch, set_runtime_snaps
         dnssec_validation="local",
     )
 
-    h1, s1 = _mk_handler(q.pack())
-    h1.handle()
-    assert DNSRecord.parse(s1.sent[-1][0]).header.rcode == RCODE.NOERROR
+    out = srv.resolve_query_bytes(q.pack(), "127.0.0.1")
+    assert DNSRecord.parse(out).header.rcode == RCODE.NOERROR
 
 
 def test_resolve_core_dnssec_upstream_ad_shared_helper(monkeypatch, set_runtime_snapshot):

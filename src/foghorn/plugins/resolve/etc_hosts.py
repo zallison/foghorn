@@ -125,9 +125,7 @@ class EtcHosts(BasePlugin):
         if raw_paths is not None:
             provided = [str(p) for p in as_list(raw_paths, "file_paths")]
         if legacy_path:
-            logger.info(
-                "EtcHosts: using legacy config key 'file_path'; prefer 'file_paths'"
-            )
+            logger.info("EtcHosts: using legacy config key 'file_path'; prefer 'file_paths'")
             provided = (provided or []) + [str(legacy_path)]
 
         self.file_paths: List[str] = self._normalize_paths(provided)
@@ -142,12 +140,8 @@ class EtcHosts(BasePlugin):
         # Watchdog reload debouncing: avoid tight reload loops when a single
         # change event causes additional filesystem notifications (e.g. from
         # our own reload reads).
-        watchdog_interval = as_float(
-            self.config.get("watchdog_min_interval_seconds", 1.0)
-        )
-        self._watchdog_min_interval = (
-            1.0 if watchdog_interval is None else watchdog_interval
-        )
+        watchdog_interval = as_float(self.config.get("watchdog_min_interval_seconds", 1.0))
+        self._watchdog_min_interval = 1.0 if watchdog_interval is None else watchdog_interval
         self._last_watchdog_reload_ts = 0.0
         # Timer used to coalesce multiple rapid watchdog events into a single
         # deferred reload while still guaranteeing that no change is lost.
@@ -157,9 +151,7 @@ class EtcHosts(BasePlugin):
         # Polling-based fallback reload behaviour (useful when filesystem
         # events are not delivered, such as in certain container or bind-mount
         # environments).
-        poll_interval = as_float(
-            self.config.get("watchdog_poll_interval_seconds", 60.0)
-        )
+        poll_interval = as_float(self.config.get("watchdog_poll_interval_seconds", 60.0))
         self._poll_interval = 60.0 if poll_interval is None else poll_interval
         self._poll_interval_configured = "watchdog_poll_interval_seconds" in self.config
         self._last_stat_snapshot: Optional[list[_StatSnapshotEntry]] = None
@@ -187,9 +179,7 @@ class EtcHosts(BasePlugin):
         # network filesystems). When enabled, this runs alongside watchdog and
         # is further rate-limited by the reload debouncing in
         # _reload_hosts_from_watchdog.
-        if (
-            watchdog_enabled or self._poll_interval_configured
-        ) and self._poll_interval > 0.0:
+        if (watchdog_enabled or self._poll_interval_configured) and self._poll_interval > 0.0:
             logger.info(
                 "EtcHosts polling enabled (interval_seconds=%s)",
                 self._poll_interval,
@@ -237,9 +227,7 @@ class EtcHosts(BasePlugin):
         if get_data_root() is not None:
             # When data_root is configured, every hosts file path must stay under
             # it (including the historical /etc/hosts default).
-            return [
-                enforce_data_root_path(p, kind="EtcHosts file_paths") for p in paths
-            ]
+            return [enforce_data_root_path(p, kind="EtcHosts file_paths") for p in paths]
         return [os.path.expanduser(p) for p in paths]
 
     def _load_hosts(self) -> None:
@@ -266,9 +254,7 @@ class EtcHosts(BasePlugin):
             with hosts_path.open("r", encoding="utf-8") as f:
                 for line_no, raw_line in enumerate(f, start=1):
                     try:
-                        entry = parse_hosts_file_line(
-                            raw_line, source=fp, line_no=line_no
-                        )
+                        entry = parse_hosts_file_line(raw_line, source=fp, line_no=line_no)
                     except ValidationError:
                         ip_text = raw_line.split("#", 1)[0].strip().split()[0]
                         logger.warning(
@@ -474,9 +460,7 @@ class EtcHosts(BasePlugin):
                 return paths
             if get_data_root() is not None:
                 return [
-                    enforce_data_root_path(
-                        p, kind="EtcHosts admin_editable_file_paths"
-                    )
+                    enforce_data_root_path(p, kind="EtcHosts admin_editable_file_paths")
                     for p in paths
                 ]
             return paths
@@ -514,24 +498,20 @@ class EtcHosts(BasePlugin):
         """
 
         block_names = [
-            str(v)
-            for v in as_list(self.config.get("admin_block_names"), "admin_block_names")
+            str(v) for v in as_list(self.config.get("admin_block_names"), "admin_block_names")
         ]
         if block_names and update_helpers.matches_name_pattern(name, block_names):
             return False, "name blocked by admin_block_names"
 
         allow_names = [
-            str(v)
-            for v in as_list(self.config.get("admin_allow_names"), "admin_allow_names")
+            str(v) for v in as_list(self.config.get("admin_allow_names"), "admin_allow_names")
         ]
         if allow_names and not update_helpers.matches_name_pattern(name, allow_names):
             return False, "name not allowed by admin_allow_names"
 
         allow_ips = [
             str(v)
-            for v in as_list(
-                self.config.get("admin_allow_update_ips"), "admin_allow_update_ips"
-            )
+            for v in as_list(self.config.get("admin_allow_update_ips"), "admin_allow_update_ips")
         ]
         if allow_ips:
             from foghorn.utils import ip_networks
@@ -541,9 +521,7 @@ class EtcHosts(BasePlugin):
 
         block_ips = [
             str(v)
-            for v in as_list(
-                self.config.get("admin_block_update_ips"), "admin_block_update_ips"
-            )
+            for v in as_list(self.config.get("admin_block_update_ips"), "admin_block_update_ips")
         ]
         if block_ips:
             from foghorn.utils import ip_networks
@@ -553,9 +531,7 @@ class EtcHosts(BasePlugin):
 
         return True, None
 
-    def admin_validate_record_mutation(
-        self, *, name: str, value: str
-    ) -> Dict[str, object]:
+    def admin_validate_record_mutation(self, *, name: str, value: str) -> Dict[str, object]:
         """Brief: Validate an admin etc_hosts record mutation request.
 
         Inputs:
@@ -612,9 +588,7 @@ class EtcHosts(BasePlugin):
             if file_path is not None and str(file_path).strip():
                 chosen = os.path.expanduser(str(file_path).strip())
                 if chosen not in allowed_paths:
-                    raise ValueError(
-                        "file_path is not allowed by admin_editable_file_paths"
-                    )
+                    raise ValueError("file_path is not allowed by admin_editable_file_paths")
                 target_path = chosen
             else:
                 target_path = str(allowed_paths[0])
@@ -697,33 +671,16 @@ class EtcHosts(BasePlugin):
             if file_path is not None and str(file_path).strip():
                 chosen = os.path.expanduser(str(file_path).strip())
                 if chosen not in allowed_paths:
-                    raise ValueError(
-                        "file_path is not allowed by admin_editable_file_paths"
-                    )
+                    raise ValueError("file_path is not allowed by admin_editable_file_paths")
                 target_path = chosen
             else:
                 target_path = str(allowed_paths[0])
-            if os.path.exists(target_path):
-                with open(target_path, "r", encoding="utf-8") as f:
-                    existing = [ln.rstrip("\n") for ln in f.readlines()]
-                out_lines: List[str] = []
-                for raw_line in existing:
-                    line = raw_line.split("#", 1)[0].strip()
-                    if not line:
-                        out_lines.append(raw_line)
-                        continue
-                    parts = line.split()
-                    if len(parts) >= 2 and any(
-                        dns_names.normalize_name(host) == name_norm
-                        for host in parts[1:]
-                    ):
-                        continue
-                    out_lines.append(raw_line)
-                with open(target_path, "w", encoding="utf-8") as f:
-                    f.write(
-                        "\n".join(out_lines).rstrip("\n") + ("\n" if out_lines else "")
-                    )
 
+        # Remove the in-memory record BEFORE rewriting the file. The write can
+        # trigger a watchdog reload that atomically swaps self.hosts to the
+        # on-disk mapping; popping first keeps `deleted` deterministic instead
+        # of racing that swap, which would otherwise drop the key and report
+        # deleted=False even though the record was removed.
         removed = False
         lock = getattr(self, "_hosts_lock", None)
         if lock is None:
@@ -733,6 +690,24 @@ class EtcHosts(BasePlugin):
             with lock:
                 removed = self.hosts.pop(name_norm, None) is not None
                 self._entry_sources.pop(name_norm, None)
+
+        if target_path is not None and os.path.exists(target_path):
+            with open(target_path, "r", encoding="utf-8") as f:
+                existing = [ln.rstrip("\n") for ln in f.readlines()]
+            out_lines: List[str] = []
+            for raw_line in existing:
+                line = raw_line.split("#", 1)[0].strip()
+                if not line:
+                    out_lines.append(raw_line)
+                    continue
+                parts = line.split()
+                if len(parts) >= 2 and any(
+                    dns_names.normalize_name(host) == name_norm for host in parts[1:]
+                ):
+                    continue
+                out_lines.append(raw_line)
+            with open(target_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(out_lines).rstrip("\n") + ("\n" if out_lines else ""))
 
         return {
             "name": name_norm,
@@ -825,9 +800,7 @@ class EtcHosts(BasePlugin):
             return None
         if not self.targets(ctx):
             if not (
-                qtype == QTYPE.PTR
-                and reverse_qname
-                and self._targets_ptr_hostname(ctx, str(value))
+                qtype == QTYPE.PTR and reverse_qname and self._targets_ptr_hostname(ctx, str(value))
             ):
                 return None
 
@@ -889,9 +862,7 @@ class EtcHosts(BasePlugin):
             self._plugin = plugin
             self._watched = {p.resolve() for p in watched_files}
 
-        def _should_reload(
-            self, src_path: Optional[str], dest_path: Optional[str] = None
-        ) -> bool:
+        def _should_reload(self, src_path: Optional[str], dest_path: Optional[str] = None) -> bool:
             if not src_path and not dest_path:
                 return False
 
@@ -989,9 +960,7 @@ class EtcHosts(BasePlugin):
         try:
             _ = self._have_files_changed()
         except Exception:  # pragma: no cover - defensive logging only
-            logger.debug(
-                "EtcHosts: failed to establish polling baseline", exc_info=True
-            )
+            logger.debug("EtcHosts: failed to establish polling baseline", exc_info=True)
 
         thread = threading.Thread(target=self._poll_loop, name="EtcHostsPoller")
         thread.daemon = True

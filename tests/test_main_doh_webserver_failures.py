@@ -39,7 +39,6 @@ def _basic_yaml_base() -> str:
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
     )
 
 
@@ -108,7 +107,6 @@ def test_doh_enabled_start_returns_none_is_fatal(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
     )
 
     _patch_minimal_server(monkeypatch)

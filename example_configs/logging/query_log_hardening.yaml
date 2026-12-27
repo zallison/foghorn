@@ -31,7 +31,6 @@ server:
   resolver:
     mode: forward
     timeout_ms: 2000
-    use_asyncio: true
 
 upstreams:
   strategy: failover

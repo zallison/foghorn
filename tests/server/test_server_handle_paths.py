@@ -1,5 +1,5 @@
 """
-Brief: Comprehensive path tests for foghorn.servers.server.DNSUDPHandler.handle and helpers.
+Brief: Comprehensive path tests for the shared resolver pipeline and helpers.
 
 Inputs:
   - None
@@ -12,28 +12,11 @@ from dnslib import RCODE, DNSRecord
 
 import foghorn.servers.server as srv
 from foghorn.plugins.resolve import base as plugin_base
+from foghorn.servers.server import resolve_query_bytes
 from foghorn.servers.server_response_utils import compute_effective_ttl
-from foghorn.servers.udp_server import DNSUDPHandler
 
 
-def _mk_handler(query_wire: bytes, client_ip: str = "127.0.0.1"):
-    # Build a handler instance without BaseRequestHandler.__init__
-    h = DNSUDPHandler.__new__(DNSUDPHandler)
-
-    class _Sock:
-        def __init__(self):
-            self.sent = []
-
-        def sendto(self, data, addr):
-            self.sent.append((data, addr))
-
-    sock = _Sock()
-    h.request = (query_wire, sock)
-    h.client_address = (client_ip, 55335)
-    return h, sock
-
-
-def test_handle_no_upstreams_returns_servfail_and_caches(set_runtime_snapshot):
+def test_no_upstreams_returns_servfail(set_runtime_snapshot):
     # No upstreams configured -> SERVFAIL response
     q = DNSRecord.question("no-upstreams.example", "A")
     set_runtime_snapshot(
@@ -43,25 +26,19 @@ def test_handle_no_upstreams_returns_servfail_and_caches(set_runtime_snapshot):
         resolver_mode="forward",
         forward_local=False,
     )
-    h, sock = _mk_handler(q.pack())
-
-    h.handle()
-    assert len(sock.sent) >= 1
-    wire = sock.sent[-1][0]
+    wire = resolve_query_bytes(q.pack(), "127.0.0.1")
     resp = DNSRecord.parse(wire)
     assert resp.header.rcode == RCODE.SERVFAIL
 
 
-def test_handle_upstreams_all_failed_path_records_servfail_and_caches(
-    monkeypatch, set_runtime_snapshot
-):
-    """Brief: When all upstreams fail in the core resolver, UDP handle returns SERVFAIL.
+def test_upstreams_all_failed_path_returns_servfail(monkeypatch, set_runtime_snapshot):
+    """Brief: When all upstreams fail in the core resolver, SERVFAIL is returned.
 
     Inputs:
       - monkeypatch: pytest monkeypatch fixture.
 
     Outputs:
-      - None; asserts SERVFAIL synthesized by resolve_query_bytes is sent over UDP.
+      - None; asserts SERVFAIL synthesized by resolve_query_bytes is returned.
     """
     q = DNSRecord.question("all-failed.example", "A")
     set_runtime_snapshot(
@@ -80,14 +57,12 @@ def test_handle_upstreams_all_failed_path_records_servfail_and_caches(
 
     monkeypatch.setattr(srv, "send_query_with_failover", fake_send)
 
-    h, sock = _mk_handler(q.pack())
-    h.handle()
-    wire = sock.sent[-1][0]
+    wire = resolve_query_bytes(q.pack(), "127.0.0.1")
     assert DNSRecord.parse(wire).header.rcode == RCODE.SERVFAIL
 
 
-def test_handle_post_resolve_deny_turns_into_nxdomain(monkeypatch, set_runtime_snapshot):
-    """Brief: Post-resolve deny from core resolver is surfaced as NXDOMAIN on UDP.
+def test_post_resolve_deny_turns_into_nxdomain(monkeypatch, set_runtime_snapshot):
+    """Brief: Post-resolve deny from the core resolver is surfaced as NXDOMAIN.
 
     Inputs:
       - monkeypatch: pytest monkeypatch fixture.
@@ -124,9 +99,7 @@ def test_handle_post_resolve_deny_turns_into_nxdomain(monkeypatch, set_runtime_s
         forward_local=False,
     )
 
-    h, sock = _mk_handler(q.pack())
-    h.handle()
-    wire = sock.sent[-1][0]
+    wire = resolve_query_bytes(q.pack(), "127.0.0.1")
     assert DNSRecord.parse(wire).header.rcode == RCODE.NXDOMAIN
 
 

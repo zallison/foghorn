@@ -154,7 +154,11 @@ class _UDPProtocol(asyncio.DatagramProtocol):
         self._inflight_per_ip: dict[str, int] = {}
         self._inflight_per_cidr: dict[str, int] = {}
 
-        self._transport: asyncio.DatagramTransport | None = None
+        # Duck-typed on purpose: Python 3.11's selector datagram transport is
+        # not an asyncio.DatagramTransport subclass (the ABC mixin landed in
+        # 3.12), so this is not always that ABC type. sendto_safe only needs
+        # the sendto capability, which every supported version provides.
+        self._transport: Any = None
 
     def _sendto_safe(self, data: bytes, addr: tuple[Any, ...]) -> bool:
         """Brief: Delegate to shared sendto_safe for this protocol transport.
@@ -175,10 +179,19 @@ class _UDPProtocol(asyncio.DatagramProtocol):
           - transport: asyncio transport instance provided by the event loop.
 
         Outputs:
-          - None; stores the transport when it is a DatagramTransport.
+          - None; stores the transport when it supports ``sendto``.
+
+        Notes:
+          - Duck-type on ``sendto`` rather than ``isinstance(transport,
+            asyncio.DatagramTransport)``: Python 3.11's selector datagram
+            transport does not subclass that ABC (the mixin landed in 3.12), so
+            an isinstance check would wrongly drop the transport on 3.11 and
+            every reply would be silently discarded. ``sendto`` is the capability
+            ``sendto_safe`` actually needs, and every supported version provides
+            it.
         """
 
-        if isinstance(transport, asyncio.DatagramTransport):
+        if hasattr(transport, "sendto"):
             self._transport = transport
 
     def connection_lost(self, exc: Exception | None) -> None:  # noqa: D401
@@ -259,9 +272,7 @@ class _UDPProtocol(asyncio.DatagramProtocol):
             return None, None
         return str(best_net), int(best_limit)
 
-    def datagram_received(
-        self, data: bytes, addr: tuple[Any, ...]
-    ) -> None:  # noqa: D401
+    def datagram_received(self, data: bytes, addr: tuple[Any, ...]) -> None:  # noqa: D401
         """Brief: Handle one UDP datagram.
 
         Inputs:
@@ -293,9 +304,7 @@ class _UDPProtocol(asyncio.DatagramProtocol):
         elif cur_ip >= self._max_inflight_per_ip:
             limited = True
         elif (
-            bucket_key is not None
-            and bucket_limit is not None
-            and cur_bucket >= int(bucket_limit)
+            bucket_key is not None and bucket_limit is not None and cur_bucket >= int(bucket_limit)
         ):
             limited = True
         else:
@@ -373,9 +382,7 @@ class _UDPProtocol(asyncio.DatagramProtocol):
                         len(self._inflight_per_ip),
                     )
                     self._inflight_per_ip.clear()
-            except (
-                Exception
-            ):  # pragma: nocover - defensive: counter bookkeeping should not raise
+            except Exception:  # pragma: nocover - defensive: counter bookkeeping should not raise
                 # If counters drift due to an unexpected exception, keep going.
                 warn_suppressed_exception(
                     "best-effort operation failed in servers/udp_asyncio_server.py:_UDPProtocol._handle_one",
@@ -435,9 +442,7 @@ async def serve_udp_asyncio(
     if transport_out is not None:
         try:
             transport_out["transport"] = transport
-        except (
-            Exception
-        ):  # pragma: nocover - defensive: transport_out may be a hostile mapping
+        except Exception:  # pragma: nocover - defensive: transport_out may be a hostile mapping
             warn_suppressed_exception(
                 "best-effort operation failed in servers/udp_asyncio_server.py:serve_udp_asyncio",
                 logger=logger,
@@ -446,9 +451,7 @@ async def serve_udp_asyncio(
     if started is not None:
         try:
             started.set()
-        except (
-            Exception
-        ):  # pragma: nocover - defensive: threading.Event.set should not raise
+        except Exception:  # pragma: nocover - defensive: threading.Event.set should not raise
             warn_suppressed_exception(
                 "best-effort operation failed in servers/udp_asyncio_server.py:serve_udp_asyncio",
                 logger=logger,
@@ -462,9 +465,7 @@ async def serve_udp_asyncio(
     finally:
         try:
             transport.close()
-        except (
-            Exception
-        ):  # pragma: nocover - defensive: transport.close() should not raise
+        except Exception:  # pragma: nocover - defensive: transport.close() should not raise
             warn_suppressed_exception(
                 "best-effort operation failed in servers/udp_asyncio_server.py:serve_udp_asyncio",
                 logger=logger,
@@ -595,9 +596,7 @@ def start_udp_asyncio_threaded(
             state["exc"] = exc
             try:
                 started.set()
-            except (
-                Exception
-            ):  # pragma: nocover - defensive: threading.Event.set should not raise
+            except Exception:  # pragma: nocover - defensive: threading.Event.set should not raise
                 warn_suppressed_exception(
                     "best-effort operation failed in servers/udp_asyncio_server.py:start_udp_asyncio_threaded._runner",
                     logger=logger,
@@ -621,9 +620,7 @@ def start_udp_asyncio_threaded(
     # Wait for the bind to complete (or fail) so callers can decide on fallbacks.
     try:
         started.wait(timeout=float(startup_timeout_s))
-    except (
-        Exception
-    ):  # pragma: nocover - defensive: threading.Event.wait should not raise
+    except Exception:  # pragma: nocover - defensive: threading.Event.wait should not raise
         warn_suppressed_exception(
             "best-effort operation failed in servers/udp_asyncio_server.py:start_udp_asyncio_threaded",
             logger=logger,
@@ -648,9 +645,7 @@ def start_udp_asyncio_threaded(
     # target, the loop/stop_event will not be populated. Treat this as a
     # best-effort start rather than failing hard so unit tests can stub
     # Thread.start() without binding real sockets.
-    if not isinstance(loop, asyncio.AbstractEventLoop) or not isinstance(
-        stop_event, asyncio.Event
-    ):
+    if not isinstance(loop, asyncio.AbstractEventLoop) or not isinstance(stop_event, asyncio.Event):
         loop = None
         stop_event = None
 

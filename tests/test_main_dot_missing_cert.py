@@ -35,44 +35,29 @@ def test_main_dot_missing_cert_logs_error(monkeypatch, caplog):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
     )
 
-    import socketserver
-
-    class DummyUDPServer:
-        def __init__(self, *_a, **_kw):
-            self.daemon_threads = True
-
-        def serve_forever(self) -> None:
-            return None
-
-        def shutdown(self) -> None:
-            return None
-
-        def server_close(self) -> None:
-            return None
+    from foghorn.servers import udp_asyncio_server as udp_asyncio_mod
 
     class DummyThread:
-        def __init__(self, target=None, name=None, daemon=None) -> None:  # noqa: D401
-            """Thread stub that avoids starting real background threads."""
-
-            self._target = target
-            self.name = name
-            self.daemon = daemon
-
-        def start(self) -> None:
-            # Do not execute target (which would run UDP serve_forever()).
-            return None
-
         def is_alive(self) -> bool:
             return False
 
         def join(self, timeout=None) -> None:  # noqa: ARG002
             return None
 
-    monkeypatch.setattr(socketserver, "ThreadingUDPServer", DummyUDPServer)
-    monkeypatch.setattr(main_mod.threading, "Thread", DummyThread)
+    class DummyHandle:
+        def __init__(self) -> None:
+            self.thread = DummyThread()
+
+        def stop(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        udp_asyncio_mod,
+        "start_udp_asyncio_threaded",
+        lambda *a, **k: DummyHandle(),
+    )
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod, "start_webserver", lambda *a, **k: None)
 

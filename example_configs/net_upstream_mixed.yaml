@@ -29,4 +29,3 @@ server:
     udp_payload_size: 1232
   resolver:
     timeout_ms: 1200
-    use_asyncio: true

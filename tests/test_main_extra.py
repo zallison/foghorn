@@ -834,12 +834,11 @@ def test_start_doh_server_wrapper(monkeypatch):
         lambda b, ip: b,
         cert_file="c",
         key_file="k",
-        use_asyncio=False,
-        allow_threaded_fallback=False,
     )
     assert result == "handle"
     assert captured["host"] == "127.0.0.1"
-    assert captured["kw"]["use_asyncio"] is False
+    assert captured["kw"]["cert_file"] == "c"
+    assert captured["kw"]["key_file"] == "k"
 
 
 def test_start_webserver_wrapper(monkeypatch):
@@ -880,11 +879,9 @@ def _base_yaml():
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1043,14 +1040,8 @@ def test_main_udp_asyncio_permission_error_no_fallback_returns_1(monkeypatch):
         raise PermissionError("denied")
 
     monkeypatch.setattr(udp_mod, "start_udp_asyncio_threaded", boom)
-    monkeypatch.setattr(main_mod, "_start_asyncio_server", lambda *a, **k: None)
 
-    yaml_data = _base_yaml().replace(
-        "use_asyncio: true\n",
-        "use_asyncio: true\n      exit_on_asyncio_failure: true\n",
-        1,
-    )
-    with patch("builtins.open", mock_open(read_data=yaml_data)):
+    with patch("builtins.open", mock_open(read_data=_base_yaml())):
         rc = main_mod.main(["--config", "cfg.yaml"])
     assert rc == 1
 
@@ -1069,26 +1060,6 @@ def test_main_udp_asyncio_generic_exception_returns_1(monkeypatch):
     assert rc == 1
 
 
-def test_main_threaded_udp_non_loopback_refused(monkeypatch):
-    _patch_common(monkeypatch)
-
-    from foghorn.servers import udp_asyncio_server as udp_mod
-
-    def boom(*a, **kw):
-        raise PermissionError("denied")
-
-    monkeypatch.setattr(udp_mod, "start_udp_asyncio_threaded", boom)
-
-    yaml_data = (
-        _base_yaml()
-        .replace("host: 127.0.0.1\n", "host: 0.0.0.0\n", 1)
-        .replace("use_asyncio: true\n", "use_asyncio: false\n", 1)
-    )
-    with patch("builtins.open", mock_open(read_data=yaml_data)):
-        rc = main_mod.main(["--config", "cfg.yaml"])
-    assert rc == 1
-
-
 def test_main_doh_tls_consistency_error_returns_1(monkeypatch):
     _patch_common(monkeypatch)
 
@@ -1099,7 +1070,6 @@ def test_main_doh_tls_consistency_error_returns_1(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "    doh:\n"
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
@@ -1108,7 +1078,6 @@ def test_main_doh_tls_consistency_error_returns_1(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1139,7 +1108,6 @@ def test_main_doh_start_exception_returns_1(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "    doh:\n"
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
@@ -1147,7 +1115,6 @@ def test_main_doh_start_exception_returns_1(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1176,7 +1143,6 @@ def test_main_doh_returns_none_returns_1(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "    doh:\n"
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
@@ -1184,7 +1150,6 @@ def test_main_doh_returns_none_returns_1(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1215,11 +1180,9 @@ def test_main_webserver_exception_returns_1(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "  http:\n"
         "    enabled: true\n"
         "    host: 127.0.0.1\n"
@@ -1248,11 +1211,9 @@ def test_main_webserver_returns_none_returns_1(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "  http:\n"
         "    enabled: true\n"
         "    host: 127.0.0.1\n"
@@ -1306,7 +1267,6 @@ def test_main_dot_tls_error_returns_1(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "    dot:\n"
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
@@ -1314,7 +1274,6 @@ def test_main_dot_tls_error_returns_1(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1333,41 +1292,6 @@ def test_main_dot_tls_error_returns_1(monkeypatch):
     with patch("builtins.open", mock_open(read_data=yaml_data)):
         rc = main_mod.main(["--config", "cfg.yaml"])
     assert rc == 1
-
-
-def test_main_tcp_threaded_non_loopback_refused(monkeypatch):
-    _patch_common(monkeypatch)
-
-    yaml_data = (
-        "server:\n"
-        "  listen:\n"
-        "    udp:\n"
-        "      enabled: false\n"
-        "    tcp:\n"
-        "      enabled: true\n"
-        "      host: 0.0.0.0\n"
-        "      port: 5355\n"
-        "      use_asyncio: false\n"
-        "  resolver:\n"
-        "    mode: forward\n"
-        "    timeout_ms: 2000\n"
-        "    use_asyncio: false\n"
-        "upstreams:\n"
-        "  strategy: failover\n"
-        "  max_concurrent: 1\n"
-        "  endpoints:\n"
-        "    - host: 1.1.1.1\n"
-        "      port: 53\n"
-        "plugins: []\n"
-    )
-    with patch("builtins.open", mock_open(read_data=yaml_data)):
-        rc = main_mod.main(["--config", "cfg.yaml"])
-    assert rc == 1
-
-
-# ---------------------------------------------------------------------------
-# Additional main() paths
-# ---------------------------------------------------------------------------
 
 
 def test_main_non_serve_action_dispatched(monkeypatch):
@@ -1478,7 +1402,6 @@ def test_main_tcp_asyncio_path(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1516,7 +1439,6 @@ def test_main_dot_missing_cert_returns_1(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "    dot:\n"
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
@@ -1524,7 +1446,6 @@ def test_main_dot_missing_cert_returns_1(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1552,7 +1473,6 @@ def test_main_doh_materialize_exception_continues(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "    doh:\n"
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
@@ -1560,7 +1480,6 @@ def test_main_doh_materialize_exception_continues(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1582,41 +1501,6 @@ def test_main_doh_materialize_exception_continues(monkeypatch):
     assert rc == 0
 
 
-def test_main_doh_threaded_fallback_warning(monkeypatch):
-    _patch_common(monkeypatch)
-
-    yaml_data = (
-        "server:\n"
-        "  listen:\n"
-        "    udp:\n"
-        "      enabled: true\n"
-        "      host: 127.0.0.1\n"
-        "      port: 5354\n"
-        "      use_asyncio: true\n"
-        "    doh:\n"
-        "      enabled: true\n"
-        "      host: 0.0.0.0\n"
-        "      port: 8153\n"
-        "      allow_threaded_fallback: true\n"
-        "  resolver:\n"
-        "    mode: forward\n"
-        "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
-        "upstreams:\n"
-        "  strategy: failover\n"
-        "  max_concurrent: 1\n"
-        "  endpoints:\n"
-        "    - host: 1.1.1.1\n"
-        "      port: 53\n"
-        "plugins: []\n"
-    )
-
-    monkeypatch.setattr(main_mod, "start_doh_server", lambda *a, **k: object())
-    with patch("builtins.open", mock_open(read_data=yaml_data)):
-        rc = main_mod.main(["--config", "cfg.yaml"])
-    assert rc == 0
-
-
 def test_main_doh_import_error_returns_1(monkeypatch):
     _patch_common(monkeypatch)
 
@@ -1627,7 +1511,6 @@ def test_main_doh_import_error_returns_1(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "    doh:\n"
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
@@ -1635,7 +1518,6 @@ def test_main_doh_import_error_returns_1(monkeypatch):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "upstreams:\n"
         "  strategy: failover\n"
         "  max_concurrent: 1\n"
@@ -1670,11 +1552,9 @@ def test_main_webserver_success_sets_listener(monkeypatch):
         "      enabled: true\n"
         "      host: 127.0.0.1\n"
         "      port: 5354\n"
-        "      use_asyncio: true\n"
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         "  http:\n"
         "    enabled: true\n"
         "    host: 127.0.0.1\n"
@@ -1852,7 +1732,6 @@ def _usr_yaml(stats_enabled=True, reset_flag=True):
         "  resolver:\n"
         "    mode: forward\n"
         "    timeout_ms: 2000\n"
-        "    use_asyncio: true\n"
         f"stats:\n  enabled: {str(stats_enabled).lower()}\n  sigusr1_resets_stats: {str(reset_flag).lower()}\n  sigusr2_resets_stats: {str(reset_flag).lower()}\n"
     )
 

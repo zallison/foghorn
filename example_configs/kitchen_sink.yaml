@@ -257,7 +257,6 @@ server:
     resolver_executor_workers: null
     bg_executor_workers: 4
     bg_executor_max_pending: 128
-    allow_unsafe_threaded_listeners: false
 
   features:
     enable_ede: false
@@ -282,7 +281,7 @@ server:
       enabled: false
       host: 127.0.0.1
       port: 5335
-      # Connection hardening (asyncio and threaded TCP listeners)
+      # Connection hardening (asyncio TCP listener)
       max_connections: 1024
       max_connections_per_ip: 64
       max_queries_per_connection: 100
@@ -309,9 +308,6 @@ server:
       enabled: false
       host: 127.0.0.1
       port: 5380
-      # When false, refuse to start the threaded stdlib DoH fallback when
-      # FastAPI/uvicorn or asyncio is unavailable.
-      allow_threaded_fallback: true
   cache:
     module: in_memory_ttl
     config:
@@ -333,7 +329,6 @@ server:
     # Default true preserves split-horizon recursion.
     allow_private_destinations: true
     destination_allowlist: []
-    use_asyncio: true
   http:
     enabled: false
     host: 127.0.0.1
@@ -345,9 +340,6 @@ server:
     enable_schema: true
     enable_docs: true
 
-    # When false, refuse to start the threaded stdlib admin HTTP fallback when
-    # FastAPI/uvicorn or asyncio is unavailable.
-    allow_threaded_fallback: true
 
     # Optional HTTPS for the admin listener (same shape as listen.doh).
     # When both are set, Foghorn serves HTTPS directly; omit both for plain HTTP.

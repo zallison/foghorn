@@ -1,12 +1,11 @@
 # Foghorn Admin HTTP API (Webserver + Resolve plugin integration)
 
 This document lists the HTTP API endpoints implemented under:
-- `src/foghorn/servers/webserver/` (FastAPI + threaded fallback)
+- `src/foghorn/servers/webserver/` (FastAPI/uvicorn)
 - `src/foghorn/plugins/resolve/` (endpoints that expose Resolve plugin data via the webserver)
 
 Notes:
 - The canonical API is versioned under `/api/v1/...`, with a small set of convenience aliases (for example `/stats`).
-- The FastAPI and threaded fallback implementations are intended to expose the same URLs.
 
 ## Example placeholders used in this doc
 All examples use dummy values; replace them with your real deployment values.
@@ -1642,8 +1641,7 @@ Outputs:
 - Success: HTTP 200 with `Content-Type: application/dns-message` and a DNS wire-format response body.
 - Errors:
   - HTTP 400 for missing/invalid `dns` parameter.
-  - FastAPI DoH path: HTTP 504 when the shared resolver returns an empty response (interpreted as drop/timeout).
-  - Threaded DoH fallback: when the shared resolver returns an empty response, the server closes the connection without an HTTP response.
+  - HTTP 504 when the shared resolver returns an empty response (interpreted as drop/timeout).
 
 ### POST `/dns-query`
 Auth: none
@@ -1672,8 +1670,7 @@ Outputs:
 - Success: HTTP 200 with `Content-Type: application/dns-message`.
 - Errors:
   - HTTP 415 when `Content-Type` is not `application/dns-message`.
-  - FastAPI DoH path: HTTP 504 when the shared resolver returns an empty response (interpreted as drop/timeout).
-  - Threaded DoH fallback: when the shared resolver returns an empty response, the server closes the connection without an HTTP response.
+  - HTTP 504 when the shared resolver returns an empty response (interpreted as drop/timeout).
 
 ---
 
