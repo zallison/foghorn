@@ -2,13 +2,13 @@
 """Brief: Upgrade a foghorn stats SQLite query_log table to the current schema.
 
 Idempotent offline schema upgrade for deployments whose stats database
-predates the latency_ms, client_host and server_id query-log columns.
-Detects the live schema via sqlite_master / PRAGMA table_info (sqlite's
-equivalent of information_schema) and only issues ALTER TABLE for columns
-that are missing. Covers both the sqlite query-log plugin backend
-(SqliteStatsStore) and the legacy StatsSQLiteStore, which share the
-query_log table. Run with foghorn stopped; the backends fail closed with a
-QueryLogSchemaError until this migration has run.
+predates the latency_ms, client_host, server_id, listener_id and protocol
+query-log columns. Detects the live schema via sqlite_master / PRAGMA
+table_info (sqlite's equivalent of information_schema) and only issues
+ALTER TABLE for columns that are missing. Covers both the sqlite query-log
+plugin backend (SqliteStatsStore) and the legacy StatsSQLiteStore, which
+share the query_log table. Run with foghorn stopped; the backends fail
+closed with a QueryLogSchemaError until this migration has run.
 
 Usage:
     scripts/migrate_query_log_client_host.py --dry-run path/to/stats.db
@@ -29,6 +29,8 @@ ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
     ("latency_ms", "REAL"),
     ("client_host", "TEXT"),
     ("server_id", "TEXT"),
+    ("listener_id", "TEXT"),
+    ("protocol", "TEXT"),
 )
 
 
@@ -111,8 +113,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Upgrade the foghorn stats query_log table to the current schema "
-            "(adds latency_ms, client_host, server_id when missing; "
-            "idempotent; run with foghorn stopped)."
+            "(adds latency_ms, client_host, server_id, listener_id, protocol "
+            "when missing; idempotent; run with foghorn stopped)."
         )
     )
     parser.add_argument("db_path", help="path to the stats sqlite database")

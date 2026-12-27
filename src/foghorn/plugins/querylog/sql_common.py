@@ -425,6 +425,8 @@ class SqlStatsStoreBase(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:
         """Dispatch a DNS query entry synchronously or via async worker.
 
@@ -442,6 +444,8 @@ class SqlStatsStoreBase(BaseStatsStore):
             latency_ms: Optional end-to-end latency in milliseconds.
             client_host: Optional hostname hint for client_ip (accepted for
             signature parity; not persisted by this backend).
+            listener_id: Optional listener bind address ("host:port").
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh").
 
 
         Outputs:
@@ -463,6 +467,8 @@ class SqlStatsStoreBase(BaseStatsStore):
                 result_json,
                 latency_ms,
                 client_host,
+                listener_id,
+                protocol,
             )
         else:
             self._insert_query_log(
@@ -478,6 +484,8 @@ class SqlStatsStoreBase(BaseStatsStore):
                 result_json,
                 latency_ms,
                 client_host,
+                listener_id,
+                protocol,
             )
 
     def _insert_query_log(
@@ -494,6 +502,8 @@ class SqlStatsStoreBase(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:
         """Append a DNS query entry to the query_log table.
 
@@ -512,6 +522,10 @@ class SqlStatsStoreBase(BaseStatsStore):
                 the caller has no timing).
             client_host: Optional hostname hint for client_ip (accepted for
             signature parity; not persisted by this backend).
+            listener_id: Optional listener bind address ("host:port"; NULL when
+                the listener identity is unknown).
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh";
+                NULL when the transport is unknown).
 
 
         Outputs:
@@ -521,8 +535,8 @@ class SqlStatsStoreBase(BaseStatsStore):
         ph = self._placeholder
         sql = (
             "INSERT INTO query_log (ts, client_ip, name, qtype, upstream_id, rcode, "  # noqa: S608 - placeholder token validated in __init__
-            "status, error, first, result_json, latency_ms, server_id) "
-            f"VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph})"  # noqa: S608 - placeholder token validated in __init__
+            "status, error, first, result_json, latency_ms, server_id, listener_id, protocol) "
+            f"VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph})"  # noqa: S608 - placeholder token validated in __init__
         )
         self._execute(
             sql,
@@ -539,6 +553,8 @@ class SqlStatsStoreBase(BaseStatsStore):
                 result_json,
                 float(latency_ms) if latency_ms is not None else None,
                 self._server_id,
+                listener_id if listener_id else None,
+                protocol if protocol else None,
             ),
             mark_query_log_retention=True,
         )

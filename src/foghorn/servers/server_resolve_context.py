@@ -198,6 +198,7 @@ class ResolutionContext:
     stats: object | None
     t0: float | None
     request_result_meta: dict[str, Any]
+    listener_id: str | None = None
     ede_code_for_logs: int | None = None
     ede_text_for_logs: str | None = None
     req: object | None = None

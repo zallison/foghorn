@@ -2,10 +2,11 @@
 """Brief: Upgrade a foghorn stats MySQL/MariaDB query_log table to the current schema.
 
 Idempotent offline schema upgrade for deployments whose stats database
-predates the latency_ms and server_id query-log columns. Detects the live
-schema via information_schema.COLUMNS and only issues ALTER TABLE for
-columns that are missing. Run with foghorn stopped; the backend fails closed
-with a QueryLogSchemaError until this migration has run.
+predates the latency_ms, server_id, listener_id and protocol query-log
+columns. Detects the live schema via information_schema.COLUMNS and only
+issues ALTER TABLE for columns that are missing. Run with foghorn stopped;
+the backend fails closed with a QueryLogSchemaError until this migration
+has run.
 
 Usage:
     scripts/migrate_query_log_mysql.py --dry-run --database foghorn_stats
@@ -26,6 +27,8 @@ from foghorn.plugins.db_drivers import import_mysql_driver
 ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
     ("latency_ms", "DOUBLE NULL"),
     ("server_id", "VARCHAR(64) NULL"),
+    ("listener_id", "VARCHAR(128) NULL"),
+    ("protocol", "VARCHAR(16) NULL"),
 )
 
 
@@ -110,8 +113,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Upgrade the foghorn stats MySQL/MariaDB query_log table to the "
-            "current schema (adds latency_ms, server_id when missing; "
-            "idempotent; run with foghorn stopped)."
+            "current schema (adds latency_ms, server_id, listener_id, protocol "
+            "when missing; idempotent; run with foghorn stopped)."
         )
     )
     parser.add_argument("--host", default="127.0.0.1", help="database host")

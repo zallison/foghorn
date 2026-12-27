@@ -46,6 +46,8 @@ _QUERY_LOG_COLUMNS: Tuple[str, ...] = (
     "result_json",
     "latency_ms",
     "server_id",
+    "listener_id",
+    "protocol",
 )
 
 
@@ -694,6 +696,8 @@ def test_query_log_presence_and_selection(fake_mysql_driver) -> None:  # type: i
             '{"dnssec_status": "dnssec_secure"}',
             12.5,
             "srv-a",
+            "127.0.0.1:53",
+            "udp",
         ),
         # Non-dict JSON value.
         (
@@ -708,6 +712,8 @@ def test_query_log_presence_and_selection(fake_mysql_driver) -> None:  # type: i
             None,
             None,
             "[1, 2, 3]",
+            None,
+            None,
             None,
             None,
         ),
@@ -726,6 +732,8 @@ def test_query_log_presence_and_selection(fake_mysql_driver) -> None:  # type: i
             "not-json",
             None,
             None,
+            None,
+            None,
         ),
     ]
 
@@ -740,6 +748,8 @@ def test_query_log_presence_and_selection(fake_mysql_driver) -> None:  # type: i
     assert first["id"] == 1
     assert first["result"]["dnssec_status"] == "dnssec_secure"
     assert first["server_id"] == "srv-a"
+    assert first["listener_id"] == "127.0.0.1:53"
+    assert first["protocol"] == "udp"
 
     second = res["items"][1]
     assert second["id"] == 2

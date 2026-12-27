@@ -28,6 +28,8 @@ DEFAULT_QUERY_LOG_GROUP_BY_COLUMNS: dict[str, str] = {
     "rcode": "rcode",
     "status": "status",
     "server_id": "server_id",
+    "listener_id": "listener_id",
+    "protocol": "protocol",
 }
 
 # Driver placeholders accepted by query-log SQL backends.
@@ -71,6 +73,8 @@ _QUERY_LOG_PREDICATES: dict[str, tuple[str, int]] = {
         2,
     ),
     "status_eq_lower": ("LOWER(COALESCE(status, '')) = {ph}", 1),
+    "listener_id_eq": ("listener_id = {ph}", 1),
+    "protocol_eq_lower": ("LOWER(COALESCE(protocol, '')) = {ph}", 1),
     "source_in_result_json": (
         "(LOWER(result_json) LIKE {ph}{esc} OR " "LOWER(result_json) LIKE {ph}{esc})",
         2,
@@ -542,6 +546,8 @@ def build_query_log_select_where(
     ede_code: int | None = None,
     ede_code_invalid: bool = False,
     has_ede_code_filter: bool = False,
+    listener_id: str | None = None,
+    protocol: str | None = None,
     min_latency_ms: float | None = None,
     max_latency_ms: float | None = None,
     start_ts: float | None = None,
@@ -557,6 +563,9 @@ def build_query_log_select_where(
       - client_ip/qtype/qname/rcode/status/source: Optional filter values
         (each <= MAX_QUERY_LOG_FILTER_LENGTH characters; ValueError beyond).
       - ede_code/ede_code_invalid/has_ede_code_filter: EDE filter state.
+      - listener_id: Optional exact listener bind address ("host:port") filter.
+      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+        matched case-insensitively.
       - min_latency_ms/max_latency_ms/start_ts/end_ts: Optional bounds.
       - like_escape_sql: ESCAPE literal from ALLOWED_LIKE_ESCAPE_SQL, or None
         to omit the ESCAPE clause (MySQL/MariaDB backends pass None).
@@ -588,6 +597,12 @@ def build_query_log_select_where(
             b.add("never_match")
         else:
             b.add("ede_code_in_result_json", *_ede_code_like_params(int(ede_code)))
+    if listener_id:
+        b.add("listener_id_eq", _validated_filter(listener_id, "listener_id"))
+    if protocol:
+        # protocol_eq_lower compares against LOWER(column); lowercase the bound
+        # value so mixed-case input cannot silently miss.
+        b.add("protocol_eq_lower", _validated_filter(protocol, "protocol").lower())
     if min_latency_ms is not None:
         b.add("latency_ms_ge", min_latency_ms)
     if max_latency_ms is not None:
@@ -666,6 +681,8 @@ def build_query_log_aggregate_where(
     qtype: str | None = None,
     qname: str | None = None,
     rcode: str | None = None,
+    listener_id: str | None = None,
+    protocol: str | None = None,
     like_escape_sql: str | None = LIKE_ESCAPE_SQL_STANDARD,
 ) -> tuple[str, list[Any]]:
     """Brief: Build aggregate_query_log_counts WHERE SQL and bind params.
@@ -676,6 +693,8 @@ def build_query_log_aggregate_where(
         paths pass "subdomain_escaped" — name plus subdomains, escaped).
       - start_ts/end_ts: Inclusive/exclusive window bounds (always applied).
       - client_ip/qtype/qname/rcode: Optional filters.
+      - listener_id: Optional exact listener bind address ("host:port") filter.
+      - protocol: Optional transport name filter, matched case-insensitively.
       - like_escape_sql: ESCAPE literal from ALLOWED_LIKE_ESCAPE_SQL, or None
         to omit the ESCAPE clause (MySQL/MariaDB backends pass None).
 
@@ -694,4 +713,8 @@ def build_query_log_aggregate_where(
         _add_qname(b, qname, qname_mode=qname_mode)
     if rcode:
         b.add("rcode_eq", rcode)
+    if listener_id:
+        b.add("listener_id_eq", listener_id)
+    if protocol:
+        b.add("protocol_eq_lower", protocol.lower())
     return b.as_pair()

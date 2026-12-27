@@ -109,7 +109,12 @@ _MAX_SPLIT_DEPTH = 12
 # this backend). Existing databases missing any of them fail closed at
 # startup until the offline migration script runs; fresh installs create the
 # full schema and are unaffected.
-QUERY_LOG_REQUIRED_COLUMNS: tuple[str, ...] = ("latency_ms", "server_id")
+QUERY_LOG_REQUIRED_COLUMNS: tuple[str, ...] = (
+    "latency_ms",
+    "server_id",
+    "listener_id",
+    "protocol",
+)
 
 # Offline migration script for this backend's query_log schema.
 QUERY_LOG_MIGRATION_SCRIPT = "scripts/migrate_query_log_mysql.py"
@@ -439,6 +444,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
                 result_json  MEDIUMTEXT NOT NULL,
                 latency_ms   DOUBLE NULL,
                 server_id    VARCHAR(64) NULL,
+                listener_id  VARCHAR(128) NULL,
+                protocol     VARCHAR(16) NULL,
                 PRIMARY KEY (id),
                 INDEX idx_query_log_ts (ts),
                 INDEX idx_query_log_name_ts (name, ts),
@@ -867,6 +874,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
         status: Optional[str] = None,
         source: Optional[str] = None,
         ede_code: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -884,6 +893,9 @@ class MySqlStatsStore(SqlStatsStoreBase):
             status: Optional status filter.
             source: Optional result.source filter.
             ede_code: Optional result.ede_code filter.
+            listener_id: Optional exact listener bind address ("host:port") filter.
+            protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+                matched case-insensitively.
             min_latency_ms: Optional inclusive lower bound for per-query
                 latency (milliseconds); rows without recorded latency (NULL)
                 never match when a bound is set.
@@ -906,6 +918,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
             status=status,
             source=source,
             ede_code=ede_code,
+            listener_id=listener_id,
+            protocol=protocol,
             min_latency_ms=min_latency_ms,
             max_latency_ms=max_latency_ms,
             start_ts=start_ts,
@@ -931,6 +945,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
             ede_code=normalized_args["ede_code"],
             ede_code_invalid=bool(normalized_args["ede_code_invalid"]),
             has_ede_code_filter=bool(normalized_args["has_ede_code_filter"]),
+            listener_id=normalized_args["listener_id"],
+            protocol=normalized_args["protocol"],
             min_latency_ms=normalized_args["min_latency_ms"],
             max_latency_ms=normalized_args["max_latency_ms"],
             start_ts=normalized_args["start_ts"],
@@ -956,7 +972,7 @@ class MySqlStatsStore(SqlStatsStoreBase):
         ph = self._placeholder
         sql = sql_concat(
             "SELECT id, ts, client_ip, name, qtype, upstream_id, rcode, status, "
-            "error, first, result_json, latency_ms, server_id "
+            "error, first, result_json, latency_ms, server_id, listener_id, protocol "
             "FROM query_log",
             where_sql,
             " ORDER BY ts DESC, id DESC LIMIT ",
@@ -982,6 +998,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
             result_json,
             latency_ms_row,
             server_id_row,
+            listener_id_row,
+            protocol_row,
         ) in cur2:
             try:
                 result_obj = json.loads(result_json or "{}")
@@ -989,6 +1007,10 @@ class MySqlStatsStore(SqlStatsStoreBase):
                     result_obj = {"value": result_obj}
             except Exception:
                 result_obj = {}
+
+            source_val = result_obj.get("source")
+            if source_val is not None and not isinstance(source_val, str):
+                source_val = str(source_val)
 
             items.append(
                 {
@@ -1007,6 +1029,11 @@ class MySqlStatsStore(SqlStatsStoreBase):
                         round(float(latency_ms_row), 3) if latency_ms_row is not None else None
                     ),
                     "server_id": (str(server_id_row) if server_id_row is not None else None),
+                    "listener_id": (
+                        str(listener_id_row) if listener_id_row is not None else None
+                    ),
+                    "protocol": (str(protocol_row) if protocol_row is not None else None),
+                    "source": (source_val if isinstance(source_val, str) else None),
                 }
             )
 
@@ -1032,6 +1059,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
         qtype: Optional[str] = None,
         qname: Optional[str] = None,
         rcode: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         group_by: Optional[str] = None,
     ) -> QueryLogAggregateResult:
         """Aggregate query_log counts into fixed time buckets.
@@ -1044,7 +1073,11 @@ class MySqlStatsStore(SqlStatsStoreBase):
             qtype: Optional qtype filter.
             qname: Optional domain filter (name and subdomains).
             rcode: Optional rcode filter.
-            group_by: Optional grouping dimension (client_ip/qtype/qname/rcode).
+            listener_id: Optional exact listener bind address ("host:port") filter.
+            protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+                matched case-insensitively.
+            group_by: Optional grouping dimension (client_ip/qtype/qname/rcode/
+                listener_id/protocol).
 
         Outputs:
             Mapping with window metadata and aggregated bucket counts. Dense
@@ -1071,6 +1104,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
         qname_s = BaseStatsStore._normalize_qname_filter(
             qname, qname_normalizer=dns_names.normalize_name
         )
+        listener_id_s = listener_id.strip() if listener_id else None
+        protocol_s = protocol.strip().lower() if protocol else None
 
         where_sql, params = build_query_log_aggregate_where(
             placeholder=self._placeholder,
@@ -1087,6 +1122,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
             qtype=qtype_s or None,
             qname=qname_s,
             rcode=rcode_s or None,
+            listener_id=listener_id_s or None,
+            protocol=protocol_s or None,
         )
 
         group_col, group_label = resolve_query_log_group_column(group_by)

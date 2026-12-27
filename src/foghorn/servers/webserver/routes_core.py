@@ -838,6 +838,8 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
         query_status: Annotated[str | None, Query(alias="status")] = None,
         source: str | None = None,
         ede_code: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
         min_latency_ms: float | None = None,
         max_latency_ms: float | None = None,
         start: str | None = None,
@@ -855,6 +857,8 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
                 "status": query_status,
                 "source": source,
                 "ede_code": ede_code,
+                "listener_id": listener_id,
+                "protocol": protocol,
                 "min_latency_ms": min_latency_ms,
                 "max_latency_ms": max_latency_ms,
                 "start": start,
@@ -889,6 +893,8 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
             status=params.status,
             source=params.source,
             ede_code=params.ede_code,
+            listener_id=params.listener_id,
+            protocol=params.protocol,
             min_latency_ms=params.min_latency_ms,
             max_latency_ms=params.max_latency_ms,
             start_ts=start_ts,
@@ -913,6 +919,8 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
         qtype: str | None = None,
         qname: str | None = None,
         rcode: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
         group_by: str | None = None,
     ) -> dict[str, Any]:
         params = _validate_or_400(
@@ -926,6 +934,8 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
                 "qtype": qtype,
                 "qname": qname,
                 "rcode": rcode,
+                "listener_id": listener_id,
+                "protocol": protocol,
                 "group_by": group_by,
             },
         )
@@ -973,6 +983,8 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
                 qtype=params.qtype,
                 qname=params.qname,
                 rcode=params.rcode,
+                listener_id=params.listener_id,
+                protocol=params.protocol,
                 group_by=params.group_by,
             )
         except _admin_logic.AdminLogicHttpError as exc:

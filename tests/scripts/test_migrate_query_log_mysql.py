@@ -33,7 +33,12 @@ _PRE_UPGRADE_COLUMNS = (
 
 # Columns the current query_log schema carries; mirrors the backend's
 # CREATE TABLE in foghorn.plugins.querylog.mysql_mariadb.
-_CURRENT_COLUMNS = _PRE_UPGRADE_COLUMNS + ("latency_ms", "server_id")
+_CURRENT_COLUMNS = _PRE_UPGRADE_COLUMNS + (
+    "latency_ms",
+    "server_id",
+    "listener_id",
+    "protocol",
+)
 
 
 def _load_script_module():
@@ -174,22 +179,24 @@ class _StubConn:
 
 
 def test_migrate_adds_missing_columns() -> None:
-    """Brief: Migration adds latency_ms and server_id to a stale table.
+    """Brief: Migration adds latency_ms, server_id, listener_id and protocol to a stale table.
 
     Inputs:
       - None
 
     Outputs:
-      - None; asserts exit 0, both ALTERs issued, columns added, one commit.
+      - None; asserts exit 0, all four ALTERs issued, columns added, one commit.
     """
 
     mod = _load_script_module()
     conn = _StubConn(list(_PRE_UPGRADE_COLUMNS))
 
     assert mod.migrate_connection(conn) == 0
-    assert conn.alters == ["latency_ms", "server_id"]
+    assert conn.alters == ["latency_ms", "server_id", "listener_id", "protocol"]
     assert "latency_ms" in conn.columns
     assert "server_id" in conn.columns
+    assert "listener_id" in conn.columns
+    assert "protocol" in conn.columns
     assert conn.commits == 1
 
 

@@ -713,12 +713,28 @@ Inputs:
   - `qtype` (string, example: `A`)
   - `qname` (string, example: `example.com`)
   - `rcode` (string, example: `NOERROR`)
+  - `status` (string, example: `ok`)
+  - `source` (string, example: `cache`) — matches `result.source`
+  - `ede_code` (string, example: `15`) — matches `result.ede_code`
+  - `listener_id` (string, max 128 chars, example: `127.0.0.1:53`) — exact
+    listener bind address (`host:port`) the query was received on
+  - `protocol` (string, max 16 chars, one of: `udp`, `tcp`, `dot`, `doh`,
+    case-insensitive, example: `doh`) — listener transport name
+  - `min_latency_ms` (float, example: `10`) — inclusive lower bound; rows
+    without recorded latency are excluded when set
+  - `max_latency_ms` (float, example: `500`) — inclusive upper bound
   - `start` (string datetime, example: `2026-02-24T00:00:00Z`)
   - `end` (string datetime, example: `2026-02-24T23:59:59Z`)
 
 Datetime parsing:
 - Accepts ISO-8601 (including a trailing `Z`), e.g. `2026-02-24T00:00:00Z`
 - Also accepts `YYYY-MM-DD HH:MM:SS` (optionally with fractional seconds), e.g. `2026-02-24 00:00:00`
+  - `page` (int, default: `1`, example: `1`)
+  - `page_size` (int, default: `100`, clamped to max `1000`, example: `100`)
+
+Item fields: rows carry the query-log columns plus `source`, `listener_id`,
+and `protocol` as top-level keys (when the active backend stores them) in
+addition to the decoded `result` object.
   - `page` (int, default: `1`, example: `1`)
   - `page_size` (int, default: `100`, clamped to max `1000`, example: `100`)
 
@@ -758,7 +774,12 @@ Inputs:
   - `qtype` (string, example: `A`)
   - `qname` (string, example: `example.com`)
   - `rcode` (string, example: `NXDOMAIN`)
-  - `group_by` (string, one of: `client_ip`, `qtype`, `qname`, `rcode`, example: `rcode`)
+  - `listener_id` (string, max 128 chars, example: `127.0.0.1:53`) — exact
+    listener bind address (`host:port`) filter
+  - `protocol` (string, max 16 chars, one of: `udp`, `tcp`, `dot`, `doh`,
+    case-insensitive, example: `doh`) — listener transport name filter
+  - `group_by` (string, one of: `client_ip`, `qtype`, `qname`, `rcode`,
+    `status`, `server_id`, `listener_id`, `protocol`, example: `rcode`)
 
 Example:
 ```bash
@@ -907,7 +928,8 @@ Brief: clear query-log rows through backend clear capability (supports dry-run).
 
 Inputs:
 - JSON body (optional):
-  - `filters` (object): backend filter map (example keys: `qname`, `qtype`, `rcode`, `client_ip`, `status`, `source`, `ede_code`, `start`, `end`)
+  - `filters` (object): backend filter map (example keys: `before_ts`,
+    `client_ip`, `qname`, `qtype`, `rcode`, `status`)
   - `dry_run` (bool, default: `false`)
 
 Example:
@@ -927,7 +949,10 @@ Brief: export query-log rows as `jsonl` or `csv` text payload.
 
 Inputs:
 - JSON body (optional):
-  - `filters` (object): same filter shape as `query_log/clear`
+  - `filters` (object): filter map accepted by `GET /api/v1/query_log`
+    (`client_ip`, `qtype`, `qname`, `rcode`, `status`, `source`, `ede_code`,
+    `listener_id`, `protocol`, `min_latency_ms`, `max_latency_ms`, `start_ts`,
+    `end_ts`)
   - `format` (string, default: `jsonl`): `jsonl` or `csv`
   - `limit` (int, default: `5000`, max: `100000`)
 

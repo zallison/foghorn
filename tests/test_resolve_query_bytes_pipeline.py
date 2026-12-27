@@ -922,6 +922,122 @@ def test_resolve_query_bytes_query_context_includes_listener_secure(
         assert ctx.get("secure") is False
 
 
+def test_resolve_query_bytes_query_context_includes_listener_id_and_protocol(
+    monkeypatch: pytest.MonkeyPatch,
+    set_runtime_snapshot,
+) -> None:
+    """Brief: resolve_query_bytes stamps the registered listener bind address
+    and the transport name onto the recorded query-log result.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts record_query_result receives listener_id (host:port from
+        the identity registry) and protocol (the listener name) in its result.
+    """
+
+    from foghorn.servers.listener_identity import (
+        clear_listener_bind_addresses,
+        set_listener_bind_address,
+    )
+
+    clear_listener_bind_addresses()
+    try:
+        set_listener_bind_address("udp", "192.0.2.15", 5353)
+
+        stats = _Stats()
+        q = DNSRecord.question("ctx-listener-id.example", "A")
+        r_ok = q.reply()
+
+        def _forward_ok(
+            req,
+            upstreams,
+            timeout_ms,
+            qname,
+            qtype,
+            max_concurrent=None,
+            on_attempt_result=None,
+        ):
+            return r_ok.pack(), {"host": "1.1.1.1", "port": 53}, "ok"
+
+        monkeypatch.setattr(server_mod, "send_query_with_failover", _forward_ok)
+        set_runtime_snapshot(
+            stats_collector=stats,
+            plugins=[],
+            upstream_addrs=[{"host": "1.1.1.1", "port": 53}],
+        )
+
+        resolve_query_bytes(q.pack(), "127.0.0.1", listener="udp", secure=False)
+
+        results = [
+            kwargs.get("result")
+            for name, (_args, kwargs) in stats.calls
+            if name == "record_query_result"
+        ]
+        assert results, "expected at least one record_query_result call"
+        for ctx in results:
+            assert isinstance(ctx, dict)
+            assert ctx.get("listener_id") == "192.0.2.15:5353"
+            assert ctx.get("protocol") == "udp"
+    finally:
+        clear_listener_bind_addresses()
+
+
+def test_resolve_query_bytes_query_context_omits_listener_id_when_unregistered(
+    monkeypatch: pytest.MonkeyPatch,
+    set_runtime_snapshot,
+) -> None:
+    """Brief: an unregistered listener yields no listener_id stamp.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts listener_id is absent (identity unavailable) while the
+        protocol mirror of the listener name is still recorded.
+    """
+
+    from foghorn.servers.listener_identity import clear_listener_bind_addresses
+
+    clear_listener_bind_addresses()
+
+    stats = _Stats()
+    q = DNSRecord.question("ctx-listener-none.example", "A")
+    r_ok = q.reply()
+
+    def _forward_ok(
+        req,
+        upstreams,
+        timeout_ms,
+        qname,
+        qtype,
+        max_concurrent=None,
+        on_attempt_result=None,
+    ):
+        return r_ok.pack(), {"host": "1.1.1.1", "port": 53}, "ok"
+
+    monkeypatch.setattr(server_mod, "send_query_with_failover", _forward_ok)
+    set_runtime_snapshot(
+        stats_collector=stats,
+        plugins=[],
+        upstream_addrs=[{"host": "1.1.1.1", "port": 53}],
+    )
+
+    resolve_query_bytes(q.pack(), "127.0.0.1", listener="udp", secure=False)
+
+    results = [
+        kwargs.get("result")
+        for name, (_args, kwargs) in stats.calls
+        if name == "record_query_result"
+    ]
+    assert results, "expected at least one record_query_result call"
+    for ctx in results:
+        assert isinstance(ctx, dict)
+        assert ctx.get("listener_id") is None
+        assert ctx.get("protocol") == "udp"
+
+
 def test_resolve_query_bytes_recursive_mode_uses_recursive_resolver(
     monkeypatch: pytest.MonkeyPatch,
     set_runtime_snapshot,

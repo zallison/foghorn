@@ -439,6 +439,8 @@ class MongoStatsStore(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:
         """Append a DNS query entry to the query_log collection.
 
@@ -457,6 +459,10 @@ class MongoStatsStore(BaseStatsStore):
                 as null when the caller has no timing).
             client_host: Optional hostname hint for client_ip (accepted for
             signature parity; not persisted by this backend).
+            listener_id: Optional listener bind address ("host:port"); stored
+                as null when the listener identity is unknown.
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh");
+                stored as null when the transport is unknown.
 
 
         Outputs:
@@ -477,6 +483,8 @@ class MongoStatsStore(BaseStatsStore):
                 "first": first,
                 "result_json": result_json,
                 "latency_ms": float(latency_ms) if latency_ms is not None else None,
+                "listener_id": listener_id if listener_id else None,
+                "protocol": protocol if protocol else None,
             }
             if not self._batch_writes:
                 self._query_log.insert_one(doc)
@@ -765,6 +773,8 @@ class MongoStatsStore(BaseStatsStore):
         status: Optional[str] = None,
         source: Optional[str] = None,
         ede_code: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         start_ts: Optional[float] = None,
         end_ts: Optional[float] = None,
         page: int = 1,
@@ -780,6 +790,9 @@ class MongoStatsStore(BaseStatsStore):
             status: Optional status filter.
             source: Optional result.source filter.
             ede_code: Optional result.ede_code filter.
+            listener_id: Optional exact listener bind address ("host:port") filter.
+            protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+                matched case-insensitively.
             start_ts: Optional inclusive start timestamp.
             end_ts: Optional exclusive end timestamp.
             page: 1-based page index.
@@ -797,6 +810,8 @@ class MongoStatsStore(BaseStatsStore):
             status=status,
             source=source,
             ede_code=ede_code,
+            listener_id=listener_id,
+            protocol=protocol,
             start_ts=start_ts,
             end_ts=end_ts,
             page=page,
@@ -818,6 +833,8 @@ class MongoStatsStore(BaseStatsStore):
             else (str(status_s).strip() if status_s is not None else "")
         )
         source_s = normalized_args["source"]
+        listener_id_s = normalized_args["listener_id"]
+        protocol_s = normalized_args["protocol"]
         start_ts_f = normalized_args["start_ts"]
         end_ts_f = normalized_args["end_ts"]
         ede_code_i = normalized_args["ede_code"]
@@ -839,6 +856,14 @@ class MongoStatsStore(BaseStatsStore):
             pattern_value = status_raw if status_raw else str(status_s)
             filters["status"] = {
                 "$regex": f"^{re.escape(pattern_value)}$",
+                "$options": "i",
+            }
+        if listener_id_s:
+            filters["listener_id"] = listener_id_s
+        if protocol_s:
+            # Match case-insensitively so mixed-case input cannot silently miss.
+            filters["protocol"] = {
+                "$regex": f"^{re.escape(protocol_s)}$",
                 "$options": "i",
             }
         source_or: List[Dict[str, Any]] | None = None
@@ -932,6 +957,10 @@ class MongoStatsStore(BaseStatsStore):
                 except Exception:
                     result_obj = {}
 
+                source_val = result_obj.get("source")
+                if source_val is not None and not isinstance(source_val, str):
+                    source_val = str(source_val)
+
                 items.append(
                     {
                         "id": str(doc.get("_id")),
@@ -951,6 +980,15 @@ class MongoStatsStore(BaseStatsStore):
                         "error": (str(doc.get("error")) if doc.get("error") is not None else None),
                         "first": (str(doc.get("first")) if doc.get("first") is not None else None),
                         "result": result_obj,
+                        "listener_id": (
+                            str(doc.get("listener_id"))
+                            if doc.get("listener_id") is not None
+                            else None
+                        ),
+                        "protocol": (
+                            str(doc.get("protocol")) if doc.get("protocol") is not None else None
+                        ),
+                        "source": (source_val if isinstance(source_val, str) else None),
                     }
                 )
         except Exception as exc:  # pragma: no cover - defensive
@@ -974,6 +1012,8 @@ class MongoStatsStore(BaseStatsStore):
         qtype: Optional[str] = None,
         qname: Optional[str] = None,
         rcode: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
         group_by: Optional[str] = None,
     ) -> QueryLogAggregateResult:
         """Aggregate query_log counts into fixed time buckets.
@@ -986,7 +1026,11 @@ class MongoStatsStore(BaseStatsStore):
             qtype: Optional qtype filter.
             qname: Optional domain filter (name and subdomains).
             rcode: Optional rcode filter.
-            group_by: Optional grouping dimension (client_ip/qtype/qname/rcode).
+            listener_id: Optional exact listener bind address ("host:port") filter.
+            protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
+                matched case-insensitively.
+            group_by: Optional grouping dimension (client_ip/qtype/qname/rcode/
+                listener_id/protocol).
 
         Outputs:
             Mapping with window metadata and aggregated bucket counts.
@@ -1020,6 +1064,14 @@ class MongoStatsStore(BaseStatsStore):
                 }
         if rcode:
             filters["rcode"] = rcode.strip().upper()
+        if listener_id:
+            filters["listener_id"] = listener_id.strip()
+        if protocol:
+            # Match case-insensitively so mixed-case input cannot silently miss.
+            filters["protocol"] = {
+                "$regex": f"^{re.escape(protocol.strip().lower())}$",
+                "$options": "i",
+            }
 
         group_col = None
         group_label = None
@@ -1030,6 +1082,8 @@ class MongoStatsStore(BaseStatsStore):
                 "qtype": "qtype",
                 "qname": "name",
                 "rcode": "rcode",
+                "listener_id": "listener_id",
+                "protocol": "protocol",
             }
             if gb in mapping:
                 group_col = mapping[gb]

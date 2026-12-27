@@ -122,6 +122,8 @@ def build_query_log_payload(
     page: int,
     page_size: int,
     ede_code: str | None = None,
+    listener_id: str | None = None,
+    protocol: str | None = None,
     min_latency_ms: float | None = None,
     max_latency_ms: float | None = None,
 ) -> Dict[str, Any]:
@@ -132,6 +134,8 @@ def build_query_log_payload(
       - client_ip/qtype/qname/rcode: Optional filters.
       - status/source: Optional filters for query status and result source.
       - ede_code: Optional filter for result.ede_code in query-log rows.
+      - listener_id: Optional exact listener bind address ("host:port") filter.
+      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
       - min_latency_ms/max_latency_ms: Optional inclusive per-query latency
         bounds in milliseconds; rows without recorded latency are excluded
         when either bound is set.
@@ -154,6 +158,8 @@ def build_query_log_payload(
         status=status,
         source=source,
         ede_code=ede_code,
+        listener_id=listener_id,
+        protocol=protocol,
         min_latency_ms=min_latency_ms,
         max_latency_ms=max_latency_ms,
         start_ts=start_ts,
@@ -194,6 +200,8 @@ def build_query_log_aggregate_payload(
     qname: str | None,
     rcode: str | None,
     group_by: str | None,
+    listener_id: str | None = None,
+    protocol: str | None = None,
 ) -> Dict[str, Any]:
     """Brief: Build query-log aggregate payload from a store result.
 
@@ -202,6 +210,8 @@ def build_query_log_aggregate_payload(
       - start_dt/end_dt: Datetimes representing the aggregate window.
       - interval_seconds: Bucket size in seconds.
       - client_ip/qtype/qname/rcode/group_by: Optional aggregation filters.
+      - listener_id: Optional exact listener bind address ("host:port") filter.
+      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
 
     Outputs:
       - Dict with keys: start, end, interval_seconds, items.
@@ -225,6 +235,8 @@ def build_query_log_aggregate_payload(
         qtype=qtype,
         qname=qname,
         rcode=rcode,
+        listener_id=listener_id,
+        protocol=protocol,
         group_by=group_by,
     )
 
@@ -2836,7 +2848,8 @@ def execute_query_log_export(
     Inputs:
       - store: Query-log store object.
       - filters: Filter mapping (client_ip/qtype/qname/rcode/status/source/
-        ede_code/min_latency_ms/max_latency_ms/start_ts/end_ts).
+        ede_code/listener_id/protocol/min_latency_ms/max_latency_ms/
+        start_ts/end_ts).
       - export_format: One of jsonl/csv.
       - limit: Maximum rows to export.
 
@@ -2866,6 +2879,8 @@ def execute_query_log_export(
                 status=filters.get("status"),
                 source=filters.get("source"),
                 ede_code=filters.get("ede_code"),
+                listener_id=filters.get("listener_id"),
+                protocol=filters.get("protocol"),
                 min_latency_ms=filters.get("min_latency_ms"),
                 max_latency_ms=filters.get("max_latency_ms"),
                 start_ts=filters.get("start_ts"),
@@ -2914,6 +2929,9 @@ def execute_query_log_export(
         "status",
         "upstream_id",
         "latency_ms",
+        "source",
+        "listener_id",
+        "protocol",
         "error",
         "first",
     ]

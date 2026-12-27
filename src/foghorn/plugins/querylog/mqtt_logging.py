@@ -233,6 +233,8 @@ class MqttLogging(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:  # type: ignore[override]
         """Dispatch a DNS query-log entry synchronously or via async worker.
 
@@ -250,6 +252,8 @@ class MqttLogging(BaseStatsStore):
             latency_ms: Optional end-to-end latency in milliseconds.
             client_host: Optional hostname hint for client_ip (accepted for
             signature parity; not persisted by this backend).
+            listener_id: Optional listener bind address ("host:port").
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh").
 
 
         Outputs:
@@ -271,6 +275,8 @@ class MqttLogging(BaseStatsStore):
                 result_json,
                 latency_ms,
                 client_host,
+                listener_id,
+                protocol,
             )
         else:
             self._insert_query_log(
@@ -286,6 +292,8 @@ class MqttLogging(BaseStatsStore):
                 result_json,
                 latency_ms,
                 client_host,
+                listener_id,
+                protocol,
             )
 
     def _insert_query_log(
@@ -302,6 +310,8 @@ class MqttLogging(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:  # type: ignore[override]
         """Publish a DNS query-log entry as a JSON message to MQTT.
 
@@ -320,6 +330,10 @@ class MqttLogging(BaseStatsStore):
                 from the message when None.
             client_host: Optional hostname hint for client_ip (accepted for
             signature parity; not persisted by this backend).
+            listener_id: Optional listener bind address ("host:port"); included
+                in the message when present.
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh");
+                included in the message when present.
 
 
         Outputs:
@@ -346,6 +360,11 @@ class MqttLogging(BaseStatsStore):
                 payload["latency_ms"] = float(latency_ms)
             except (TypeError, ValueError):
                 pass
+
+        if listener_id:
+            payload["listener_id"] = listener_id
+        if protocol:
+            payload["protocol"] = protocol
 
         # Include the original result_json as a nested object when possible so
         # that downstream consumers can access full resolver responses.

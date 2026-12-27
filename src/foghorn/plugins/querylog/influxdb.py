@@ -410,6 +410,8 @@ class InfluxLogging(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:  # type: ignore[override]
         """Enqueue or synchronously write a DNS query-log entry.
 
@@ -427,6 +429,10 @@ class InfluxLogging(BaseStatsStore):
             latency_ms: Optional end-to-end latency in milliseconds.
             client_host: Optional hostname hint for client_ip (accepted for
             signature parity; not persisted by this backend).
+            listener_id: Optional listener bind address ("host:port"); stored
+            as an InfluxDB tag when present.
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh");
+            stored as an InfluxDB tag when present.
 
 
         Outputs:
@@ -448,6 +454,8 @@ class InfluxLogging(BaseStatsStore):
                 result_json,
                 latency_ms,
                 client_host,
+                listener_id,
+                protocol,
             )
         else:
             self._insert_query_log(
@@ -463,6 +471,8 @@ class InfluxLogging(BaseStatsStore):
                 result_json,
                 latency_ms,
                 client_host,
+                listener_id,
+                protocol,
             )
 
     def _insert_query_log(
@@ -479,6 +489,8 @@ class InfluxLogging(BaseStatsStore):
         result_json: str,
         latency_ms: Optional[float] = None,
         client_host: Optional[str] = None,
+        listener_id: Optional[str] = None,
+        protocol: Optional[str] = None,
     ) -> None:  # type: ignore[override]
         """Write a DNS query-log entry to InfluxDB using line protocol.
 
@@ -497,6 +509,10 @@ class InfluxLogging(BaseStatsStore):
                 from the measurement when None.
             client_host: Optional hostname hint for client_ip (accepted for
             signature parity; not persisted by this backend).
+            listener_id: Optional listener bind address ("host:port"); written
+                as a tag when present.
+            protocol: Optional listener/transport name ("udp"/"tcp"/"dot"/"doh");
+                written as a tag when present.
 
 
         Outputs:
@@ -554,6 +570,8 @@ class InfluxLogging(BaseStatsStore):
             "upstream_id": upstream_id,
             "rcode": rcode,
             "status": status,
+            "listener_id": listener_id if listener_id else None,
+            "protocol": protocol if protocol else None,
         }
 
         try:

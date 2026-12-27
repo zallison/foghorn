@@ -38,6 +38,8 @@ _QUERY_LOG_COLUMNS: Tuple[str, ...] = (
     "result_json",
     "latency_ms",
     "server_id",
+    "listener_id",
+    "protocol",
 )
 
 
@@ -490,6 +492,8 @@ def test_query_log_presence_and_selection(fake_postgres_driver) -> None:  # type
             '{"dnssec_status": "dnssec_secure"}',
             12.5,
             None,
+            "127.0.0.1:53",
+            "udp",
         ),
         # Non-dict JSON value.
         (
@@ -504,6 +508,8 @@ def test_query_log_presence_and_selection(fake_postgres_driver) -> None:  # type
             None,
             None,
             "[1, 2, 3]",
+            None,
+            None,
             None,
             None,
         ),
@@ -522,6 +528,8 @@ def test_query_log_presence_and_selection(fake_postgres_driver) -> None:  # type
             "not-json",
             None,
             None,
+            None,
+            None,
         ),
     ]
 
@@ -535,6 +543,8 @@ def test_query_log_presence_and_selection(fake_postgres_driver) -> None:  # type
     first = res["items"][0]
     assert first["id"] == 1
     assert first["result"]["dnssec_status"] == "dnssec_secure"
+    assert first["listener_id"] == "127.0.0.1:53"
+    assert first["protocol"] == "udp"
 
     second = res["items"][1]
     assert second["id"] == 2
@@ -1156,6 +1166,8 @@ def test_select_query_log_filters_are_normalized(
             "{}",
             3.0,
             None,
+            None,
+            None,
         )
     ]
     conn.executed.clear()
@@ -1167,6 +1179,8 @@ def test_select_query_log_filters_are_normalized(
         rcode=" noerror ",
         status=" OK ",
         source=" Upstream ",
+        listener_id=" 127.0.0.1:53 ",
+        protocol=" UDP ",
         start_ts=10,
         end_ts=20.0,
         page=1,
@@ -1186,6 +1200,8 @@ def test_select_query_log_filters_are_normalized(
         "LOWER(result_json) LIKE %s ESCAPE '\\' OR LOWER(result_json) LIKE %s ESCAPE '\\'"
         in count_sql
     )
+    assert "listener_id = %s" in count_sql
+    assert "LOWER(COALESCE(protocol, '')) = %s" in count_sql
     assert "ts >= %s" in count_sql
     assert "ts < %s" in count_sql
     assert count_params == (
@@ -1197,6 +1213,8 @@ def test_select_query_log_filters_are_normalized(
         "ok",
         '%"source":"upstream"%',
         '%"source": "upstream"%',
+        "127.0.0.1:53",
+        "udp",
         10.0,
         20.0,
     )
