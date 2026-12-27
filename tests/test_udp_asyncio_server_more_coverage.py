@@ -171,15 +171,21 @@ def test_select_cidr_bucket_most_specific_wins_over_higher_parent_limit() -> Non
     assert limit == 100
 
 
-def test_connection_made_records_transport_only_for_datagram_transport() -> None:
-    """Brief: connection_made only stores DatagramTransport instances.
+def test_connection_made_records_sendable_transport_only() -> None:
+    """Brief: connection_made stores any transport that supports sendto.
+
+    Python 3.11's selector datagram transport does not subclass
+    asyncio.DatagramTransport (the ABC mixin landed in 3.12), so the gate must
+    duck-type on sendto rather than isinstance-check the ABC; otherwise every
+    reply is silently dropped on 3.11.
 
     Inputs:
-      - Dummy DatagramTransport.
-      - Non-datagram object.
+      - Dummy DatagramTransport (ABC subclass, has sendto).
+      - Duck-typed sendable transport (has sendto, not an ABC DatagramTransport).
+      - Plain object without sendto.
 
     Outputs:
-      - None; asserts transport is stored only for the right type.
+      - None; asserts sendable transports are stored and non-sendable are not.
     """
 
     class DummyDatagramTransport(asyncio.DatagramTransport):
@@ -201,6 +207,21 @@ def test_connection_made_records_transport_only_for_datagram_transport() -> None
         def abort(self) -> None:
             self.closed = True
 
+    class DuckTypedSendableTransport:
+        """Mimics Python 3.11's selector datagram transport: sendto without the ABC."""
+
+        def __init__(self) -> None:
+            self.closed = False
+
+        def sendto(self, data: bytes, addr=None) -> None:  # noqa: ANN001
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+        def is_closing(self) -> bool:
+            return self.closed
+
     proto = udp_mod._UDPProtocol(
         lambda _q, _ip: b"",
         executor=None,
@@ -213,8 +234,12 @@ def test_connection_made_records_transport_only_for_datagram_transport() -> None
     proto.connection_made(t)
     assert proto._transport is t
 
+    duck = DuckTypedSendableTransport()
+    proto.connection_made(duck)
+    assert proto._transport is duck
+
     proto.connection_made(object())
-    assert proto._transport is t
+    assert proto._transport is duck
 
 
 def test_datagram_received_size_gate_drops_too_small_and_oversized_packets() -> None:
@@ -388,9 +413,7 @@ def test_datagram_received_global_overload_drop_policy_sends_nothing() -> None:
     assert sent == []
 
 
-def test_datagram_received_per_ip_overload_sheds_and_sendto_errors_are_swallowed() -> (
-    None
-):
+def test_datagram_received_per_ip_overload_sheds_and_sendto_errors_are_swallowed() -> None:
     """Brief: Per-IP limit triggers overload shedding and sendto errors are ignored.
 
     Inputs:
@@ -637,16 +660,12 @@ def test_serve_udp_asyncio_stops_on_stop_event_and_closes_transport(
 
         dummy = DummyTransport()
 
-        async def _fake_create_datagram_endpoint(
-            factory, local_addr=None
-        ):  # noqa: ANN001
+        async def _fake_create_datagram_endpoint(factory, local_addr=None):  # noqa: ANN001
             proto = factory()
             assert isinstance(proto, udp_mod._UDPProtocol)
             return dummy, proto
 
-        monkeypatch.setattr(
-            loop, "create_datagram_endpoint", _fake_create_datagram_endpoint
-        )
+        monkeypatch.setattr(loop, "create_datagram_endpoint", _fake_create_datagram_endpoint)
 
         stop_event = asyncio.Event()
         started = threading.Event()
@@ -698,16 +717,12 @@ def test_serve_udp_asyncio_stop_event_none_can_be_cancelled_and_closes_transport
 
         dummy = DummyTransport()
 
-        async def _fake_create_datagram_endpoint(
-            factory, local_addr=None
-        ):  # noqa: ANN001
+        async def _fake_create_datagram_endpoint(factory, local_addr=None):  # noqa: ANN001
             proto = factory()
             assert isinstance(proto, udp_mod._UDPProtocol)
             return dummy, proto
 
-        monkeypatch.setattr(
-            loop, "create_datagram_endpoint", _fake_create_datagram_endpoint
-        )
+        monkeypatch.setattr(loop, "create_datagram_endpoint", _fake_create_datagram_endpoint)
 
         t = asyncio.create_task(
             udp_mod.serve_udp_asyncio(
