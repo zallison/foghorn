@@ -270,6 +270,7 @@ def _make_backend(host: str, port: int):
         password="test",
         database="foghorn_stats",
         async_logging=False,
+        tls={"allow_insecure": True},
     )
 
 

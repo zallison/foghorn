@@ -199,7 +199,7 @@ def _init_cache_with_fake_conn(
     user: Optional[str] = "u",
     password: Optional[str] = "p",
     connect_kwargs: Optional[dict] = None,
-    tls: Optional[dict] = None,
+    tls: Optional[dict] = None,  # defaulted below to allow_insecure
     param_style: str = "format",
 ):
     """Brief: Build a MySQLTTLCache bound to fake driver/connection objects.
@@ -222,6 +222,8 @@ def _init_cache_with_fake_conn(
     monkeypatch.setattr(
         mysql_mod, "import_mysql_driver", lambda **_kwargs: (driver, param_style)
     )
+    if tls is None:
+        tls = {"allow_insecure": True}
     cache = mysql_mod.MySQLTTLCache(
         host="h",
         port=3306,
@@ -575,6 +577,24 @@ def test_init_tls_empty_block_raises(monkeypatch) -> None:
         _init_cache_with_fake_conn(monkeypatch, tls={})
 
 
+def test_init_missing_tls_raises(monkeypatch) -> None:
+    """Missing tls block fails closed (TLS required)."""
+    conn = FakeConn()
+    driver = FakeDriver(conn)
+    monkeypatch.setattr(
+        mysql_mod, "import_mysql_driver", lambda **_kwargs: (driver, "format")
+    )
+    with pytest.raises(ValueError, match="tls is required"):
+        mysql_mod.MySQLTTLCache(
+            host="h",
+            port=3306,
+            user="u",
+            password="p",
+            database="db",
+            namespace="ttl_cache",
+        )
+
+
 def test_init_tls_non_mapping_raises(monkeypatch) -> None:
     """A non-mapping tls value raises with the allowed keys named."""
     with pytest.raises(ValueError, match="tls must be a mapping"):
@@ -625,13 +645,15 @@ def test_init_logs_info_when_tls_enabled(monkeypatch, tmp_path, caplog) -> None:
 
 
 def test_init_logs_warn_without_tls(monkeypatch, caplog) -> None:
-    """WARN is logged after connect when no tls block is configured."""
+    """WARN is logged when tls.allow_insecure permits plaintext."""
     with caplog.at_level(
         logging.WARNING, logger="foghorn.plugins.cache.backends.mysql_ttl"
     ):
-        _init_cache_with_fake_conn(monkeypatch)
+        _init_cache_with_fake_conn(monkeypatch, tls={"allow_insecure": True})
 
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        r.levelno == logging.WARNING
+        and "without TLS" in r.getMessage()
+        and "allow_insecure" in r.getMessage()
         for r in caplog.records
     )

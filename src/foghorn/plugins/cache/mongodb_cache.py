@@ -3,9 +3,14 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import importlib
+import logging
 import pickle
 from typing import Any, Optional, Tuple
 
+from foghorn.plugins.connection_warnings import (
+    mongo_plaintext_reason,
+    warn_plaintext_connection,
+)
 from foghorn.utils.type_coercion import as_int
 
 from .base import CachePlugin, cache_aliases
@@ -15,6 +20,8 @@ from .safe_codec import (
     safe_deserialize,
     safe_serialize,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _import_pymongo() -> Any:
@@ -154,6 +161,9 @@ class MongoDBCache(CachePlugin):
 
         pymongo = _import_pymongo()
         self._client = pymongo.MongoClient(uri)
+        plaintext_reason = mongo_plaintext_reason(uri)
+        if plaintext_reason:
+            warn_plaintext_connection(logger, "MongoDB cache backend", plaintext_reason)
         self._collection = self._client[str(database)][str(collection)]
 
         # Best-effort creation of a TTL index on expires_at. MongoDB will use

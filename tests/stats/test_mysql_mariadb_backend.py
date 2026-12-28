@@ -360,6 +360,7 @@ def _make_backend(**kwargs: Any) -> MySqlStatsStore:
         "database": "db",
         "connect_kwargs": {"ssl": True},
         "async_logging": False,
+        "tls": {"allow_insecure": True},
     }
     base.update(kwargs)
     return MySqlStatsStore(**base)
@@ -397,12 +398,13 @@ def test_constructor_defaults_to_async_logging(fake_mysql_driver) -> None:  # ty
     """
 
     backend = MySqlStatsStore(
-        host="127.0.0.42",
+        host="**********",
         port=3307,
         user="user",
         password="pw",
         database="db",
         connect_kwargs={"ssl": True},
+        tls={"allow_insecure": True},
     )
     assert backend._async_logging is True
 
@@ -1528,7 +1530,7 @@ def test_constructor_without_tls_passes_no_ssl_kwargs(
     Outputs:
       - None; asserts no ssl_* keys are present in connect kwargs.
     """
-    backend = _make_backend(tls=None, connect_kwargs=None)
+    backend = _make_backend(tls={"allow_insecure": True}, connect_kwargs=None)
     conn = backend._conn  # type: ignore[attr-defined]
     assert not any(key.startswith("ssl_") for key in conn.kwargs)
 
@@ -1565,24 +1567,46 @@ def test_constructor_logs_info_when_tls_enabled(
 def test_constructor_logs_warn_without_tls(
     fake_mysql_driver, caplog
 ) -> None:  # type: ignore[no-untyped-def]
-    """Brief: WARN is logged after connect when no tls block is configured.
+    """Brief: WARN is logged when tls.allow_insecure permits plaintext.
 
     Inputs:
       - fake_mysql_driver: fixture installing fake connector driver.
       - caplog: pytest logging capture fixture.
 
     Outputs:
-      - None; asserts a WARN record mentioning 'without TLS'.
+      - None; asserts a WARN record mentioning without TLS + allow_insecure.
     """
     with caplog.at_level(
         logging.WARNING, logger="foghorn.plugins.querylog.mysql_mariadb"
     ):
-        _make_backend(tls=None, connect_kwargs=None)
+        _make_backend(tls={"allow_insecure": True}, connect_kwargs=None)
 
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        r.levelno == logging.WARNING
+        and "without TLS" in r.getMessage()
+        and "allow_insecure" in r.getMessage()
         for r in caplog.records
     )
+
+
+def test_constructor_missing_tls_raises(fake_mysql_driver) -> None:  # type: ignore[no-untyped-def]
+    """Brief: Missing tls block fails closed.
+
+    Inputs:
+      - fake_mysql_driver: fixture installing fake connector driver.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+    with pytest.raises(ValueError, match="tls is required"):
+        MySqlStatsStore(
+            host="**********",
+            port=3307,
+            user="user",
+            password="pw",
+            database="db",
+            async_logging=False,
+        )
 
 
 def test_backend_config_tls_survives_signature_filter(

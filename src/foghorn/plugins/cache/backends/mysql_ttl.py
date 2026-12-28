@@ -114,8 +114,9 @@ class MySQLTTLCache:
       - namespace: Table name to store entries (default "ttl_cache").
       - connect_kwargs: Optional mapping of additional keyword arguments passed
         through to the underlying driver's ``connect`` function.
-      - tls: Optional nested TLS configuration block with keys ca_file,
-        cert_file, key_file, and verify (see foghorn.plugins.mysql_tls).
+      - tls: Required nested TLS configuration block (ca_file, cert_file,
+        key_file, verify, verify_identity, allow_insecure; see
+        foghorn.plugins.mysql_tls). Set allow_insecure: true for plaintext.
         Explicit tls fields take precedence over connect_kwargs.
       - driver: Preferred DB driver (auto|mariadb|mysql-connector-python or mysql).
       - driver_fallback: Fallback policy for driver import:
@@ -164,9 +165,9 @@ class MySQLTTLCache:
           - database: Database name.
           - namespace: Table name.
           - connect_kwargs: Additional connection kwargs.
-          - tls: Optional nested TLS configuration block (ca_file, cert_file,
-            key_file, verify); explicit tls fields take precedence over
-            connect_kwargs.
+          - tls: Required nested TLS block (see foghorn.plugins.mysql_tls);
+            allow_insecure: true permits plaintext. Explicit tls fields take
+            precedence over connect_kwargs.
           - driver: Preferred DB driver import choice.
           - driver_fallback: Driver fallback policy.
 
@@ -225,7 +226,7 @@ class MySQLTTLCache:
         self._outage = OutageWarner(_logger)
         self._conn_down_until = 0.0
         self._conn = driver_mod.connect(**kwargs)
-        log_connection_tls_status(_logger, "MySQL/MariaDB cache backend", tls_cfg)
+        log_connection_tls_status(_logger, tls_cfg)
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:

@@ -10,6 +10,7 @@ Outputs:
 from __future__ import annotations
 
 import hashlib
+import logging
 import types
 from typing import Any, List, Optional, Tuple
 
@@ -358,3 +359,39 @@ def test_close_when_connection_attribute_missing(monkeypatch) -> None:
     cache, _conn, _ = _init_cache_with_fake_conn(monkeypatch)
     del cache._conn
     cache.close()
+
+
+def test_init_warns_without_ssl_options(monkeypatch, caplog) -> None:
+    """Brief: A connection with no ssl* options logs a plaintext warning."""
+    with caplog.at_level(logging.WARNING, logger=postgres_mod.logger.name):
+        _init_cache_with_fake_conn(monkeypatch, connect_kwargs={})
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_init_warns_with_sslmode_disable(monkeypatch, caplog) -> None:
+    """Brief: sslmode=disable alone counts as plaintext and warns."""
+    with caplog.at_level(logging.WARNING, logger=postgres_mod.logger.name):
+        _init_cache_with_fake_conn(
+            monkeypatch, connect_kwargs={"sslmode": "disable"}
+        )
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+@pytest.mark.parametrize(
+    "connect_kwargs",
+    [{"sslmode": "prefer"}, {"sslmode": "require"}, {"ssl_ca": "/tmp/ca.pem"}],
+)
+def test_init_no_warning_with_ssl_options(monkeypatch, caplog, connect_kwargs) -> None:
+    """Brief: ssl* encryption options suppress the plaintext warning."""
+    with caplog.at_level(logging.WARNING, logger=postgres_mod.logger.name):
+        _init_cache_with_fake_conn(monkeypatch, connect_kwargs=connect_kwargs)
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )

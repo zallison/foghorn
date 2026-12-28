@@ -209,12 +209,13 @@ def _make_backend(port: int):
     from foghorn.plugins.querylog.mysql_mariadb import MySqlStatsStore
 
     return MySqlStatsStore(
-        host="127.0.0.1",
+        host="*********",
         port=port,
         user="root",
         password="test",
         database="foghorn_stats",
         async_logging=False,
+        tls={"allow_insecure": True},
     )
 
 

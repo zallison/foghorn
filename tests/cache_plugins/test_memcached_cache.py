@@ -9,6 +9,7 @@ Outputs:
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Any, Dict
 
@@ -660,3 +661,21 @@ def test_memcached_cache_namespace_and_min_cache_ttl_floor(monkeypatch) -> None:
     plugin = memcached_cache_mod.MemcachedCache(namespace="   ", min_cache_ttl=-10)
     assert plugin.namespace == "foghorn:dns_cache:"
     assert plugin.min_cache_ttl == 0
+
+
+def test_memcached_cache_warns_plaintext(monkeypatch, caplog) -> None:
+    """Brief: MemcachedCache has no TLS option and always warns.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts a 'without TLS' warning naming the missing knob.
+    """
+
+    with caplog.at_level(logging.WARNING, logger=memcached_cache_mod.logger.name):
+        _make_plugin(monkeypatch, host="example-cache", port=12345)
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )

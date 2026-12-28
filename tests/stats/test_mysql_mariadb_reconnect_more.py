@@ -285,13 +285,14 @@ def _make_backend(fake_driver: _FakeDriver, **kwargs: Any) -> MySqlStatsStore:
       - MySqlStatsStore instance with an in-memory _FakeConn.
     """
     base: Dict[str, Any] = {
-        "host": "127.0.0.42",
+        "host": "**********",
         "port": 3307,
         "user": "user",
         "password": "pw",
         "database": "db",
         "connect_kwargs": {"ssl": True},
         "async_logging": False,
+        "tls": {"allow_insecure": True},
     }
     base.update(kwargs)
     return MySqlStatsStore(**base)

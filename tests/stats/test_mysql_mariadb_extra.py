@@ -347,12 +347,13 @@ def _make_backend(**kwargs: Any) -> MySqlStatsStore:
     """
 
     base: dict[str, Any] = {
-        "host": "127.0.0.42",
+        "host": "**********",
         "port": 3307,
         "user": "user",
         "password": "pw",
         "database": "db",
         "async_logging": False,
+        "tls": {"allow_insecure": True},
     }
     base.update(kwargs)
     return MySqlStatsStore(**base)

@@ -224,12 +224,13 @@ def _make_backend(port: int, server_id: str | None = None):
     from foghorn.plugins.querylog.mysql_mariadb import MySqlStatsStore
 
     kwargs: dict[str, Any] = {
-        "host": "127.0.0.1",
+        "host": "*********",
         "port": port,
         "user": "root",
         "password": "test",
         "database": "foghorn_stats",
         "async_logging": False,
+        "tls": {"allow_insecure": True},
     }
     if server_id is not None:
         kwargs["server_id"] = server_id

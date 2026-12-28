@@ -13,6 +13,8 @@ Notes:
   - The underlying DB driver (psycopg or psycopg2) is imported lazily.
   - Key digests are stored as SHA-256 hashes for stable, unique row identification.
   - Expiry enforcement happens on read (get/get_with_meta) and optional purge.
+  - A connection without ssl* encryption options (or with sslmode=disable)
+    logs a warning at connect time; see foghorn.plugins.connection_warnings.
 """
 
 from __future__ import annotations
@@ -29,6 +31,10 @@ from foghorn.plugins.cache.safe_codec import (
     SAFE_SERIALIZED_FLAG,
     safe_deserialize,
     safe_serialize,
+)
+from foghorn.plugins.connection_warnings import (
+    postgres_plaintext_reason,
+    warn_plaintext_connection,
 )
 from foghorn.plugins.db_drivers import import_postgres_driver
 from foghorn.plugins.sql_reconnect import (
@@ -199,6 +205,9 @@ class PostgresTTLCache:
         self._outage = OutageWarner(logger)
         self._conn_down_until = 0.0
         self._conn = driver.connect(**kwargs)
+        plaintext_reason = postgres_plaintext_reason(kwargs)
+        if plaintext_reason:
+            warn_plaintext_connection(logger, "PostgreSQL cache backend", plaintext_reason)
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:

@@ -247,8 +247,9 @@ class MySqlStatsStore(SqlStatsStoreBase):
         connect_kwargs: Optional mapping of additional keyword arguments passed
             through to the underlying driver's ``connect`` function
             (for example, ssl, unix_socket).
-        tls: Optional nested TLS configuration block with keys ca_file,
-            cert_file, key_file, and verify (see foghorn.plugins.mysql_tls).
+        tls: Required nested TLS configuration block (ca_file, cert_file,
+            key_file, verify, verify_identity, allow_insecure; see
+            foghorn.plugins.mysql_tls). Set allow_insecure: true for plaintext.
             Explicit tls fields take precedence over connect_kwargs.
         driver: Preferred DB driver (auto|mariadb|mysql-connector-python or mysql).
         driver_fallback: Fallback policy for driver import:
@@ -300,9 +301,9 @@ class MySqlStatsStore(SqlStatsStoreBase):
             server_id: Stable identifier of the answering Foghorn instance,
                 stamped on every query-log row (defaults to the host name).
             connect_kwargs: Optional extra driver ``connect`` kwargs.
-            tls: Optional nested TLS configuration block (ca_file, cert_file,
-                key_file, verify); explicit tls fields take precedence over
-                connect_kwargs. See foghorn.plugins.mysql_tls.
+            tls: Required nested TLS block (see foghorn.plugins.mysql_tls);
+                allow_insecure: true permits plaintext. Explicit tls fields
+                take precedence over connect_kwargs.
             async_logging: Whether to route writes through BaseStatsStore queue.
             max_logging_queue: Maximum queued async operations.
             batch_writes: Whether SQL writes are buffered before flush.
@@ -352,7 +353,7 @@ class MySqlStatsStore(SqlStatsStoreBase):
         )
         self._server_id = BaseStatsStore._resolve_server_id(server_id)
         self._conn = driver_mod.connect(**kwargs)
-        log_connection_tls_status(logger, "MySQL/MariaDB stats backend", tls_cfg)
+        log_connection_tls_status(logger, tls_cfg)
 
         # Use async logging by default for SQL stats backends.
         self._async_logging = bool(async_logging)

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import logging
 import pickle
 from typing import Any, Optional, Tuple
 
+from foghorn.plugins.connection_warnings import warn_plaintext_connection
 from foghorn.utils.type_coercion import as_int
 
 from .base import CachePlugin, cache_aliases
@@ -14,6 +16,8 @@ from .safe_codec import (
     safe_deserialize,
     safe_serialize,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _import_redis() -> Any:
@@ -105,8 +109,9 @@ class RedisCache(CachePlugin):
 
     Inputs:
       - **config:
-          - url (str): Redis URL (e.g. redis://localhost:6379/0). When provided,
-            it takes precedence over host/port/db.
+          - url (str): Redis URL. A 'rediss://' scheme enables TLS; 'redis://'
+            connects in plaintext and logs a warning. When provided, it takes
+            precedence over host/port/db.
           - host (str): Redis host (default '127.0.0.1').
           - port (int): Redis port (default 6379).
           - db (int): Redis DB index (default 0).
@@ -119,11 +124,15 @@ class RedisCache(CachePlugin):
     Outputs:
       - RedisCache instance.
 
+    Notes:
+      - The host/port form has no TLS option and logs a plaintext-connection
+        warning; use a 'rediss://' url for encrypted connections.
+
     Example:
       cache:
         module: redis
         config:
-          url: redis://localhost:6379/0
+          url: rediss://localhost:6379/0
           namespace: foghorn:dns_cache:
     """
 
@@ -148,29 +157,53 @@ class RedisCache(CachePlugin):
 
         url = config.get("url")
         if isinstance(url, str) and url.strip():
+            url_stripped = url.strip()
+            scheme = url_stripped.lower().split(":", 1)[0]
+            if scheme not in ("rediss", "unix"):
+                warn_plaintext_connection(
+                    logger,
+                    "Redis cache backend",
+                    "url is not a rediss:// TLS URL (unix:// sockets are local)",
+                )
+            # Default finite timeouts prevent thread-pool exhaustion on a hung peer.
+            sock_timeout = config.get("socket_timeout")
+            if sock_timeout is None:
+                sock_timeout = 5.0
+            connect_timeout = config.get("socket_connect_timeout")
+            if connect_timeout is None:
+                connect_timeout = 5.0
             self._client = redis.Redis.from_url(
-                url.strip(),
+                url_stripped,
                 decode_responses=False,
-                socket_timeout=config.get("socket_timeout"),
+                socket_timeout=sock_timeout,
+                socket_connect_timeout=connect_timeout,
             )
             return
 
-        host = str(config.get("host", "127.0.0.1") or "127.0.0.1")
+        host = str(config.get("host", "*********") or "*********")
         port = as_int(config.get("port", 6379)) or 6379
         db = as_int(config.get("db", 0)) or 0
 
         username = config.get("username")
         password = config.get("password")
 
+        sock_timeout = config.get("socket_timeout")
+        if sock_timeout is None:
+            sock_timeout = 5.0
+        connect_timeout = config.get("socket_connect_timeout")
+        if connect_timeout is None:
+            connect_timeout = 5.0
         self._client = redis.Redis(
             host=host,
             port=port,
             db=db,
             username=str(username) if isinstance(username, str) and username else None,
             password=str(password) if isinstance(password, str) and password else None,
-            socket_timeout=config.get("socket_timeout"),
+            socket_timeout=sock_timeout,
+            socket_connect_timeout=connect_timeout,
             decode_responses=False,
         )
+        warn_plaintext_connection(logger, "Redis cache backend", "no TLS options configured")
 
     def validate_connection(self) -> bool:
         """Brief: Return True when the configured cache backend is reachable.

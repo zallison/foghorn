@@ -10,6 +10,7 @@ Outputs:
 from __future__ import annotations
 
 import importlib
+import logging
 import sys
 from typing import Any, Dict, Optional
 
@@ -806,3 +807,45 @@ def test_registry_loads_mongodb_cache_from_mapping(monkeypatch) -> None:
         }
     )
     assert inst.__class__.__name__ == "MongoDBCache"
+
+
+def test_mongodb_cache_warns_without_tls(monkeypatch, caplog) -> None:
+    """Brief: MongoDBCache warns when the uri requests no TLS.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts a 'without TLS' warning is logged.
+    """
+
+    monkeypatch.setattr(
+        mongodb_cache_mod, "_import_pymongo", lambda: _fake_pymongo_module()
+    )
+    with caplog.at_level(logging.WARNING, logger=mongodb_cache_mod.logger.name):
+        mongodb_cache_mod.MongoDBCache(uri="mongodb://localhost:27017")
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_mongodb_cache_no_warning_with_uri_tls_option(monkeypatch, caplog) -> None:
+    """Brief: tls=true in the uri suppresses the plaintext warning.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts no 'without TLS' warning is logged.
+    """
+
+    monkeypatch.setattr(
+        mongodb_cache_mod, "_import_pymongo", lambda: _fake_pymongo_module()
+    )
+    with caplog.at_level(logging.WARNING, logger=mongodb_cache_mod.logger.name):
+        mongodb_cache_mod.MongoDBCache(uri="mongodb://localhost:27017/?tls=true")
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )

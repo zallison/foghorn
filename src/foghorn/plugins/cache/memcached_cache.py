@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import logging
 import pickle
 import time
 from typing import Any, Optional, Tuple
 
+from foghorn.plugins.connection_warnings import warn_plaintext_connection
 from foghorn.utils.type_coercion import as_int
 
 from .base import CachePlugin, cache_aliases
@@ -15,6 +17,8 @@ from .safe_codec import (
     safe_deserialize,
     safe_serialize,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _import_pymemcache() -> Any:
@@ -144,13 +148,22 @@ class MemcachedCache(CachePlugin):
         port = as_int(config.get("port", 11211)) or 11211
 
         connect_timeout = config.get("connect_timeout")
+        if connect_timeout is None:
+            connect_timeout = 5.0
         timeout = config.get("timeout")
+        if timeout is None:
+            timeout = 5.0
 
         mem_mod = _import_pymemcache()
         self._client = mem_mod.Client(
             (host, port),
             connect_timeout=connect_timeout,
             timeout=timeout,
+        )
+        warn_plaintext_connection(
+            logger,
+            "Memcached cache backend",
+            "foghorn has no TLS option for memcached yet",
         )
 
     def validate_connection(self) -> bool:

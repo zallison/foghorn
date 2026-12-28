@@ -9,6 +9,7 @@ Outputs:
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Any, Dict, List
 
@@ -379,3 +380,79 @@ def test_redis_cache_uses_default_namespace_and_min_cache_ttl_floor(
     plugin = redis_cache_mod.RedisCache(namespace="   ", min_cache_ttl=-10)
     assert plugin.namespace == "foghorn:dns_cache:"
     assert plugin.min_cache_ttl == 0
+
+
+def test_redis_cache_warns_for_plain_redis_url(monkeypatch, caplog) -> None:
+    """Brief: A redis:// url logs a plaintext-connection warning.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts a 'without TLS' warning is logged.
+    """
+
+    monkeypatch.setattr(redis_cache_mod, "_import_redis", lambda: _fake_redis_module())
+    with caplog.at_level(logging.WARNING, logger=redis_cache_mod.logger.name):
+        redis_cache_mod.RedisCache(url="redis://localhost:6379/0")
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_redis_cache_no_warning_for_rediss_url(monkeypatch, caplog) -> None:
+    """Brief: A rediss:// (TLS) url does not warn.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts no 'without TLS' warning is logged.
+    """
+
+    monkeypatch.setattr(redis_cache_mod, "_import_redis", lambda: _fake_redis_module())
+    with caplog.at_level(logging.WARNING, logger=redis_cache_mod.logger.name):
+        redis_cache_mod.RedisCache(url="rediss://localhost:6379/0")
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_redis_cache_no_warning_for_unix_url(monkeypatch, caplog) -> None:
+    """Brief: A unix:// socket url is local and does not warn.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts no 'without TLS' warning is logged.
+    """
+
+    monkeypatch.setattr(redis_cache_mod, "_import_redis", lambda: _fake_redis_module())
+    with caplog.at_level(logging.WARNING, logger=redis_cache_mod.logger.name):
+        redis_cache_mod.RedisCache(url="unix:///var/run/redis.sock")
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_redis_cache_warns_for_host_port_config(monkeypatch, caplog) -> None:
+    """Brief: The host/port form has no TLS option and warns.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts a 'without TLS' warning is logged.
+    """
+
+    monkeypatch.setattr(redis_cache_mod, "_import_redis", lambda: _fake_redis_module())
+    with caplog.at_level(logging.WARNING, logger=redis_cache_mod.logger.name):
+        redis_cache_mod.RedisCache(host="localhost", port=6379)
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
