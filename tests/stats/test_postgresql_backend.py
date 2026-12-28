@@ -9,6 +9,7 @@ Outputs:
 
 from __future__ import annotations
 
+import logging
 import sys
 import types
 from typing import Any, Dict, List, Optional, Tuple
@@ -1672,3 +1673,77 @@ def test_batch_writes_defer_retention_until_flush(
 
     assert backend.has_query_log() is True
     assert retention_calls == ["called"]
+
+
+def test_init_warns_without_ssl_options(fake_postgres_driver, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Brief: PostgresStatsStore warns when connect kwargs lack ssl options.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+
+    Outputs:
+      - None; asserts a 'without TLS' warning is logged.
+    """
+
+    with caplog.at_level(logging.WARNING, logger=pg_mod.logger.name):
+        PostgresStatsStore(
+            host="127.0.0.42",
+            port=55432,
+            user="user",
+            password="pw",
+            database="db",
+            async_logging=False,
+        )
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_init_warns_with_sslmode_disable(fake_postgres_driver, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Brief: sslmode=disable counts as plaintext and warns.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+
+    Outputs:
+      - None; asserts a 'without TLS' warning is logged.
+    """
+
+    with caplog.at_level(logging.WARNING, logger=pg_mod.logger.name):
+        PostgresStatsStore(
+            host="127.0.0.42",
+            port=55432,
+            user="user",
+            password="pw",
+            database="db",
+            connect_kwargs={"sslmode": "disable"},
+            async_logging=False,
+        )
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_init_no_warning_with_ssl_options(fake_postgres_driver, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Brief: sslmode=require (or any ssl* option) suppresses the warning.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+
+    Outputs:
+      - None; asserts no 'without TLS' warning is logged.
+    """
+
+    with caplog.at_level(logging.WARNING, logger=pg_mod.logger.name):
+        PostgresStatsStore(
+            host="127.0.0.42",
+            port=55432,
+            user="user",
+            password="pw",
+            database="db",
+            connect_kwargs={"sslmode": "require"},
+            async_logging=False,
+        )
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
+    )

@@ -31,8 +31,18 @@ def _install_fake_paho_client(monkeypatch):
         def __init__(self, *_, **__):  # type: ignore[no-untyped-def]
             self.publishes = publishes
             self.wills = []
+            self.tls_calls: list[dict] = []
+            self.tls_insecure: bool | None = None
 
         def username_pw_set(self, *_, **__):  # type: ignore[no-untyped-def]
+            return None
+
+        def tls_set(self, **kwargs):  # type: ignore[no-untyped-def]
+            self.tls_calls.append(dict(kwargs))
+            return None
+
+        def tls_insecure_set(self, value):  # type: ignore[no-untyped-def]
+            self.tls_insecure = bool(value)
             return None
 
         def connect(self, *_, **__):  # type: ignore[no-untyped-def]
@@ -114,3 +124,56 @@ def test_mqtt_logging_publishes_log_start_on_connect(monkeypatch):
     assert will_decoded["version"] == 1
     assert will_decoded["hostname"] == "test-host"
     assert will_decoded["ts"] == 123.0
+
+
+def test_mqtt_logging_credentials_require_tls(monkeypatch) -> None:
+    """Brief: Username/password without TLS refuses to start.
+
+    Inputs:
+      - monkeypatch: Fake paho client installed.
+
+    Outputs:
+      - None; asserts ValueError and no connect attempt needed.
+    """
+    import pytest
+
+    _install_fake_paho_client(monkeypatch)
+    from foghorn.plugins.querylog.mqtt_logging import MqttLogging
+
+    with pytest.raises(ValueError, match="credentials require TLS"):
+        MqttLogging(username="u", password="p")
+
+
+def test_mqtt_logging_tls_set_called_when_enabled(monkeypatch) -> None:
+    """Brief: tls.enabled=true calls paho tls_set before connect.
+
+    Inputs:
+      - monkeypatch: Fake paho client installed.
+
+    Outputs:
+      - None; asserts tls_set was invoked once.
+    """
+    FakeClient, _publishes = _install_fake_paho_client(monkeypatch)
+    from foghorn.plugins.querylog.mqtt_logging import MqttLogging
+
+    logger = MqttLogging(tls={"enabled": True, "ca_certs": "/tmp/ca.pem"})
+    client = logger._client  # type: ignore[attr-defined]
+    assert isinstance(client, FakeClient)
+    assert client.tls_calls == [{"ca_certs": "/tmp/ca.pem"}]
+
+
+def test_mqtt_logging_credentials_ok_with_tls(monkeypatch) -> None:
+    """Brief: Credentials are accepted when TLS is enabled.
+
+    Inputs:
+      - monkeypatch: Fake paho client installed.
+
+    Outputs:
+      - None; constructs successfully with username + tls.
+    """
+    FakeClient, _publishes = _install_fake_paho_client(monkeypatch)
+    from foghorn.plugins.querylog.mqtt_logging import MqttLogging
+
+    logger = MqttLogging(username="u", password="p", tls=True)
+    assert isinstance(logger._client, FakeClient)  # type: ignore[attr-defined]
+    assert logger._client.tls_calls  # type: ignore[attr-defined]

@@ -32,6 +32,8 @@ from typing import Any, Dict, List, Optional
 import requests
 from requests.exceptions import RequestException
 
+from foghorn.plugins.connection_warnings import warn_plaintext_connection
+
 from .base import BaseStatsStore
 
 logger = logging.getLogger(__name__)
@@ -161,6 +163,18 @@ class InfluxLogging(BaseStatsStore):
         **_: Any,
     ) -> None:
         self._write_url = str(write_url)
+        token_configured = token is not None and str(token).strip() != ""
+        if not self._write_url.strip().lower().startswith("https://"):
+            if token_configured:
+                raise ValueError(
+                    "InfluxLogging: token requires an https:// write_url; "
+                    "refusing to send API token over plaintext HTTP"
+                )
+            warn_plaintext_connection(
+                logger,
+                "InfluxDB query-log backend",
+                "write_url is not an https:// URL",
+            )
         self._org = str(org) if org is not None else None
         self._bucket = str(bucket) if bucket is not None else None
         self._precision = str(precision or "ns")
@@ -273,14 +287,28 @@ class InfluxLogging(BaseStatsStore):
 
         if not lines:
             return True
-        if not self._healthy:
-            return False
-
         session = getattr(self, "_session", None)
         if session is None:
             logger.warning("InfluxLogging session unavailable; dropping buffered lines")
             self._healthy = False
             return False
+
+        # Periodic re-probe after a prior failure so a transient outage does not
+        # permanently silence query logging.
+        if not self._healthy:
+            last_probe = float(getattr(self, "_last_health_probe_ts", 0.0) or 0.0)
+            now = time.time()
+            if now - last_probe < 30.0:
+                return False
+            self._last_health_probe_ts = now
+            try:
+                # Cheap GET/HEAD-less write of empty payload is not valid; use
+                # health_check when available, else attempt the write path.
+                if not bool(self.health_check()):
+                    return False
+                self._healthy = True
+            except Exception:
+                return False
 
         payload = "\n".join(lines).encode("utf-8")
         try:
@@ -297,6 +325,8 @@ class InfluxLogging(BaseStatsStore):
                     resp.status_code,
                     resp.text,
                 )
+            else:
+                self._healthy = True
             return True
         except Exception as exc:  # pragma: no cover - defensive
             logger.error(
@@ -305,6 +335,7 @@ class InfluxLogging(BaseStatsStore):
                 exc_info=True,
             )
             self._healthy = False
+            self._last_health_probe_ts = time.time()
             return False
 
     def _maybe_flush_locked(self) -> None:

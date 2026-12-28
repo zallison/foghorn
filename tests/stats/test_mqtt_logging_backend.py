@@ -280,3 +280,28 @@ def test_mqtt_logging_retention_settings_are_skipped_with_debug_log(
     )
     assert backend.health_check() is True
     backend.close()
+
+
+def test_mqtt_logging_warns_plaintext(
+    monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    """Brief: MqttLogging has no TLS option and always warns.
+
+    Inputs:
+      - monkeypatch fixture installing the fake paho-style module.
+
+    Outputs:
+      - None; asserts a 'without TLS' warning naming the missing knob.
+    """
+
+    import foghorn.plugins.querylog.mqtt_logging as mqtt_logging_mod
+
+    monkeypatch.setitem(
+        __import__("sys").modules, "paho.mqtt.client", _FakeMqttModule()
+    )
+    with caplog.at_level(logging.WARNING, logger=mqtt_logging_mod.logger.name):
+        MqttLogging(host="mqtt.example", port=1884, topic="foghorn/test")
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )

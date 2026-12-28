@@ -25,6 +25,10 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from foghorn.plugins.connection_warnings import (
+    postgres_plaintext_reason,
+    warn_plaintext_connection,
+)
 from foghorn.plugins.db_drivers import import_postgres_driver
 from foghorn.plugins.sql_reconnect import (
     OutageWarner,
@@ -193,6 +197,9 @@ class PostgresStatsStore(SqlStatsStoreBase):
         self._outage = OutageWarner(logger)
         self._server_id = BaseStatsStore._resolve_server_id(server_id)
         self._conn = driver.connect(**kwargs)
+        plaintext_reason = postgres_plaintext_reason(kwargs)
+        if plaintext_reason:
+            warn_plaintext_connection(logger, "PostgreSQL query-log backend", plaintext_reason)
 
         # Use async logging by default for SQL stats backends.
         self._async_logging = bool(async_logging)

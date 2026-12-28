@@ -27,6 +27,10 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from foghorn.plugins.connection_warnings import (
+    mongo_plaintext_reason,
+    warn_plaintext_connection,
+)
 from foghorn.plugins.db_drivers import import_mongo_driver
 from foghorn.security_limits import (
     MAX_QUERY_LOG_AGG_GROUPED_RESULTS,
@@ -112,6 +116,10 @@ class MongoStatsStore(BaseStatsStore):
                 kwargs["password"] = password
             kwargs.update(connect_kwargs)
             self._client = mongo_mod.MongoClient(**kwargs)
+
+        plaintext_reason = mongo_plaintext_reason(uri, connect_kwargs)
+        if plaintext_reason:
+            warn_plaintext_connection(logger, "MongoDB query-log backend", plaintext_reason)
 
         # Use synchronous logging by default for Mongo stats backend.
         self._async_logging = bool(async_logging)

@@ -25,6 +25,7 @@ import socket
 import time
 from typing import Any, Dict, Optional
 
+from foghorn.plugins.connection_warnings import warn_plaintext_connection
 from foghorn.plugins.db_drivers import import_mqtt_driver
 
 from .base import BaseStatsStore
@@ -57,9 +58,12 @@ class MqttLogging(BaseStatsStore):
             (default False).
         connect_kwargs: Optional mapping of additional keyword arguments passed
             through to the MQTT client's connect() method (for example,
-            ssl options or socket options).
+            socket options).
         async_logging: When True (default), enqueue query-log publishes on the
             BaseStatsStore worker queue. Set to False to publish inline.
+        tls / tls_enabled / ca_certs / certfile / keyfile / tls_insecure:
+            TLS controls. Credentials require TLS (fail closed). Port 8883 or
+            any cert path also enables TLS. Uses paho ``tls_set()``.
 
     Outputs:
         Initialized MqttLogging instance connected to the broker and
@@ -68,7 +72,7 @@ class MqttLogging(BaseStatsStore):
 
     def __init__(
         self,
-        host: str = "127.0.0.1",
+        host: str = "*********",
         port: int = 1883,
         topic: str = "foghorn/query_log",
         client_id: Optional[str] = None,
@@ -82,6 +86,12 @@ class MqttLogging(BaseStatsStore):
         max_logging_queue: int = 16384,
         retention_max_records: Optional[int] = None,
         retention_days: Optional[float] = None,
+        tls: Optional[Dict[str, Any] | bool] = None,
+        tls_enabled: Optional[bool] = None,
+        ca_certs: Optional[str] = None,
+        certfile: Optional[str] = None,
+        keyfile: Optional[str] = None,
+        tls_insecure: bool = False,
         **_: Any,
     ) -> None:
         mqtt = import_mqtt_driver()
@@ -110,7 +120,62 @@ class MqttLogging(BaseStatsStore):
                 retention_days,
             )
 
+        # Normalize TLS options. Credentials must never ride cleartext MQTT.
+        tls_cfg: Dict[str, Any] = {}
+        if isinstance(tls, dict):
+            tls_cfg = dict(tls)
+        elif tls is True:
+            tls_cfg = {"enabled": True}
+        elif tls is False:
+            tls_cfg = {"enabled": False}
+        if tls_enabled is not None:
+            tls_cfg["enabled"] = bool(tls_enabled)
+        if ca_certs is not None:
+            tls_cfg.setdefault("ca_certs", ca_certs)
+        if certfile is not None:
+            tls_cfg.setdefault("certfile", certfile)
+        if keyfile is not None:
+            tls_cfg.setdefault("keyfile", keyfile)
+        if tls_insecure:
+            tls_cfg.setdefault("insecure", True)
+
+        use_tls = bool(tls_cfg.get("enabled"))
+        if not use_tls and self._port == 8883:
+            use_tls = True
+        if not use_tls and any(
+            tls_cfg.get(k) for k in ("ca_certs", "certfile", "keyfile", "cafile")
+        ):
+            use_tls = True
+
+        has_credentials = username is not None or password is not None
+        if has_credentials and not use_tls:
+            raise ValueError(
+                "MqttLogging: credentials require TLS "
+                "(set tls.enabled=true / port 8883 / ca_certs); refusing cleartext auth"
+            )
+
         self._client = mqtt.Client(client_id=client_id or "foghorn_mqtt_logger")
+        if use_tls:
+            tls_kwargs: Dict[str, Any] = {}
+            ca = tls_cfg.get("ca_certs") or tls_cfg.get("cafile")
+            if ca:
+                tls_kwargs["ca_certs"] = str(ca)
+            if tls_cfg.get("certfile"):
+                tls_kwargs["certfile"] = str(tls_cfg["certfile"])
+            if tls_cfg.get("keyfile"):
+                tls_kwargs["keyfile"] = str(tls_cfg["keyfile"])
+            # paho-mqtt tls_set() must run before connect.
+            try:
+                self._client.tls_set(**tls_kwargs)
+            except TypeError:
+                # Older paho may not accept empty kwargs; call with no args.
+                self._client.tls_set()
+            if bool(tls_cfg.get("insecure") or tls_cfg.get("tls_insecure")):
+                try:
+                    self._client.tls_insecure_set(True)
+                except Exception:
+                    logger.warning("MqttLogging: tls_insecure_set unavailable")
+
         if username is not None:
             self._client.username_pw_set(username=username, password=password)
 
@@ -143,6 +208,12 @@ class MqttLogging(BaseStatsStore):
         # publish() calls succeed without explicit per-call loop management.
         self._client.connect(self._host, self._port, self._keepalive, **kw)
         self._client.loop_start()
+        if not use_tls:
+            warn_plaintext_connection(
+                logger,
+                "MQTT query-log backend",
+                detail="tls.enabled not set (query log may travel in cleartext)",
+            )
 
         # Publish a best-effort "log_start" marker to a metadata topic so
         # downstream consumers can detect when a new logging session begins.

@@ -11,6 +11,7 @@ Outputs:
 from __future__ import annotations
 
 import json
+import logging
 import types
 from typing import Any, Dict, List
 
@@ -486,3 +487,49 @@ def test_batch_writes_flush_on_close(
 
     backend.close()
     assert len(session.posts) == 2
+
+
+def test_influx_warns_for_http_write_url(caplog) -> None:
+    """Brief: An http:// write_url logs a plaintext-connection warning.
+
+    Inputs:
+      - None (fake session is not needed; __init__ only builds a Session).
+
+    Outputs:
+      - None; asserts a 'without TLS' warning is logged.
+    """
+
+    import foghorn.plugins.querylog.influxdb as influx_mod
+
+    with caplog.at_level(logging.WARNING, logger=influx_mod.logger.name):
+        backend = InfluxLogging(
+            write_url="http://influx.local/write", async_logging=False
+        )
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+    backend.close()
+
+
+def test_influx_no_warning_for_https_write_url(caplog) -> None:
+    """Brief: An https:// write_url does not warn.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts no 'without TLS' warning is logged.
+    """
+
+    import foghorn.plugins.querylog.influxdb as influx_mod
+
+    with caplog.at_level(logging.WARNING, logger=influx_mod.logger.name):
+        backend = InfluxLogging(
+            write_url="https://influx.local/write", async_logging=False
+        )
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+    backend.close()

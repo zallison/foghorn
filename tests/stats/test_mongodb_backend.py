@@ -9,6 +9,7 @@ Outputs:
 
 from __future__ import annotations
 
+import logging
 import sys
 import types
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -1465,3 +1466,66 @@ def test_rebuild_counts_from_query_log_branch_matrix(
     assert counts["upstreams"]["up2|deny_pre|SERVFAIL"] == 1
     assert counts["upstreams"]["up3|timeout|UNKNOWN"] == 1
     assert counts["upstreams"]["up4|success|NOERROR"] == 1
+
+
+def test_init_warns_without_tls_options(fake_mongo_driver, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Brief: MongoStatsStore warns when neither uri nor kwargs request TLS.
+
+    Inputs:
+      - fake_mongo_driver: fixture installing the fake pymongo driver.
+
+    Outputs:
+      - None; asserts a 'without TLS' warning is logged.
+    """
+
+    with caplog.at_level(logging.WARNING, logger=mongo_mod.logger.name):
+        _make_backend(
+            fake_mongo_driver,
+            uri="mongodb://example/",
+            connect_kwargs=None,
+        )
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_init_no_warning_with_uri_tls_option(fake_mongo_driver, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Brief: tls=true in the uri suppresses the plaintext warning.
+
+    Inputs:
+      - fake_mongo_driver: fixture installing the fake pymongo driver.
+
+    Outputs:
+      - None; asserts no 'without TLS' warning is logged.
+    """
+
+    with caplog.at_level(logging.WARNING, logger=mongo_mod.logger.name):
+        _make_backend(
+            fake_mongo_driver,
+            uri="mongodb://example/?tls=true",
+            connect_kwargs=None,
+        )
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_init_no_warning_with_tls_connect_kwarg(fake_mongo_driver, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Brief: A tls* connect kwarg suppresses the plaintext warning.
+
+    Inputs:
+      - fake_mongo_driver: fixture installing the fake pymongo driver.
+
+    Outputs:
+      - None; asserts no 'without TLS' warning is logged.
+    """
+
+    with caplog.at_level(logging.WARNING, logger=mongo_mod.logger.name):
+        _make_backend(
+            fake_mongo_driver,
+            uri="mongodb://example/",
+            connect_kwargs={"tlsInsecure": False},
+        )
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
+    )
