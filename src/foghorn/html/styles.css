@@ -371,6 +371,32 @@ p {
   font-size: var(--text-sm);
 }
 
+/* Admin API reference links (OpenAPI schema / docs) in the config intro panel. */
+.api-ref-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.api-ref-link {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in oklab, var(--accent), transparent 65%);
+}
+
+.api-ref-link:hover {
+  border-bottom-color: var(--accent);
+}
+
+.api-ref-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 .site-footer {
   padding: var(--space-4) var(--space-6) var(--space-6);
   border-top: 1px solid var(--border-soft);

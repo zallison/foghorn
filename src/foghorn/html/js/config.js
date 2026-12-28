@@ -96,6 +96,40 @@
     return "query-log.html?upstream=" + encodeURIComponent(id);
   }
 
+  // Admin API reference links, shown only when the feature gates in
+  // server.http are on. The webserver reads these with bool() truthiness
+  // (core.py: enable_schema = bool(web_cfg.get(...))), and FastAPI serves
+  // /docs only when enable_docs AND enable_schema are set
+  // (docs_url = "/docs" if enable_docs and enable_schema). Truthy checks here
+  // mirror that exactly, so a link appears precisely when the endpoint is
+  // served. Returns [] when neither is available.
+  function apiRefLinks(cfg) {
+    const server = cfg && typeof cfg.server === "object" && cfg.server ? cfg.server : {};
+    const http = typeof server.http === "object" && server.http ? server.http : {};
+    const schemaOn = !!http.enable_schema;
+    const docsOn = !!http.enable_docs && schemaOn;
+    const links = [];
+    if (schemaOn) links.push({ label: "OpenAPI schema", href: "openapi.json" });
+    if (docsOn) links.push({ label: "API docs", href: "docs" });
+    return links;
+  }
+
+  // Render the enabled admin API reference links as a compact row for the
+  // intro panel; returns "" when neither gate is on so the panel is unchanged.
+  function apiRefLinksHtml(cfg) {
+    const links = apiRefLinks(cfg);
+    if (!links.length) return "";
+    const anchors = links
+      .map(function (l) {
+        return (
+          '<a class="api-ref-link" href="' + esc(l.href) + '" target="_blank" rel="noopener">' +
+          esc(l.label) + "</a>"
+        );
+      })
+      .join("");
+    return '<div class="api-ref-links">' + anchors + "</div>";
+  }
+
   /* YAML tinting — classes come from styles.css (.c comment, .k key, .n number,
    * .b boolean, .r redacted). Values are escaped; structure is not parsed. */
   function yamlColorize(src) {
@@ -1159,6 +1193,7 @@
     content.innerHTML =
       '<section class="panel"><div class="panel__body">' +
       '<p class="page-intro">The configuration foghorn is running with — the pipeline drawn from the same config, and the effective configuration with secrets redacted here; an editor can load the live values verbatim behind a deliberate confirm.</p>' +
+      apiRefLinksHtml(cfgJson) +
       "</div></section>" +
       serverDetailsPanelHtml() +
       '<div class="tabs" role="tablist" aria-label="Configuration views">' +
