@@ -38,19 +38,19 @@ def _path_has_parent_traversal(path_text: str) -> bool:
         return False
 
 
-def _validate_input_path(
-    *,
-    path_text: str,
-    path_allowlist: List[pathlib.Path],
-) -> Optional[pathlib.Path]:
+def _validate_input_path(*, path_text: str) -> Optional[pathlib.Path]:
     """Brief: Validate and normalize a configured records/zone file path.
 
     Inputs:
       - path_text: Raw path text from config.
-      - path_allowlist: Optional resolved path prefixes allowed for loading.
 
     Outputs:
       - Resolved pathlib.Path when accepted, else None.
+
+    Notes:
+      - Containment under server.data_root is enforced at config-normalization
+        time (helpers._enforce_zone_file_path); this check only rejects parent
+        traversal segments and resolves the path.
     """
     try:
         raw_path = pathlib.Path(str(path_text).strip()).expanduser()
@@ -69,24 +69,6 @@ def _validate_input_path(
         resolved = raw_path.resolve()
     except Exception:
         resolved = raw_path.absolute()
-
-    if path_allowlist:
-        in_allowlist = False
-        for prefix in path_allowlist:
-            try:
-                resolved.relative_to(prefix)
-                in_allowlist = True
-                break
-            except Exception:
-                continue
-        if not in_allowlist:
-            logger.warning("refusing path outside path_allowlist: %s", resolved)
-            return None
-    elif raw_path.is_absolute():
-        logger.warning(
-            "loading absolute path without path_allowlist: %s",
-            resolved,
-        )
 
     return resolved
 
@@ -430,8 +412,7 @@ def process_record_line(
     domain_raw, qtype_raw, ttl_raw, value_raw = parts
     if not domain_raw or not qtype_raw or not ttl_raw or not value_raw:
         raise ValueError(
-            f"Source {source_label} malformed line {lineno}: "
-            f"empty field in {raw_line!r}"
+            f"Source {source_label} malformed line {lineno}: " f"empty field in {raw_line!r}"
         )
 
     domain = dns_names.normalize_name(domain_raw)
@@ -459,21 +440,17 @@ def process_record_line(
 
     if qtype_code is None:
         raise ValueError(
-            f"Source {source_label} malformed line {lineno}: "
-            f"unknown qtype {qtype_raw!r}"
+            f"Source {source_label} malformed line {lineno}: " f"unknown qtype {qtype_raw!r}"
         )
 
     try:
         ttl = int(ttl_raw)
     except ValueError as exc:
         raise ValueError(
-            f"Source {source_label} malformed line {lineno}: "
-            f"invalid ttl {ttl_raw!r}"
+            f"Source {source_label} malformed line {lineno}: " f"invalid ttl {ttl_raw!r}"
         ) from exc
     if ttl < 0:
-        raise ValueError(
-            f"Source {source_label} malformed line {lineno}: " f"negative ttl {ttl}"
-        )
+        raise ValueError(f"Source {source_label} malformed line {lineno}: " f"negative ttl {ttl}")
 
     value = value_raw
     if max_record_value_length > 0 and len(value) > max_record_value_length:
@@ -701,7 +678,6 @@ def load_records(plugin: object) -> None:
         max_auto_ptr_records = 100000
 
     soa_synthesis_enabled = bool(cfg.get("soa_synthesis_enabled", True))
-    path_allowlist = list(getattr(plugin, "_path_allowlist", []) or [])
 
     if load_mode not in {"replace", "merge", "first"}:
         logger.warning(
@@ -726,22 +702,16 @@ def load_records(plugin: object) -> None:
             base_records = dict(getattr(plugin, "records", {}) or {})
             base_name_index = dict(getattr(plugin, "_name_index", {}) or {})
             base_zone_soa = dict(getattr(plugin, "_zone_soa", {}) or {})
-            base_dnssec_axfr: Set[str] = (
-                getattr(plugin, "_dnssec_classified_axfr", set()) or set()
-            )
+            base_dnssec_axfr: Set[str] = getattr(plugin, "_dnssec_classified_axfr", set()) or set()
         else:
             with lock:
                 base_records = dict(getattr(plugin, "records", {}) or {})
                 base_name_index = dict(getattr(plugin, "_name_index", {}) or {})
                 base_zone_soa = dict(getattr(plugin, "_zone_soa", {}) or {})
-                base_dnssec_axfr = (
-                    getattr(plugin, "_dnssec_classified_axfr", set()) or set()
-                )
+                base_dnssec_axfr = getattr(plugin, "_dnssec_classified_axfr", set()) or set()
 
         mapping = _clone_records_mapping(base_records)
-        name_index = _clone_name_index(
-            base_name_index if isinstance(base_name_index, dict) else {}
-        )
+        name_index = _clone_name_index(base_name_index if isinstance(base_name_index, dict) else {})
         zone_soa = _clone_zone_soa(base_zone_soa)
         dnssec_classified_axfr: set[str] = {
             dns_names.normalize_name(x) for x in set(base_dnssec_axfr)
@@ -844,10 +814,7 @@ def load_records(plugin: object) -> None:
     # Load custom pipe-delimited files
     if selected in {"all", "files"}:
         for fp in file_paths:
-            records_path = _validate_input_path(
-                path_text=str(fp),
-                path_allowlist=path_allowlist,
-            )
+            records_path = _validate_input_path(path_text=str(fp))
             if records_path is None:
                 continue
             _enforce_file_size_limit(
@@ -891,10 +858,7 @@ def load_records(plugin: object) -> None:
             fp = entry.get("path")
             origin_override = entry.get("origin")
             ttl_override = entry.get("ttl")
-            zone_path = _validate_input_path(
-                path_text=str(fp),
-                path_allowlist=path_allowlist,
-            )
+            zone_path = _validate_input_path(path_text=str(fp))
             if zone_path is None:
                 continue
             _enforce_file_size_limit(
@@ -905,18 +869,14 @@ def load_records(plugin: object) -> None:
             try:
                 text = zone_path.read_text(encoding="utf-8")
             except Exception as exc:
-                raise ValueError(
-                    f"Failed to read BIND zone file {zone_path.name}"
-                ) from exc
+                raise ValueError(f"Failed to read BIND zone file {zone_path.name}") from exc
 
             # When origin/ttl are specified in config, strip any in-file
             # $ORIGIN/$TTL directives so config takes precedence.
             text = _strip_bind_directives_when_overridden(
                 text=text,
                 zone_path=zone_path,
-                origin_override=(
-                    str(origin_override) if origin_override is not None else None
-                ),
+                origin_override=(str(origin_override) if origin_override is not None else None),
                 ttl_override=int(ttl_override) if ttl_override is not None else None,
             )
 
@@ -926,9 +886,7 @@ def load_records(plugin: object) -> None:
             try:
                 rrs = RR.fromZone(text, origin=origin_arg, ttl=ttl_arg)
             except Exception as exc:
-                raise ValueError(
-                    f"Failed to parse BIND zone file {zone_path.name}: {exc}"
-                ) from exc
+                raise ValueError(f"Failed to parse BIND zone file {zone_path.name}: {exc}") from exc
 
             seen_rrsets = set()
             for rr in rrs:
@@ -953,9 +911,7 @@ def load_records(plugin: object) -> None:
                 _enforce_record_budget_or_raise(
                     source_label=str(zone_path.name),
                     lineno=0,
-                    loaded_records=int(
-                        loaded_records_counter[0] if loaded_records_counter else 0
-                    ),
+                    loaded_records=int(loaded_records_counter[0] if loaded_records_counter else 0),
                     max_records=max_records,
                 )
 
@@ -989,9 +945,7 @@ def load_records(plugin: object) -> None:
                 candidate_names.append(str(owner_name))
 
             if candidate_names:
-                label_lists = [
-                    dns_names.normalize_name(n).split(".") for n in candidate_names
-                ]
+                label_lists = [dns_names.normalize_name(n).split(".") for n in candidate_names]
                 common_suffix_rev: List[str] = list(reversed(label_lists[0]))
                 for labels in label_lists[1:]:
                     rev = list(reversed(labels))
@@ -1012,9 +966,7 @@ def load_records(plugin: object) -> None:
                 elif len(common_suffix_rev) == 1:
                     try:
                         cfg = getattr(plugin, "config", {})  # type: ignore[union-attr]
-                        dnssec_cfg = (
-                            cfg.get("dnssec_signing") if isinstance(cfg, dict) else None
-                        )
+                        dnssec_cfg = cfg.get("dnssec_signing") if isinstance(cfg, dict) else None
                         cfg_tld = None
                         if isinstance(dnssec_cfg, dict):
                             cfg_tld = dnssec_cfg.get("use_tld")
@@ -1038,9 +990,7 @@ def load_records(plugin: object) -> None:
                             f"ns1.{inferred_apex}. hostmaster.{inferred_apex}. "
                             "1 3600 600 604800 300"
                         )
-                        synthetic_line = (
-                            f"{inferred_apex}|SOA|{default_ttl}|{soa_rdata}"
-                        )
+                        synthetic_line = f"{inferred_apex}|SOA|{default_ttl}|{soa_rdata}"
                         auto_seen_rrsets: Set[Tuple[str, int]] = set()
                         process_record_line(
                             plugin,
@@ -1153,9 +1103,7 @@ def load_records(plugin: object) -> None:
             )
 
     # Post-process DNSSEC
-    dnssec_cfg_raw = (
-        plugin.config.get("dnssec_signing") if hasattr(plugin, "config") else None
-    )
+    dnssec_cfg_raw = plugin.config.get("dnssec_signing") if hasattr(plugin, "config") else None
 
     mapping_by_qtype = _axfr_dnssec.dnssec_postprocess_zones(
         mapping,

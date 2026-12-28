@@ -118,8 +118,6 @@ plugins:
 	  watchdog_enabled: true
 	  watchdog_min_interval_seconds: 1.0
 	  watchdog_poll_interval_seconds: 60.0  # set to 0 to disable
-      watchdog_data_directories:
-        - ./config/var
       watchdog_reject_absolute_paths: false
       watchdog_max_files: 4096
       watchdog_max_directories: 256
@@ -253,11 +251,6 @@ Clients without DO=1 receive only the base RRsets without signatures.
 - `file_paths: list[str] | null`
   - Hosts Foghorn's simple pipe-delimited record format. Each non-comment line
 	is `"<domain>|<qtype>|<ttl>|<value>"`.
-- `path_allowlist: list[str] | null`
-  - Optional list of allowed directory prefixes for `file_paths` and `bind_paths`.
-  - Paths outside these prefixes are ignored with a warning.
-  - Paths containing explicit `..` segments are rejected.
-  - Protect the config file; without this allowlist, any readable path can be used.
 - `file_path: str | null`
   - Legacy single records file path; merged into `file_paths` when both are set.
   - Prefer `file_paths` for new configurations.
@@ -372,11 +365,6 @@ Clients without DO=1 receive only the base RRsets without signatures.
   - When `> 0`, start a stat-based polling loop that periodically checks for
 	changes (useful where filesystem events are unreliable).
   - Default: `60.0` (set to `0.0` to disable).
-- `watchdog_data_directories: list[str] | null`
-  - Optional directory prefixes used to constrain watchdog/polling filesystem
-    operations.
-  - When omitted, `path_allowlist` is reused.
-  - Paths outside these prefixes are skipped with warnings.
 - `watchdog_reject_absolute_paths: bool`
   - Default: `false`.
   - When `true`, absolute paths in watched record sources are skipped.
@@ -404,8 +392,11 @@ Clients without DO=1 receive only the base RRsets without signatures.
   lock so readers never see partial state.
 - Watchdog observes parent directories (non-recursive) for configured files and
   then filters events down to concrete target files.
-- To reduce filesystem disclosure/scope, use `watchdog_data_directories`,
-  `path_allowlist`, and the watcher size limits in production.
+- Path containment is enforced via `server.data_root`: relative zone-file paths
+  join under it, absolute paths that escape it fail closed at startup, and
+  entries with explicit `..` segments are rejected. With `data_root` unset, any
+  readable path can be used — set it in production. Watcher size limits
+  (`watchdog_max_files`, `watchdog_max_directories`) bound filesystem scope.
 - Zone apex SOA records are tracked separately for SOA queries and are used to
   build proper NOERROR/NODATA and NXDOMAIN authority sections for names inside
   authoritative zones.

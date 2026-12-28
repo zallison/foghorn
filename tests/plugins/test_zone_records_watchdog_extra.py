@@ -73,22 +73,6 @@ def test_path_has_parent_reference_treats_bad_input_as_traversal() -> None:
     assert wd._path_has_parent_reference(42) is True
 
 
-def test_path_is_within_prefixes_matching() -> None:
-    """Brief: Prefix containment is True inside, False outside.
-
-    Inputs:
-      - candidate under tmp_path vs a sibling directory prefix.
-
-    Outputs:
-      - None (assertions on both outcomes).
-    """
-
-    base = pathlib.Path("/srv/data")
-    assert wd._path_is_within_prefixes(pathlib.Path("/srv/data/z.example"), [base])
-    assert not wd._path_is_within_prefixes(pathlib.Path("/etc/z.example"), [base])
-    assert not wd._path_is_within_prefixes(pathlib.Path("/srv/data"), [])
-
-
 def test_resolve_watched_record_paths_skips_blank_and_traversal(
     tmp_path,
 ) -> None:
@@ -146,26 +130,6 @@ def test_resolve_watched_record_paths_skips_unresolvable(
     plugin = SimpleNamespace(
         file_paths=["bad\0path.example"],
         bind_paths=[],
-    )
-    assert wd._resolve_watched_record_paths(plugin) == []
-
-
-def test_resolve_watched_record_paths_enforces_prefix_allowlist(
-    tmp_path,
-) -> None:
-    """Brief: Files outside the allowlist prefixes are skipped.
-
-    Inputs:
-      - plugin double with allowlist=tmp_path and a file outside tmp_path.
-
-    Outputs:
-      - None (assertions on the empty validated list).
-    """
-
-    plugin = SimpleNamespace(
-        file_paths=["/etc/named/z.example"],
-        bind_paths=[],
-        _watchdog_path_allowlist=[tmp_path],
     )
     assert wd._resolve_watched_record_paths(plugin) == []
 

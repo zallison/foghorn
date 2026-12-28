@@ -392,3 +392,79 @@ def test_new_domain_filter_inside_root_resolves(data_root) -> None:
         conn = getattr(plugin, "_conn", None)
         if conn is not None:
             conn.close()
+
+
+def test_zone_records_escape_path_raises(data_root) -> None:
+    """Brief: ZoneRecords rejects a file_paths entry escaping data_root at setup.
+
+    Inputs:
+      - data_root fixture.
+
+    Outputs:
+      - None: asserts ValueError naming the ZoneRecords zone file path.
+    """
+    from foghorn.plugins.resolve.zone_records import ZoneRecords
+
+    plugin = ZoneRecords(file_paths=["/etc/evil.zonerecords"])
+    with pytest.raises(ValueError, match="ZoneRecords zone file path"):
+        plugin.setup()
+
+
+def test_zone_records_bind_escape_path_raises(data_root) -> None:
+    """Brief: ZoneRecords rejects a bind_paths entry escaping data_root.
+
+    Inputs:
+      - data_root fixture.
+
+    Outputs:
+      - None: asserts ValueError naming the ZoneRecords zone file path.
+    """
+    from foghorn.plugins.resolve.zone_records import helpers
+
+    with pytest.raises(ValueError, match="ZoneRecords zone file path"):
+        helpers.normalize_bind_paths(["../outside.zone"])
+
+
+def test_zone_records_relative_path_joins_data_root(data_root) -> None:
+    """Brief: A relative file_paths entry is joined under data_root.
+
+    Inputs:
+      - data_root fixture.
+
+    Outputs:
+      - None: asserts the normalized path lives under data_root.
+    """
+    from foghorn.plugins.resolve.zone_records import helpers
+
+    out = helpers.normalize_paths(["zones/zaa.zonerecords"], None)
+    assert out == [os.path.join(data_root, "zones", "zaa.zonerecords")]
+
+
+def test_zone_records_inside_root_resolves(data_root) -> None:
+    """Brief: ZoneRecords accepts a relative file path under data_root and loads it.
+
+    Inputs:
+      - data_root fixture.
+
+    Outputs:
+      - None: asserts setup() normalizes under data_root and loads records.
+    """
+    from foghorn.plugins.resolve.zone_records import ZoneRecords
+
+    zone_dir = os.path.join(data_root, "zones")
+    os.makedirs(zone_dir, exist_ok=True)
+    records_file = os.path.join(zone_dir, "zaa.zonerecords")
+    with open(records_file, "w", encoding="utf-8") as handle:
+        handle.write("host.zaa|A|300|192.0.2.10\n")
+
+    plugin = ZoneRecords(
+        file_paths=["zones/zaa.zonerecords"],
+        watchdog_enabled=False,
+        watchdog_poll_interval_seconds=0.0,
+    )
+    try:
+        plugin.setup()
+        assert plugin.file_paths == [records_file]
+        assert plugin.records
+    finally:
+        plugin.close()

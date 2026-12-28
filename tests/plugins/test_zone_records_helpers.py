@@ -1,16 +1,10 @@
 from __future__ import annotations
 
-import pathlib
 from types import SimpleNamespace
 
 import pytest
 
 from foghorn.plugins.resolve.zone_records import helpers as zone_helpers
-
-
-class _BadStr:
-    def __str__(self) -> str:
-        raise ValueError("nope")
 
 
 class _PathObj:
@@ -20,91 +14,36 @@ class _PathObj:
         self.ttl = ttl
 
 
-def test_normalize_path_allowlist_handles_invalid_entries(
-    monkeypatch, tmp_path
-) -> None:
-    """Brief: normalize_path_allowlist skips invalid entries and de-duplicates.
-
-    Inputs:
-      - monkeypatch: pytest fixture for patching Path.resolve.
-      - tmp_path: pytest temporary directory.
-
-    Outputs:
-      - Asserts invalid entries are ignored and valid paths are de-duplicated.
-    """
-    p1 = tmp_path / "one"
-    p2 = tmp_path / "two"
-
-    def _raise_resolve(self):  # noqa: ANN001
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(pathlib.Path, "resolve", _raise_resolve)
-
-    raw = [None, "", "  ", p1, str(p1), _BadStr(), p2]
-    out = zone_helpers.normalize_path_allowlist(raw)
-
-    # resolve() fails, so absolute() is used; we still de-duplicate by string.
-    assert len(out) == 2
-    assert str(out[0]).endswith("one")
-    assert str(out[1]).endswith("two")
-
-
-def test_path_is_within_allowlist_accepts_only_prefixes(tmp_path) -> None:
-    """Brief: _path_is_within_allowlist only returns True for allowed prefixes.
+def test_normalize_paths_deduplicates_and_includes_legacy(tmp_path) -> None:
+    """Brief: normalize_paths de-duplicates and appends the legacy path.
 
     Inputs:
       - tmp_path: pytest temporary directory.
 
     Outputs:
-      - Asserts inside paths pass and outside paths fail.
+      - Asserts duplicates collapse and the legacy path is included once.
     """
-    allow = [tmp_path.resolve()]
-    inside = tmp_path / "sub" / "file.txt"
-    outside = tmp_path.parent / "other.txt"
-
-    assert zone_helpers._path_is_within_allowlist(str(inside), allow) is True
-    assert zone_helpers._path_is_within_allowlist(str(outside), allow) is False
-    assert zone_helpers._path_is_within_allowlist(_BadStr(), allow) is False
-
-
-def test_normalize_paths_enforces_allowlist_and_deduplicates(tmp_path) -> None:
-    """Brief: normalize_paths applies allowlist and handles legacy inputs.
-
-    Inputs:
-      - tmp_path: pytest temporary directory.
-
-    Outputs:
-      - Asserts allowlist filters paths and legacy path is de-duplicated.
-    """
-    allowed = tmp_path / "allowed"
-    allowlist = [allowed.resolve()]
-    fp1 = allowed / "one"
-    fp2 = tmp_path / "blocked"
+    fp1 = tmp_path / "one"
+    fp2 = tmp_path / "two"
 
     out = zone_helpers.normalize_paths(
         [str(fp1), str(fp2), str(fp1)],
         legacy=str(fp1),
-        path_allowlist=allowlist,
     )
-    assert out == [str(fp1)]
+    assert out == [str(fp1), str(fp2)]
 
 
-def test_normalize_paths_raises_when_all_filtered(tmp_path) -> None:
-    """Brief: normalize_paths raises when allowlist filters everything.
+def test_normalize_paths_raises_when_no_paths_given() -> None:
+    """Brief: normalize_paths raises when no file paths are provided.
 
     Inputs:
-      - tmp_path: pytest temporary directory.
+      - None.
 
     Outputs:
-      - Asserts ValueError when no usable paths remain.
+      - Asserts ValueError when both inputs are empty.
     """
-    allowlist = [tmp_path.resolve()]
-    with pytest.raises(ValueError):
-        zone_helpers.normalize_paths(
-            [str(tmp_path.parent / "nope")],
-            legacy=None,
-            path_allowlist=allowlist,
-        )
+    with pytest.raises(ValueError, match="No paths given"):
+        zone_helpers.normalize_paths([], None)
 
 
 def test_normalize_zone_suffixes_dedupes_and_sorts() -> None:
@@ -121,8 +60,8 @@ def test_normalize_zone_suffixes_dedupes_and_sorts() -> None:
     assert out == ["sub.example.com", "example.com"]
 
 
-def test_normalize_bind_paths_accepts_objects_and_filters(tmp_path) -> None:
-    """Brief: normalize_bind_paths handles objects, ttl/origin and allowlist.
+def test_normalize_bind_paths_accepts_objects_and_drops_invalid(tmp_path) -> None:
+    """Brief: normalize_bind_paths handles objects and drops invalid entries.
 
     Inputs:
       - tmp_path: pytest temporary directory.
@@ -130,18 +69,15 @@ def test_normalize_bind_paths_accepts_objects_and_filters(tmp_path) -> None:
     Outputs:
       - Asserts invalid entries are dropped and valid entry is normalized.
     """
-    allowed = tmp_path / "allowed"
-    allowlist = [allowed.resolve()]
-    ok_path = allowed / "zone.txt"
+    ok_path = tmp_path / "zone.txt"
 
     raw = [
         {"origin": "example.com"},  # missing path
         _PathObj(path=str(ok_path), origin="  ", ttl="300"),
-        _PathObj(path=str(ok_path), origin="x", ttl="-1"),
-        _PathObj(path=str(tmp_path / "blocked"), origin="x", ttl=60),
+        _PathObj(path=str(tmp_path / "other"), origin="x", ttl="-1"),
     ]
 
-    out = zone_helpers.normalize_bind_paths(raw, path_allowlist=allowlist)
+    out = zone_helpers.normalize_bind_paths(raw)
     assert len(out) == 1
     assert out[0]["path"] == str(ok_path)
     assert out[0]["origin"] is None
@@ -211,14 +147,10 @@ def test_find_zone_for_name_with_and_without_index() -> None:
         "example.com": (300, ["soa"]),
         "sub.example.com": (300, ["soa"]),
     }
-    assert (
-        zone_helpers.find_zone_for_name("a.sub.example.com", zone_soa)
-        == "sub.example.com"
-    )
+    assert zone_helpers.find_zone_for_name("a.sub.example.com", zone_soa) == "sub.example.com"
     index = zone_helpers.build_zone_suffix_index(zone_soa)
     assert (
-        zone_helpers.find_zone_for_name("a.sub.example.com", zone_soa, index)
-        == "sub.example.com"
+        zone_helpers.find_zone_for_name("a.sub.example.com", zone_soa, index) == "sub.example.com"
     )
 
 
@@ -260,25 +192,17 @@ def test_wildcard_helpers_match_and_costs() -> None:
     assert zone_helpers.is_wildcard_domain_pattern("*.example.com") is True
     assert zone_helpers.is_wildcard_domain_pattern("foo*.example.com") is False
 
-    assert (
-        zone_helpers.match_wildcard_domain("a.b.example.com", "*.example.com") is True
-    )
+    assert zone_helpers.match_wildcard_domain("a.b.example.com", "*.example.com") is True
     assert zone_helpers.match_wildcard_domain("a.b.example.com", "a.*.com") is False
     assert zone_helpers.match_wildcard_domain("a.b.example.com", "a.*") is False
     assert zone_helpers.match_wildcard_domain("a.b.example.com", "*") is True
     assert zone_helpers.match_wildcard_domain("", "*") is False
 
-    assert zone_helpers.wildcard_matched_character_count(
-        "a.b.example.com", "*.example.com"
-    ) == len("a.b")
-    assert (
-        zone_helpers.wildcard_matched_character_count("a.b.example.com", "a.*.com")
-        is None
+    assert zone_helpers.wildcard_matched_character_count("a.b.example.com", "*.example.com") == len(
+        "a.b"
     )
-    assert (
-        zone_helpers.wildcard_matched_character_count("a.b.example.com", "*.nope")
-        is None
-    )
+    assert zone_helpers.wildcard_matched_character_count("a.b.example.com", "a.*.com") is None
+    assert zone_helpers.wildcard_matched_character_count("a.b.example.com", "*.nope") is None
 
 
 def test_sort_and_cache_wildcard_patterns() -> None:
@@ -317,15 +241,11 @@ def test_find_best_rrsets_for_name_prefers_exact_and_low_cost() -> None:
         "*.example.com": {1: (300, ["2.2.2.2"])},
         "*.c.example.com": {1: (300, ["3.3.3.3"])},
     }
-    owner, rrsets = zone_helpers.find_best_rrsets_for_name(
-        "host.example.com", name_index
-    )
+    owner, rrsets = zone_helpers.find_best_rrsets_for_name("host.example.com", name_index)
     assert owner == "host.example.com"
     assert rrsets[1][1] == ["1.1.1.1"]
 
-    owner2, rrsets2 = zone_helpers.find_best_rrsets_for_name(
-        "a.b.c.example.com", name_index
-    )
+    owner2, rrsets2 = zone_helpers.find_best_rrsets_for_name("a.b.c.example.com", name_index)
     assert owner2 == "*.c.example.com"
     assert rrsets2[1][1] == ["3.3.3.3"]
 

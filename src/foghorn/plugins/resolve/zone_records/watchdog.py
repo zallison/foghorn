@@ -11,7 +11,7 @@ import os
 import pathlib
 import threading
 import time
-from typing import Iterable, Optional
+from typing import Optional
 
 from foghorn.utils import condition_logging as condition_log
 
@@ -94,27 +94,6 @@ def _path_has_parent_reference(path_text: str) -> bool:
     return ".." in parts
 
 
-def _path_is_within_prefixes(
-    candidate: pathlib.Path, prefixes: Iterable[pathlib.Path]
-) -> bool:
-    """Brief: Return True when a candidate path resolves under allowed prefixes.
-
-    Inputs:
-      - candidate: Resolved path to validate.
-      - prefixes: Iterable of resolved directory prefixes.
-
-    Outputs:
-      - bool: True when candidate is under at least one configured prefix.
-    """
-    for prefix in prefixes:
-        try:
-            candidate.relative_to(prefix)
-            return True
-        except Exception:
-            continue
-    return False
-
-
 def _resolve_watched_record_paths(plugin: object) -> list[pathlib.Path]:
     """Brief: Resolve and validate record file paths used by watchers/polling.
 
@@ -127,12 +106,12 @@ def _resolve_watched_record_paths(plugin: object) -> list[pathlib.Path]:
     Notes:
       - Paths with explicit ``..`` traversal segments are rejected.
       - Absolute paths may be rejected based on plugin configuration.
-      - When watcher allowlist prefixes are configured, only files under those
-        prefixes are accepted.
+      - Watched paths come from file_paths/bind_paths, which are contained
+        under server.data_root at config-normalization time; no separate
+        prefix check is applied here.
       - Maximum watched file count is enforced.
     """
     raw_paths = _iter_watched_record_files(plugin)
-    allowed_prefixes = list(getattr(plugin, "_watchdog_path_allowlist", []) or [])
     reject_absolute = bool(getattr(plugin, "_watchdog_reject_absolute_paths", False))
     max_files = int(getattr(plugin, "_watchdog_max_files", 4096) or 4096)
     max_files = max(1, max_files)
@@ -159,17 +138,7 @@ def _resolve_watched_record_paths(plugin: object) -> list[pathlib.Path]:
         try:
             resolved = expanded.resolve()
         except Exception:
-            logger.warning(
-                "Skipping records watch path %s: unable to resolve path", text
-            )
-            continue
-        if allowed_prefixes and not _path_is_within_prefixes(
-            resolved, allowed_prefixes
-        ):
-            logger.warning(
-                "Skipping records watch path %s: path is outside configured watcher directories",
-                resolved,
-            )
+            logger.warning("Skipping records watch path %s: unable to resolve path", text)
             continue
         if resolved in seen:
             continue
@@ -204,9 +173,7 @@ class WatchdogHandler(FileSystemEventHandler):
         self._plugin = plugin
         self._watched = {p.resolve() for p in watched_files}
 
-    def _should_reload(
-        self, src_path: Optional[str], dest_path: Optional[str] = None
-    ) -> bool:
+    def _should_reload(self, src_path: Optional[str], dest_path: Optional[str] = None) -> bool:
         if not src_path and not dest_path:
             return False
 
@@ -317,9 +284,7 @@ def start_polling(plugin: object) -> None:
     except Exception:  # pragma: no cover - defensive logging only
         logger.debug("failed to establish polling baseline", exc_info=True)
 
-    thread = threading.Thread(
-        target=_poll_loop, args=(plugin,), name="CustomRecordsPoller"
-    )
+    thread = threading.Thread(target=_poll_loop, args=(plugin,), name="CustomRecordsPoller")
     thread.daemon = True
     thread.start()
     setattr(plugin, "_poll_thread", thread)

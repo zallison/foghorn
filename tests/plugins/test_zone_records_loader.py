@@ -33,59 +33,59 @@ def _make_zone_records(**kwargs):
     return zone_records_mod.ZoneRecords(**kwargs)
 
 
-def test_validate_input_path_covers_allowlist_and_warning_branches(tmp_path, caplog):
-    """Brief: Input-path validation handles bad values, traversal, allowlist, and absolute path warnings.
+def test_validate_input_path_covers_bad_value_traversal_and_acceptance(tmp_path, caplog):
+    """Brief: Input-path validation rejects bad values and traversal, accepts plain paths.
 
     Inputs:
       - tmp_path: pytest temporary path.
       - caplog: pytest log capture fixture.
 
     Outputs:
-      - None: asserts accepted/denied path outcomes for each branch.
+      - None: asserts rejected/accepted path outcomes and no allowlist-era warnings.
     """
 
     class _BadString:
         def __str__(self) -> str:
             raise RuntimeError("cannot stringify")
 
-    allow_dir = tmp_path / "allow"
-    allow_dir.mkdir()
-    inside = allow_dir / "inside.txt"
+    inside = tmp_path / "inside.txt"
     inside.write_text("ok", encoding="utf-8")
-    outside = tmp_path / "outside.txt"
-    outside.write_text("nope", encoding="utf-8")
 
-    assert (
-        loader._validate_input_path(path_text=_BadString(), path_allowlist=[]) is None
-    )
-    assert (
-        loader._validate_input_path(path_text="../outside.txt", path_allowlist=[])
-        is None
-    )
-    assert (
-        loader._validate_input_path(
-            path_text=str(outside),
-            path_allowlist=[allow_dir.resolve()],
-        )
-        is None
-    )
-
-    accepted = loader._validate_input_path(
-        path_text=str(inside),
-        path_allowlist=[allow_dir.resolve()],
-    )
-    assert accepted == inside.resolve()
+    assert loader._validate_input_path(path_text=_BadString()) is None
+    assert loader._validate_input_path(path_text="../outside.txt") is None
 
     with caplog.at_level(logging.WARNING):
-        absolute = loader._validate_input_path(
-            path_text=str(inside.resolve()),
-            path_allowlist=[],
-        )
-    assert absolute == inside.resolve()
-    assert any(
-        "loading absolute path without path_allowlist" in rec.getMessage()
-        for rec in caplog.records
-    )
+        accepted = loader._validate_input_path(path_text=str(inside.resolve()))
+    assert accepted == inside.resolve()
+
+    # Containment is enforced under server.data_root at normalization time;
+    # the loader must not warn about absolute paths or allowlists here.
+    msgs = [rec.getMessage() for rec in caplog.records]
+    assert not any("path_allowlist" in msg for msg in msgs)
+    assert not any("absolute path" in msg for msg in msgs)
+
+
+def test_setup_rejects_removed_allowlist_knobs():
+    """Brief: setup() fails closed on the removed path_allowlist/watchdog knobs.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None: asserts each removed knob raises ValueError naming it, and an
+        explicit null (unset) does not raise.
+    """
+
+    for knob in ("path_allowlist", "watchdog_data_directories"):
+        plugin = _make_zone_records(records=["example.com|A|60|192.0.2.10"])
+        plugin.config[knob] = ["./zones"]
+        with pytest.raises(ValueError, match=knob):
+            plugin.setup()
+
+    plugin = _make_zone_records(records=["example.com|A|60|192.0.2.10"])
+    plugin.config["path_allowlist"] = None
+    plugin.setup()
+    assert ("example.com", int(QTYPE.A)) in plugin.records
 
 
 def test_enforce_file_size_limit_covers_stat_failure_and_oversize(tmp_path):
@@ -334,14 +334,14 @@ def test_validate_input_path_relative_and_bind_entry_string_branches(
       - monkeypatch: pytest monkeypatch fixture.
 
     Outputs:
-      - None: asserts relative paths resolve without allowlist warnings and plain strings normalize.
+      - None: asserts relative paths resolve and plain strings normalize.
     """
 
     rel = tmp_path / "relative.zone"
     rel.write_text("ok", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
-    resolved = loader._validate_input_path(path_text="relative.zone", path_allowlist=[])
+    resolved = loader._validate_input_path(path_text="relative.zone")
     assert resolved == rel.resolve()
     assert loader._normalize_bind_zone_entry("relative.zone") == {
         "path": "relative.zone",
@@ -518,7 +518,6 @@ def test_load_records_first_mode_bind_and_none_selection_branches(tmp_path):
         _zone_soa={},
         _dnssec_classified_axfr=set(),
         _records_lock=None,
-        _path_allowlist=[],
         _inline_records=[],
         _axfr_zones=[],
         _axfr_loaded_once=False,
@@ -554,7 +553,6 @@ def test_load_records_first_mode_selects_axfr_source(monkeypatch):
         _zone_soa={},
         _dnssec_classified_axfr=set(),
         _records_lock=None,
-        _path_allowlist=[],
         _inline_records=[],
         _axfr_zones=["example.com"],
         _axfr_loaded_once=False,
@@ -574,12 +572,8 @@ def test_load_records_bind_path_validation_continue_branch(tmp_path):
       - tmp_path: pytest temporary path.
 
     Outputs:
-      - None: asserts bind entries are skipped when path_allowlist rejects the path.
+      - None: asserts bind entries with parent traversal are skipped.
     """
-
-    allow_dir = tmp_path / "allow"
-    allow_dir.mkdir()
-    outside = tmp_path / "outside.zone"
 
     plugin = SimpleNamespace(
         config={"load_mode": "first", "merge_policy": "add"},
@@ -588,13 +582,12 @@ def test_load_records_bind_path_validation_continue_branch(tmp_path):
         _zone_soa={},
         _dnssec_classified_axfr=set(),
         _records_lock=None,
-        _path_allowlist=[allow_dir.resolve()],
         _inline_records=[],
         _axfr_zones=[],
         _axfr_loaded_once=False,
         _axfr_zone_metadata={},
         file_paths=[],
-        bind_paths=[str(outside)],
+        bind_paths=["../outside.zone"],
     )
     loader.load_records(plugin)
     assert plugin.records == {}
@@ -618,7 +611,6 @@ def test_load_records_invalid_bind_entry_and_missing_bind_file(tmp_path, caplog)
         _zone_soa={},
         _dnssec_classified_axfr=set(),
         _records_lock=None,
-        _path_allowlist=[],
         _inline_records=[],
         _axfr_zones=[],
         _axfr_loaded_once=False,
@@ -628,10 +620,7 @@ def test_load_records_invalid_bind_entry_and_missing_bind_file(tmp_path, caplog)
     )
     with caplog.at_level(logging.WARNING):
         loader.load_records(plugin_bad)
-    assert any(
-        "skipping invalid bind_paths entry" in rec.getMessage()
-        for rec in caplog.records
-    )
+    assert any("skipping invalid bind_paths entry" in rec.getMessage() for rec in caplog.records)
 
     missing_zone = tmp_path / "missing.zone"
     plugin_missing = _make_zone_records(
@@ -725,7 +714,6 @@ def test_load_records_bind_multi_rr_counter_and_synthesis_tld_mismatch_branch(tm
         _zone_soa={},
         _dnssec_classified_axfr=set(),
         _records_lock=None,
-        _path_allowlist=[],
         _inline_records=[],
         _axfr_zones=[],
         _axfr_loaded_once=False,
@@ -795,9 +783,7 @@ def test_load_records_auto_ptr_legacy_and_budget_warning_paths(caplog):
     assert ttl == 300
     assert "host.example." in values
     assert "ptr-auto" in sources
-    assert any(
-        "max_auto_ptr_records reached" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("max_auto_ptr_records reached" in rec.getMessage() for rec in caplog.records)
 
 
 def test_load_records_assigns_state_without_lock(tmp_path):
@@ -848,9 +834,7 @@ def test_load_records_logs_info_when_reading_files(tmp_path, caplog):
     try:
         with caplog.at_level(logging.INFO):
             plugin.setup()
-        info_messages = [
-            rec.getMessage() for rec in caplog.records if rec.levelno == logging.INFO
-        ]
+        info_messages = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.INFO]
         assert any(
             "reading record file:" in message and str(records_file) in message
             for message in info_messages

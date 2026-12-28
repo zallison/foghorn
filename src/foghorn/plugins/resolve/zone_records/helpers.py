@@ -39,98 +39,6 @@ def owner_in_zone(owner_norm: str, apex_norm: str) -> bool:
     return owner_norm == apex_norm or owner_norm.endswith("." + apex_norm)
 
 
-def normalize_path_allowlist(raw: object) -> list[pathlib.Path]:
-    """Brief: Normalize a path allowlist into resolved directory prefixes.
-
-    Inputs:
-      - raw: list/str/pathlike of allowed directory prefixes, or None.
-
-    Outputs:
-      - list[pathlib.Path]: Resolved, de-duplicated prefixes (may be empty).
-    """
-    if raw is None:
-        return []
-
-    items = raw
-    if isinstance(items, (str, pathlib.Path)):
-        items = [items]
-
-    if not isinstance(items, list):
-        logger.warning(
-            "ZoneRecords path_allowlist ignored: expected list/str, got %r", type(items)
-        )
-        return []
-
-    prefixes: list[pathlib.Path] = []
-    for idx, entry in enumerate(items):
-        if entry is None:
-            continue
-        try:
-            text = str(entry).strip()
-        except Exception:
-            logger.warning(
-                "ZoneRecords path_allowlist[%d] ignored: could not coerce %r to str",
-                idx,
-                entry,
-            )
-            continue
-        if not text:
-            continue
-        try:
-            path = pathlib.Path(os.path.expanduser(text))
-            try:
-                resolved = path.resolve()
-            except Exception:
-                resolved = path.absolute()
-        except Exception:
-            logger.warning(
-                "ZoneRecords path_allowlist[%d] ignored: invalid path %r", idx, entry
-            )
-            continue
-        prefixes.append(resolved)
-
-    # De-duplicate while preserving order.
-    deduped: list[pathlib.Path] = []
-    seen: set[str] = set()
-    for p in prefixes:
-        key = str(p)
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(p)
-    return deduped
-
-
-def _path_is_within_allowlist(
-    path_text: str, allowlist: Iterable[pathlib.Path]
-) -> bool:
-    """Brief: Check whether a path resolves under any allowlist prefix.
-
-    Inputs:
-      - path_text: Raw path string to validate.
-      - allowlist: Iterable of resolved directory prefixes.
-
-    Outputs:
-      - bool: True when path is under at least one allowlist prefix.
-    """
-    try:
-        candidate = pathlib.Path(os.path.expanduser(str(path_text)))
-        try:
-            resolved = candidate.resolve()
-        except Exception:
-            resolved = candidate.absolute()
-    except Exception:
-        return False
-
-    for prefix in allowlist or []:
-        try:
-            resolved.relative_to(prefix)
-            return True
-        except Exception:
-            continue
-    return False
-
-
 def _enforce_zone_file_path(path_text: str) -> str:
     """Brief: Expand and contain a zone file path under server.data_root.
 
@@ -173,24 +81,19 @@ def _enforce_journal_state_dir(state_dir: object) -> str:
     except ImportError:  # pragma: no cover - safe_paths ships with foghorn
         return text
     if get_data_root() is not None:
-        return enforce_data_root_path(
-            text, kind="ZoneRecords DNS UPDATE journal state_dir"
-        )
+        return enforce_data_root_path(text, kind="ZoneRecords DNS UPDATE journal state_dir")
     return text
 
 
 def normalize_paths(
     file_paths: Iterable[str] | None,
     legacy: str | None,
-    *,
-    path_allowlist: Iterable[pathlib.Path] | None = None,
 ) -> list[str]:
     """Brief: Coerce provided file path inputs into an ordered, de-duplicated list.
 
     Inputs:
       - file_paths: iterable of file path strings (may be None)
       - legacy: single legacy file path string (may be None)
-      - path_allowlist: optional iterable of allowed directory prefixes.
 
     Outputs:
       - list[str]: Non-empty list of unique paths (order preserved).
@@ -198,33 +101,23 @@ def normalize_paths(
         If both file_paths and legacy file_path are given, the legacy path is
         included in the returned list.
 
+    Notes:
+      - Containment under server.data_root is enforced per path by
+        _enforce_zone_file_path (fail closed when data_root is set).
+
     Example:
       normalize_paths(["/a", "/b"], None) -> ["/a", "/b"]
       normalize_paths(["/a", "/b"], "/a") -> ["/a", "/b"]
       normalize_paths(None, "/a") -> ["/a"]
     """
     paths: list[str] = []
-    allowlist = list(path_allowlist or [])
     if file_paths:
-        for idx, p in enumerate(file_paths):
+        for p in file_paths:
             expanded = os.path.expanduser(str(p))
-            if allowlist and not _path_is_within_allowlist(expanded, allowlist):
-                logger.warning(
-                    "ZoneRecords file_paths[%d] ignored: path %s outside allowlist",
-                    idx,
-                    expanded,
-                )
-                continue
             paths.append(_enforce_zone_file_path(expanded))
     if legacy:
         expanded = os.path.expanduser(str(legacy))
-        if allowlist and not _path_is_within_allowlist(expanded, allowlist):
-            logger.warning(
-                "ZoneRecords file_path ignored: path %s outside allowlist",
-                expanded,
-            )
-        else:
-            paths.append(_enforce_zone_file_path(expanded))
+        paths.append(_enforce_zone_file_path(expanded))
     if not paths:
         raise ValueError("No paths given")
     # De-duplicate while preserving order
@@ -254,9 +147,7 @@ def normalize_zone_suffixes(raw: object) -> list[str]:
         items = [items]
 
     if not isinstance(items, list):
-        logger.warning(
-            "ZoneRecords nxdomain_zones ignored: expected list/str, got %r", type(items)
-        )
+        logger.warning("ZoneRecords nxdomain_zones ignored: expected list/str, got %r", type(items))
         return []
 
     zones: list[str] = []
@@ -281,9 +172,7 @@ def normalize_zone_suffixes(raw: object) -> list[str]:
     return zones
 
 
-def normalize_bind_paths(
-    raw: object, *, path_allowlist: Iterable[pathlib.Path] | None = None
-) -> list[dict[str, object]]:
+def normalize_bind_paths(raw: object) -> list[dict[str, object]]:
     """Brief: Normalize bind_paths entries into a list of per-file config mappings.
 
     Inputs:
@@ -291,7 +180,6 @@ def normalize_bind_paths(
         - list[str] of zonefile paths
         - list[dict] with at least a 'path' key, plus optional 'origin' and 'ttl'
         - a single str/dict/object as shorthand for a 1-item list
-      - path_allowlist: optional iterable of allowed directory prefixes.
 
     Outputs:
       - list[dict]: Each entry contains:
@@ -302,25 +190,20 @@ def normalize_bind_paths(
     Notes:
       - This function is intentionally permissive because ZoneRecords can be
         instantiated directly in tests without Pydantic validation.
+      - Containment under server.data_root is enforced per path by
+        _enforce_zone_file_path (fail closed when data_root is set).
     """
     entries: list[dict[str, object]] = []
-    allowlist = list(path_allowlist or [])
 
     if raw is None:
         return entries
 
     items = raw
-    if (
-        isinstance(items, (str, pathlib.Path))
-        or isinstance(items, dict)
-        or hasattr(items, "path")
-    ):
+    if isinstance(items, (str, pathlib.Path)) or isinstance(items, dict) or hasattr(items, "path"):
         items = [items]
 
     if not isinstance(items, list):
-        logger.warning(
-            "ZoneRecords bind_paths ignored: expected list, got %r", type(items)
-        )
+        logger.warning("ZoneRecords bind_paths ignored: expected list, got %r", type(items))
         return entries
 
     for idx, entry in enumerate(items):
@@ -360,13 +243,6 @@ def normalize_bind_paths(
             continue
 
         expanded_path = os.path.expanduser(str(path_val))
-        if allowlist and not _path_is_within_allowlist(expanded_path, allowlist):
-            logger.warning(
-                "ZoneRecords bind_paths[%d] ignored: path %s outside allowlist",
-                idx,
-                expanded_path,
-            )
-            continue
 
         origin_norm: str | None
         if origin_val is None:
@@ -382,14 +258,10 @@ def normalize_bind_paths(
             try:
                 ttl_norm = int(ttl_val)
             except (TypeError, ValueError):
-                logger.warning(
-                    "ZoneRecords bind_paths[%d] ignored: invalid ttl %r", idx, ttl_val
-                )
+                logger.warning("ZoneRecords bind_paths[%d] ignored: invalid ttl %r", idx, ttl_val)
                 continue
             if ttl_norm < 0:
-                logger.warning(
-                    "ZoneRecords bind_paths[%d] ignored: negative ttl %r", idx, ttl_norm
-                )
+                logger.warning("ZoneRecords bind_paths[%d] ignored: negative ttl %r", idx, ttl_norm)
                 continue
 
         entries.append(
@@ -430,9 +302,7 @@ def normalize_axfr_notify_targets(raw: object) -> list[dict[str, object]]:
         items = [items]
 
     if not isinstance(items, list):
-        logger.warning(
-            "ZoneRecords axfr_notify ignored: expected list, got %r", type(items)
-        )
+        logger.warning("ZoneRecords axfr_notify ignored: expected list, got %r", type(items))
         return targets
 
     for idx, entry in enumerate(items):
@@ -502,9 +372,7 @@ def normalize_axfr_notify_targets(raw: object) -> list[dict[str, object]]:
                 "port": port_i,
                 "timeout_ms": timeout_i,
                 "transport": transport,
-                "server_name": (
-                    str(server_name_val) if server_name_val is not None else None
-                ),
+                "server_name": (str(server_name_val) if server_name_val is not None else None),
                 "verify": bool(verify_val),
                 "ca_file": (str(ca_file_val) if ca_file_val is not None else None),
             }
@@ -541,9 +409,7 @@ def normalize_axfr_config(raw: object) -> list[dict[str, object]]:
     zones: list[dict[str, object]] = []
 
     if not isinstance(raw, list):
-        logger.warning(
-            "ZoneRecords axfr_zones ignored: expected list, got %r", type(raw)
-        )
+        logger.warning("ZoneRecords axfr_zones ignored: expected list, got %r", type(raw))
         return zones
 
     for idx, entry in enumerate(raw):
@@ -562,9 +428,7 @@ def normalize_axfr_config(raw: object) -> list[dict[str, object]]:
         poll_interval_val = entry.get("poll_interval_seconds")
         poll_interval: int | None
         try:
-            poll_interval = (
-                int(poll_interval_val) if poll_interval_val is not None else None
-            )
+            poll_interval = int(poll_interval_val) if poll_interval_val is not None else None
         except (TypeError, ValueError):
             poll_interval = None
         if poll_interval is not None and poll_interval <= 0:
@@ -572,9 +436,7 @@ def normalize_axfr_config(raw: object) -> list[dict[str, object]]:
 
         zone_text = dns_names.normalize_name(zone_val) if zone_val is not None else ""
         if not zone_text:
-            logger.warning(
-                "ZoneRecords axfr_zones[%d] ignored: missing or empty 'zone'", idx
-            )
+            logger.warning("ZoneRecords axfr_zones[%d] ignored: missing or empty 'zone'", idx)
             continue
 
         upstreams: list[dict[str, object]] = []
@@ -642,9 +504,7 @@ def normalize_axfr_config(raw: object) -> list[dict[str, object]]:
                         "port": port_i,
                         "timeout_ms": timeout_i,
                         "transport": transport,
-                        "server_name": (
-                            str(server_name) if server_name is not None else None
-                        ),
+                        "server_name": (str(server_name) if server_name is not None else None),
                         "verify": bool(verify_flag),
                         "ca_file": str(ca_file) if ca_file is not None else None,
                         "tsig": tsig_cfg,
@@ -690,9 +550,7 @@ def normalize_axfr_config(raw: object) -> list[dict[str, object]]:
         max_rrs_val = entry.get("max_rrs_per_zone", DEFAULT_AXFR_MAX_RRS_PER_ZONE)
         try:
             max_rrs_per_zone = (
-                int(max_rrs_val)
-                if max_rrs_val is not None
-                else int(DEFAULT_AXFR_MAX_RRS_PER_ZONE)
+                int(max_rrs_val) if max_rrs_val is not None else int(DEFAULT_AXFR_MAX_RRS_PER_ZONE)
             )
         except (TypeError, ValueError):
             max_rrs_per_zone = int(DEFAULT_AXFR_MAX_RRS_PER_ZONE)
@@ -713,9 +571,7 @@ def normalize_axfr_config(raw: object) -> list[dict[str, object]]:
 
         max_retries_val = entry.get("max_retries_per_zone")
         try:
-            max_retries_per_zone = (
-                int(max_retries_val) if max_retries_val is not None else None
-            )
+            max_retries_per_zone = int(max_retries_val) if max_retries_val is not None else None
         except (TypeError, ValueError):
             max_retries_per_zone = None
         if max_retries_per_zone is not None and max_retries_per_zone <= 0:
@@ -815,9 +671,7 @@ def build_zone_suffix_index(
     return index
 
 
-def _find_zone_for_name_in_index(
-    name: str, zone_index: dict[str, object]
-) -> str | None:
+def _find_zone_for_name_in_index(name: str, zone_index: dict[str, object]) -> str | None:
     """Brief: Match a name to the longest zone apex using a suffix index.
 
     Inputs:
@@ -1104,11 +958,7 @@ def get_cached_wildcard_patterns(
         return cached[1]
 
     patterns = sort_wildcard_patterns(
-        [
-            owner
-            for owner in (name_index or {}).keys()
-            if is_wildcard_domain_pattern(owner)
-        ]
+        [owner for owner in (name_index or {}).keys() if is_wildcard_domain_pattern(owner)]
     )
     _WILDCARD_PATTERN_CACHE[cache_key] = (size, patterns)
     return patterns

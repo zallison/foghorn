@@ -6313,7 +6313,7 @@
             }
           },
           "additionalProperties": true,
-          "description": "Brief: Typed configuration model for ZoneRecords.\n\nInputs:\n  - file_paths: Preferred list of records file paths.\n  - path_allowlist: Optional list of allowed directory prefixes for file_paths\n    and bind_paths; paths outside these prefixes are ignored with a warning.\n  - bind_paths: Optional list of RFC-1035 style BIND zone files. Entries may\n    be plain strings (paths) or objects with per-file origin/ttl overrides.\n  - records: Optional list of inline records using\n    ``<domain>|<qtype>|<ttl>|<value>`` format.\n  - load_mode: Controls load/reload behaviour:\n    - \"replace\" (default): rebuild records from configured sources on each load.\n    - \"merge\": preserve existing records and overlay newly loaded ones.\n    - \"first\": use the first configured source group in this order:\n      records (inline) \u2192 axfr_zones \u2192 file_paths \u2192 bind_paths, and ignore the others.\n  - merge_policy: \"add\" (default) to append unique values into existing\n    RRsets, or \"overwrite\" to replace RRsets when the same (name,qtype)\n    appears in a later source.\n  - max_file_size_bytes: Maximum bytes allowed for any file_path/bind_path.\n  - max_records: Maximum total record values accepted during one load cycle.\n  - max_record_value_length: Maximum allowed rdata value length in characters.\n  - auto_ptr_enabled: Enables/disables automatic PTR synthesis from A/AAAA.\n  - max_auto_ptr_records: Maximum number of auto-generated PTR values.\n  - soa_synthesis_enabled: Enables/disables fallback SOA synthesis when absent.\n  - watchdog_enabled: Enable watchdog-based reloads.\n  - watchdog_min_interval_seconds: Minimum seconds between reloads.\n  - watchdog_poll_interval_seconds: Optional polling interval.\n  - watchdog_data_directories: Optional allowed directory prefixes used by\n    watchdog/polling filesystem operations.\n  - watchdog_reject_absolute_paths: Reject absolute paths for watcher files.\n  - watchdog_max_files: Maximum number of watched files.\n  - watchdog_max_directories: Maximum number of watched parent directories.\n  - watchdog_snapshot_max_entries: Maximum stat snapshot entries retained.\n  - ttl: Default TTL in seconds.\n  - nxdomain_zones: Optional list of zone suffixes for which ZoneRecords\n    should return NXDOMAIN/NODATA instead of falling through to upstream.\n  - any_query_enabled: Allow QTYPE=ANY responses (default False).\n  - any_answer_rrset_limit: Max RRsets returned for QTYPE=ANY responses.\n  - any_answer_record_limit: Max total records returned for QTYPE=ANY responses.\n  - axfr_zones: Optional list of AXFR-backed zones.\n- axfr_poll_min_interval_seconds: Minimum poll interval enforced for AXFR polling.\n\nOutputs:\n  - ZoneRecordsConfig instance with normalized field types.",
+          "description": "Brief: Typed configuration model for ZoneRecords.\n\nInputs:\n  - file_paths: Preferred list of records file paths.\n  - bind_paths: Optional list of RFC-1035 style BIND zone files. Entries may\n    be plain strings (paths) or objects with per-file origin/ttl overrides.\n  - records: Optional list of inline records using\n    ``<domain>|<qtype>|<ttl>|<value>`` format.\n  - load_mode: Controls load/reload behaviour:\n    - \"replace\" (default): rebuild records from configured sources on each load.\n    - \"merge\": preserve existing records and overlay newly loaded ones.\n    - \"first\": use the first configured source group in this order:\n      records (inline) \u2192 axfr_zones \u2192 file_paths \u2192 bind_paths, and ignore the others.\n  - merge_policy: \"add\" (default) to append unique values into existing\n    RRsets, or \"overwrite\" to replace RRsets when the same (name,qtype)\n    appears in a later source.\n  - max_file_size_bytes: Maximum bytes allowed for any file_path/bind_path.\n  - max_records: Maximum total record values accepted during one load cycle.\n  - max_record_value_length: Maximum allowed rdata value length in characters.\n  - auto_ptr_enabled: Enables/disables automatic PTR synthesis from A/AAAA.\n  - max_auto_ptr_records: Maximum number of auto-generated PTR values.\n  - soa_synthesis_enabled: Enables/disables fallback SOA synthesis when absent.\n  - watchdog_enabled: Enable watchdog-based reloads.\n  - watchdog_min_interval_seconds: Minimum seconds between reloads.\n  - watchdog_poll_interval_seconds: Optional polling interval.\n  - watchdog_reject_absolute_paths: Reject absolute paths for watcher files.\n  - watchdog_max_files: Maximum number of watched files.\n  - watchdog_max_directories: Maximum number of watched parent directories.\n  - watchdog_snapshot_max_entries: Maximum stat snapshot entries retained.\n  - ttl: Default TTL in seconds.\n  - nxdomain_zones: Optional list of zone suffixes for which ZoneRecords\n    should return NXDOMAIN/NODATA instead of falling through to upstream.\n  - any_query_enabled: Allow QTYPE=ANY responses (default False).\n  - any_answer_rrset_limit: Max RRsets returned for QTYPE=ANY responses.\n  - any_answer_record_limit: Max total records returned for QTYPE=ANY responses.\n  - axfr_zones: Optional list of AXFR-backed zones.\n- axfr_poll_min_interval_seconds: Minimum poll interval enforced for AXFR polling.\n\nOutputs:\n  - ZoneRecordsConfig instance with normalized field types.",
           "properties": {
             "any_answer_record_limit": {
               "default": 64,
@@ -6570,25 +6570,6 @@
               "description": "Optional list of zone suffixes for which ZoneRecords should return NXDOMAIN/NODATA for names under that suffix which are not present in the internal mapping, instead of falling through to upstream resolution.",
               "title": "Nxdomain Zones"
             },
-            "path_allowlist": {
-              "anyOf": [
-                {
-                  "description": "Type: array.",
-                  "items": {
-                    "description": "Type: string.",
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "description": "Type: null.",
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "Optional list of allowed directory prefixes for file_paths and bind_paths. Paths outside these prefixes are ignored with a warning.",
-              "title": "Path Allowlist"
-            },
             "records": {
               "anyOf": [
                 {
@@ -6620,25 +6601,6 @@
               "minimum": 0,
               "title": "Ttl",
               "type": "integer"
-            },
-            "watchdog_data_directories": {
-              "anyOf": [
-                {
-                  "description": "Type: array.",
-                  "items": {
-                    "description": "Type: string.",
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "description": "Type: null.",
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "Optional directory prefixes allowed for watchdog/polling file operations. When omitted, path_allowlist is reused.",
-              "title": "Watchdog Data Directories"
             },
             "watchdog_enabled": {
               "anyOf": [
@@ -15332,7 +15294,7 @@
             }
           },
           "additionalProperties": true,
-          "description": "Brief: Typed configuration model for ZoneRecords.\n\nInputs:\n  - file_paths: Preferred list of records file paths.\n  - path_allowlist: Optional list of allowed directory prefixes for file_paths\n    and bind_paths; paths outside these prefixes are ignored with a warning.\n  - bind_paths: Optional list of RFC-1035 style BIND zone files. Entries may\n    be plain strings (paths) or objects with per-file origin/ttl overrides.\n  - records: Optional list of inline records using\n    ``<domain>|<qtype>|<ttl>|<value>`` format.\n  - load_mode: Controls load/reload behaviour:\n    - \"replace\" (default): rebuild records from configured sources on each load.\n    - \"merge\": preserve existing records and overlay newly loaded ones.\n    - \"first\": use the first configured source group in this order:\n      records (inline) \u2192 axfr_zones \u2192 file_paths \u2192 bind_paths, and ignore the others.\n  - merge_policy: \"add\" (default) to append unique values into existing\n    RRsets, or \"overwrite\" to replace RRsets when the same (name,qtype)\n    appears in a later source.\n  - max_file_size_bytes: Maximum bytes allowed for any file_path/bind_path.\n  - max_records: Maximum total record values accepted during one load cycle.\n  - max_record_value_length: Maximum allowed rdata value length in characters.\n  - auto_ptr_enabled: Enables/disables automatic PTR synthesis from A/AAAA.\n  - max_auto_ptr_records: Maximum number of auto-generated PTR values.\n  - soa_synthesis_enabled: Enables/disables fallback SOA synthesis when absent.\n  - watchdog_enabled: Enable watchdog-based reloads.\n  - watchdog_min_interval_seconds: Minimum seconds between reloads.\n  - watchdog_poll_interval_seconds: Optional polling interval.\n  - watchdog_data_directories: Optional allowed directory prefixes used by\n    watchdog/polling filesystem operations.\n  - watchdog_reject_absolute_paths: Reject absolute paths for watcher files.\n  - watchdog_max_files: Maximum number of watched files.\n  - watchdog_max_directories: Maximum number of watched parent directories.\n  - watchdog_snapshot_max_entries: Maximum stat snapshot entries retained.\n  - ttl: Default TTL in seconds.\n  - nxdomain_zones: Optional list of zone suffixes for which ZoneRecords\n    should return NXDOMAIN/NODATA instead of falling through to upstream.\n  - any_query_enabled: Allow QTYPE=ANY responses (default False).\n  - any_answer_rrset_limit: Max RRsets returned for QTYPE=ANY responses.\n  - any_answer_record_limit: Max total records returned for QTYPE=ANY responses.\n  - axfr_zones: Optional list of AXFR-backed zones.\n- axfr_poll_min_interval_seconds: Minimum poll interval enforced for AXFR polling.\n\nOutputs:\n  - ZoneRecordsConfig instance with normalized field types.",
+          "description": "Brief: Typed configuration model for ZoneRecords.\n\nInputs:\n  - file_paths: Preferred list of records file paths.\n  - bind_paths: Optional list of RFC-1035 style BIND zone files. Entries may\n    be plain strings (paths) or objects with per-file origin/ttl overrides.\n  - records: Optional list of inline records using\n    ``<domain>|<qtype>|<ttl>|<value>`` format.\n  - load_mode: Controls load/reload behaviour:\n    - \"replace\" (default): rebuild records from configured sources on each load.\n    - \"merge\": preserve existing records and overlay newly loaded ones.\n    - \"first\": use the first configured source group in this order:\n      records (inline) \u2192 axfr_zones \u2192 file_paths \u2192 bind_paths, and ignore the others.\n  - merge_policy: \"add\" (default) to append unique values into existing\n    RRsets, or \"overwrite\" to replace RRsets when the same (name,qtype)\n    appears in a later source.\n  - max_file_size_bytes: Maximum bytes allowed for any file_path/bind_path.\n  - max_records: Maximum total record values accepted during one load cycle.\n  - max_record_value_length: Maximum allowed rdata value length in characters.\n  - auto_ptr_enabled: Enables/disables automatic PTR synthesis from A/AAAA.\n  - max_auto_ptr_records: Maximum number of auto-generated PTR values.\n  - soa_synthesis_enabled: Enables/disables fallback SOA synthesis when absent.\n  - watchdog_enabled: Enable watchdog-based reloads.\n  - watchdog_min_interval_seconds: Minimum seconds between reloads.\n  - watchdog_poll_interval_seconds: Optional polling interval.\n  - watchdog_reject_absolute_paths: Reject absolute paths for watcher files.\n  - watchdog_max_files: Maximum number of watched files.\n  - watchdog_max_directories: Maximum number of watched parent directories.\n  - watchdog_snapshot_max_entries: Maximum stat snapshot entries retained.\n  - ttl: Default TTL in seconds.\n  - nxdomain_zones: Optional list of zone suffixes for which ZoneRecords\n    should return NXDOMAIN/NODATA instead of falling through to upstream.\n  - any_query_enabled: Allow QTYPE=ANY responses (default False).\n  - any_answer_rrset_limit: Max RRsets returned for QTYPE=ANY responses.\n  - any_answer_record_limit: Max total records returned for QTYPE=ANY responses.\n  - axfr_zones: Optional list of AXFR-backed zones.\n- axfr_poll_min_interval_seconds: Minimum poll interval enforced for AXFR polling.\n\nOutputs:\n  - ZoneRecordsConfig instance with normalized field types.",
           "properties": {
             "any_answer_record_limit": {
               "default": 64,
@@ -15589,25 +15551,6 @@
               "description": "Optional list of zone suffixes for which ZoneRecords should return NXDOMAIN/NODATA for names under that suffix which are not present in the internal mapping, instead of falling through to upstream resolution.",
               "title": "Nxdomain Zones"
             },
-            "path_allowlist": {
-              "anyOf": [
-                {
-                  "description": "Type: array.",
-                  "items": {
-                    "description": "Type: string.",
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "description": "Type: null.",
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "Optional list of allowed directory prefixes for file_paths and bind_paths. Paths outside these prefixes are ignored with a warning.",
-              "title": "Path Allowlist"
-            },
             "records": {
               "anyOf": [
                 {
@@ -15639,25 +15582,6 @@
               "minimum": 0,
               "title": "Ttl",
               "type": "integer"
-            },
-            "watchdog_data_directories": {
-              "anyOf": [
-                {
-                  "description": "Type: array.",
-                  "items": {
-                    "description": "Type: string.",
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "description": "Type: null.",
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "Optional directory prefixes allowed for watchdog/polling file operations. When omitted, path_allowlist is reused.",
-              "title": "Watchdog Data Directories"
             },
             "watchdog_enabled": {
               "anyOf": [

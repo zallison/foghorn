@@ -818,8 +818,6 @@ class ZoneRecordsConfig(BaseModel):
 
     Inputs:
       - file_paths: Preferred list of records file paths.
-      - path_allowlist: Optional list of allowed directory prefixes for file_paths
-        and bind_paths; paths outside these prefixes are ignored with a warning.
       - bind_paths: Optional list of RFC-1035 style BIND zone files. Entries may
         be plain strings (paths) or objects with per-file origin/ttl overrides.
       - records: Optional list of inline records using
@@ -841,8 +839,6 @@ class ZoneRecordsConfig(BaseModel):
       - watchdog_enabled: Enable watchdog-based reloads.
       - watchdog_min_interval_seconds: Minimum seconds between reloads.
       - watchdog_poll_interval_seconds: Optional polling interval.
-      - watchdog_data_directories: Optional allowed directory prefixes used by
-        watchdog/polling filesystem operations.
       - watchdog_reject_absolute_paths: Reject absolute paths for watcher files.
       - watchdog_max_files: Maximum number of watched files.
       - watchdog_max_directories: Maximum number of watched parent directories.
@@ -861,13 +857,6 @@ class ZoneRecordsConfig(BaseModel):
     """
 
     file_paths: list[str] | None = None
-    path_allowlist: list[str] | None = Field(
-        default=None,
-        description=(
-            "Optional list of allowed directory prefixes for file_paths and "
-            "bind_paths. Paths outside these prefixes are ignored with a warning."
-        ),
-    )
     bind_paths: list[str | BindZoneFileConfig] | None = None
     records: list[str] | None = None
     load_mode: str = Field(
@@ -927,13 +916,6 @@ class ZoneRecordsConfig(BaseModel):
     watchdog_enabled: bool | None = None
     watchdog_min_interval_seconds: float = Field(default=1.0, ge=0)
     watchdog_poll_interval_seconds: float = Field(default=60.0, ge=0)
-    watchdog_data_directories: list[str] | None = Field(
-        default=None,
-        description=(
-            "Optional directory prefixes allowed for watchdog/polling file "
-            "operations. When omitted, path_allowlist is reused."
-        ),
-    )
     watchdog_reject_absolute_paths: bool = Field(
         default=False,
         description=(
@@ -1791,41 +1773,39 @@ class ZoneRecords(BasePlugin):
         Outputs:
           - None
         """
+        # Removed knobs: fail closed with a clear pointer to server.data_root
+        # containment instead of silently ignoring explicit configuration.
+        for removed_key in ("path_allowlist", "watchdog_data_directories"):
+            if self.config.get(removed_key) is not None:
+                raise ValueError(
+                    f"ZoneRecords '{removed_key}' was removed; zone-file paths "
+                    "are contained under server.data_root (relative paths join "
+                    "under it, escaping paths fail closed). Remove the knob "
+                    "from the plugin config."
+                )
+
         # Normalize and validate paths
         provided_paths: Any = self.config.get("file_paths")
         legacy_path: Any = self.config.get("file_path")
         bind_paths_cfg = self.config.get("bind_paths")
-        path_allowlist_cfg = self.config.get("path_allowlist")
         inline_records_cfg: Any = self.config.get("records")
         axfr_cfg = self.config.get("axfr_zones")
 
         self.file_paths = []
         self.bind_paths: list[dict[str, object]] = []
-        self._path_allowlist = helpers.normalize_path_allowlist(path_allowlist_cfg)
 
         if provided_paths is not None or legacy_path is not None:
-            self.file_paths = helpers.normalize_paths(
-                provided_paths,
-                legacy_path,
-                path_allowlist=self._path_allowlist,
-            )
+            self.file_paths = helpers.normalize_paths(provided_paths, legacy_path)
 
         if bind_paths_cfg is not None:
-            self.bind_paths = helpers.normalize_bind_paths(
-                bind_paths_cfg,
-                path_allowlist=self._path_allowlist,
-            )
+            self.bind_paths = helpers.normalize_bind_paths(bind_paths_cfg)
 
         if not self.file_paths and not self.bind_paths:
             if inline_records_cfg or axfr_cfg:
                 self.file_paths = []
                 self.bind_paths = []
             else:
-                self.file_paths = helpers.normalize_paths(
-                    None,
-                    None,
-                    path_allowlist=self._path_allowlist,
-                )
+                self.file_paths = helpers.normalize_paths(None, None)
 
         # Cache inline records
         try:
@@ -1967,16 +1947,6 @@ class ZoneRecords(BasePlugin):
         self._watchdog_reject_absolute_paths = bool(
             self.config.get("watchdog_reject_absolute_paths", False)
         )
-        watcher_path_allowlist_cfg = self.config.get("watchdog_data_directories")
-        # Restrictive allowlist only: the watchdog filters plugin.file_paths /
-        # bind_paths (already contained under data_root by normalize_paths),
-        # so entries here can narrow what is watched, never widen it.
-        if watcher_path_allowlist_cfg is not None:
-            self._watchdog_path_allowlist = helpers.normalize_path_allowlist(
-                watcher_path_allowlist_cfg
-            )
-        else:
-            self._watchdog_path_allowlist = list(self._path_allowlist or [])
         _watchdog_max_files_raw = as_int(self.config.get("watchdog_max_files", 4096))
         if _watchdog_max_files_raw is None:
             _watchdog_max_files_raw = 4096
