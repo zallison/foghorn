@@ -44,6 +44,7 @@ class _QueryLogUtils:
         ede_code: Optional[str] = None,
         listener_id: Optional[str] = None,
         protocol: Optional[str] = None,
+        upstream: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -71,6 +72,8 @@ class _QueryLogUtils:
                 so the filter is ignored.
             protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
                 Accepted for signature parity; not persisted, so ignored.
+            upstream: Optional upstream identifier filter, matched
+                case-insensitively against the stored upstream_id.
             min_latency_ms: Optional inclusive lower bound for per-query latency
                 (milliseconds). Rows without recorded latency (NULL) never match
                 when a latency bound is set.
@@ -132,6 +135,9 @@ class _QueryLogUtils:
         source_s = str(source).strip().lower() if source is not None else None
         if source_s == "":
             source_s = None
+        upstream_s = str(upstream).strip() if upstream is not None else None
+        if upstream_s == "":
+            upstream_s = None
         ede_code_s = str(ede_code).strip() if ede_code is not None else None
         # Shared with the querylog backends (audit #29): one implementation.
         min_latency_f = BaseStatsStore._normalize_latency_bound(min_latency_ms)
@@ -166,6 +172,7 @@ class _QueryLogUtils:
             ede_code=ede_code_i,
             ede_code_invalid=ede_code_invalid,
             has_ede_code_filter=has_ede_code_filter,
+            upstream=upstream_s,
             min_latency_ms=min_latency_f,
             max_latency_ms=max_latency_f,
             start_ts=float(start_ts) if isinstance(start_ts, (int, float)) else None,

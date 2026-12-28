@@ -43,6 +43,12 @@
     { field: "status", label: "Status", placeholder: "ok, cache_hit…" },
     { field: "source", label: "Source", placeholder: "result source" },
     {
+      field: "upstream",
+      label: "Upstream",
+      placeholder: "host:port or URL",
+      ariaHint: "upstream identifier",
+    },
+    {
       field: "ede_code",
       label: "EDE",
       placeholder: "0, 15, 23…",
@@ -202,6 +208,7 @@
     const active = [];
     if (filters.some(function (f) { return !!f.value && f.field === "status"; })) active.push("status");
     if (filters.some(function (f) { return !!f.value && f.field === "source"; })) active.push("source");
+    if (filters.some(function (f) { return !!f.value && f.field === "upstream"; })) active.push("upstream");
     if (filters.some(function (f) { return !!f.value && LATENCY_FIELDS.indexOf(f.field) !== -1; })) active.push("latency");
     return active;
   }
@@ -860,9 +867,12 @@
       key: "upstream_id",
       label: "Upstream",
       render: function (r) {
-        return r.upstream_id
-          ? '<span class="mono">' + FH.esc(r.upstream_id) + "</span>"
-          : '<span class="muted">—</span>';
+        if (!r.upstream_id) return '<span class="muted">—</span>';
+        return cellFilter(
+          "upstream",
+          r.upstream_id,
+          '<span class="mono">' + FH.esc(r.upstream_id) + "</span>"
+        );
       },
     },
     {

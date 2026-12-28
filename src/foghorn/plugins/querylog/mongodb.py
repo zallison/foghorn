@@ -783,6 +783,7 @@ class MongoStatsStore(BaseStatsStore):
         ede_code: Optional[str] = None,
         listener_id: Optional[str] = None,
         protocol: Optional[str] = None,
+        upstream: Optional[str] = None,
         start_ts: Optional[float] = None,
         end_ts: Optional[float] = None,
         page: int = 1,
@@ -801,6 +802,8 @@ class MongoStatsStore(BaseStatsStore):
             listener_id: Optional exact listener bind address ("host:port") filter.
             protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
                 matched case-insensitively.
+            upstream: Optional upstream identifier filter, matched
+                case-insensitively against the stored upstream_id.
             start_ts: Optional inclusive start timestamp.
             end_ts: Optional exclusive end timestamp.
             page: 1-based page index.
@@ -820,6 +823,7 @@ class MongoStatsStore(BaseStatsStore):
             ede_code=ede_code,
             listener_id=listener_id,
             protocol=protocol,
+            upstream=upstream,
             start_ts=start_ts,
             end_ts=end_ts,
             page=page,
@@ -843,6 +847,7 @@ class MongoStatsStore(BaseStatsStore):
         source_s = normalized_args["source"]
         listener_id_s = normalized_args["listener_id"]
         protocol_s = normalized_args["protocol"]
+        upstream_s = normalized_args["upstream"]
         start_ts_f = normalized_args["start_ts"]
         end_ts_f = normalized_args["end_ts"]
         ede_code_i = normalized_args["ede_code"]
@@ -872,6 +877,13 @@ class MongoStatsStore(BaseStatsStore):
             # Match case-insensitively so mixed-case input cannot silently miss.
             filters["protocol"] = {
                 "$regex": f"^{re.escape(protocol_s)}$",
+                "$options": "i",
+            }
+        if upstream_s:
+            # Match case-insensitively against the stored upstream_id, matching
+            # the SQL backends' LOWER(upstream_id) comparison.
+            filters["upstream_id"] = {
+                "$regex": f"^{re.escape(upstream_s)}$",
                 "$options": "i",
             }
         source_or: List[Dict[str, Any]] | None = None

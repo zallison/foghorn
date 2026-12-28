@@ -74,6 +74,28 @@
     return n === 1 ? one : many;
   }
 
+  // Upstream identifier matching DNSRuntimeState._upstream_id: explicit id,
+  // else DoH url, else host:port. The query-log page filters on this value.
+  function upstreamLinkId(ep) {
+    if (!ep || typeof ep !== "object") return "";
+    if (ep.id != null && String(ep.id) !== "") return String(ep.id);
+    if (ep.url != null && String(ep.url) !== "") return String(ep.url);
+    const host = ep.host != null ? String(ep.host) : "";
+    const portRaw = ep.port;
+    if (host === "" && (portRaw == null || portRaw === "")) return "";
+    let portText = "0";
+    if (portRaw != null && portRaw !== "") {
+      const n = parseInt(portRaw, 10);
+      portText = isNaN(n) ? String(portRaw) : String(n);
+    }
+    return host + ":" + portText;
+  }
+  function upstreamQueryLink(ep) {
+    const id = upstreamLinkId(ep);
+    if (!id) return "";
+    return "query-log.html?upstream=" + encodeURIComponent(id);
+  }
+
   /* YAML tinting — classes come from styles.css (.c comment, .k key, .n number,
    * .b boolean, .r redacted). Values are escaped; structure is not parsed. */
   function yamlColorize(src) {
@@ -377,6 +399,7 @@
             label: role ? lab.label + " (" + role + ")" : lab.label,
             note: lab.note,
             state: state,
+            link: upstreamQueryLink(ep),
           };
         });
     }
@@ -434,6 +457,19 @@
   function pluginNodeOpts(n) {
     const info = n && n.plugin && typeof n.plugin === "object" ? n.plugin : {};
     return info.link ? { link: info.link, info: info } : {};
+  }
+
+  // Wrap a node in a link when it carries a target (upstream boxes -> the
+  // filtered query log); plain nodes stay non-interactive.
+  function nodeWithLink(n, x, y, w, h, opts) {
+    const inner = nodeRect(x, y, w, h, n.label, n.note, opts);
+    if (n && n.link) {
+      return (
+        '<a class="graph-link" href="' + esc(n.link) + '" target="_blank" rel="noopener" ' +
+        'aria-label="Open ' + esc(n.label) + '">' + inner + "</a>"
+      );
+    }
+    return inner;
   }
 
   function graphSvg(g) {
@@ -510,8 +546,8 @@
     s += nodeRect(COLS[2].x, rY, COLS[2].w, NH, g.resolver.label, g.resolver.note, { accent: true });
     g.upstreams.forEach(function (u, k) {
       const tone = STATE_TONE[u.state] || "";
-      s += nodeRect(
-        COLS[3].x, cY[3] + k * (NH + GAP), COLS[3].w, NH, u.label, u.note,
+      s += nodeWithLink(
+        u, COLS[3].x, cY[3] + k * (NH + GAP), COLS[3].w, NH,
         { dot: tone || "var(--border)", dotTitle: u.state ? "upstream " + u.state : "upstream health unknown" }
       );
     });

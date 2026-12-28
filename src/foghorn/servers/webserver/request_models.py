@@ -134,6 +134,7 @@ class QueryLogListParams(BaseModel):
     ede_code: str | None = Field(default=None, max_length=16)
     listener_id: str | None = Field(default=None, max_length=128)
     protocol: str | None = Field(default=None, max_length=16)
+    upstream: str | None = Field(default=None, max_length=128)
     min_latency_ms: float | None = Field(default=None, ge=0)
     max_latency_ms: float | None = Field(default=None, ge=0)
     start: datetime | None = None
@@ -170,6 +171,14 @@ class QueryLogListParams(BaseModel):
     @field_validator("listener_id", mode="before")
     @classmethod
     def _v_listener_id(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        text = str(v).strip()
+        return text or None
+
+    @field_validator("upstream", mode="before")
+    @classmethod
+    def _v_upstream(cls, v: Any) -> str | None:
         if v is None:
             return None
         text = str(v).strip()

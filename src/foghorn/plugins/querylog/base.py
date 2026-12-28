@@ -1119,6 +1119,7 @@ class BaseStatsStore:
         ede_code: Optional[str] = None,
         listener_id: Optional[str] = None,
         protocol: Optional[str] = None,
+        upstream: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -1139,6 +1140,8 @@ class BaseStatsStore:
           - listener_id: Optional exact listener bind address ("host:port") filter.
           - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
             matched case-insensitively.
+          - upstream: Optional upstream identifier filter, matched
+            case-insensitively against the stored upstream_id.
           - min_latency_ms: Optional inclusive lower bound for per-query latency
             (milliseconds); rows without recorded latency never match when set.
           - max_latency_ms: Optional inclusive upper bound for per-query latency
@@ -1461,6 +1464,7 @@ class BaseStatsStore:
         ede_code: Optional[str],
         listener_id: Optional[str] = None,
         protocol: Optional[str] = None,
+        upstream: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float],
@@ -1477,6 +1481,8 @@ class BaseStatsStore:
           - listener_id: Optional exact listener bind address ("host:port") filter.
           - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
             lowercased for case-insensitive matching.
+          - upstream: Optional upstream identifier filter (stripped; matched
+            case-insensitively against the stored upstream_id by callers).
           - min_latency_ms/max_latency_ms: Optional inclusive per-query latency
             bounds in milliseconds (float-like or numeric strings).
           - start_ts/end_ts: Optional float-like time bounds.
@@ -1488,8 +1494,8 @@ class BaseStatsStore:
         Outputs:
           - Dict[str, Any]: Normalized values and pagination metadata with keys:
               page, page_size, client_ip, qtype, qname, rcode, status, source,
-              listener_id, protocol, min_latency_ms, max_latency_ms, start_ts,
-              end_ts, has_ede_code_filter, ede_code, ede_code_invalid.
+              listener_id, protocol, upstream, min_latency_ms, max_latency_ms,
+              start_ts, end_ts, has_ede_code_filter, ede_code, ede_code_invalid.
         """
 
         page_i, page_size_i = BaseStatsStore._normalize_page_args(page, page_size)
@@ -1530,6 +1536,10 @@ class BaseStatsStore:
         if protocol_s == "":
             protocol_s = None
 
+        upstream_s = str(upstream).strip() if upstream is not None else None
+        if upstream_s == "":
+            upstream_s = None
+
         start_ts_f = float(start_ts) if isinstance(start_ts, (int, float)) else None
         end_ts_f = float(end_ts) if isinstance(end_ts, (int, float)) else None
 
@@ -1558,6 +1568,7 @@ class BaseStatsStore:
             "source": source_s,
             "listener_id": listener_id_s,
             "protocol": protocol_s,
+            "upstream": upstream_s,
             "min_latency_ms": min_latency_f,
             "max_latency_ms": max_latency_f,
             "start_ts": start_ts_f,

@@ -75,6 +75,7 @@ _QUERY_LOG_PREDICATES: dict[str, tuple[str, int]] = {
     "status_eq_lower": ("LOWER(COALESCE(status, '')) = {ph}", 1),
     "listener_id_eq": ("listener_id = {ph}", 1),
     "protocol_eq_lower": ("LOWER(COALESCE(protocol, '')) = {ph}", 1),
+    "upstream_id_eq_lower": ("LOWER(COALESCE(upstream_id, '')) = {ph}", 1),
     "source_in_result_json": (
         "(LOWER(result_json) LIKE {ph}{esc} OR " "LOWER(result_json) LIKE {ph}{esc})",
         2,
@@ -548,6 +549,7 @@ def build_query_log_select_where(
     has_ede_code_filter: bool = False,
     listener_id: str | None = None,
     protocol: str | None = None,
+    upstream: str | None = None,
     min_latency_ms: float | None = None,
     max_latency_ms: float | None = None,
     start_ts: float | None = None,
@@ -566,6 +568,8 @@ def build_query_log_select_where(
       - listener_id: Optional exact listener bind address ("host:port") filter.
       - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
         matched case-insensitively.
+      - upstream: Optional upstream identifier filter, matched
+        case-insensitively against the stored upstream_id.
       - min_latency_ms/max_latency_ms/start_ts/end_ts: Optional bounds.
       - like_escape_sql: ESCAPE literal from ALLOWED_LIKE_ESCAPE_SQL, or None
         to omit the ESCAPE clause (MySQL/MariaDB backends pass None).
@@ -603,6 +607,10 @@ def build_query_log_select_where(
         # protocol_eq_lower compares against LOWER(column); lowercase the bound
         # value so mixed-case input cannot silently miss.
         b.add("protocol_eq_lower", _validated_filter(protocol, "protocol").lower())
+    if upstream:
+        # upstream_id_eq_lower compares against LOWER(column); lowercase the
+        # bound value so mixed-case input cannot silently miss.
+        b.add("upstream_id_eq_lower", _validated_filter(upstream, "upstream").lower())
     if min_latency_ms is not None:
         b.add("latency_ms_ge", min_latency_ms)
     if max_latency_ms is not None:
