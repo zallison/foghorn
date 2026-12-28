@@ -14,6 +14,27 @@ server:
     port: 5380
     logs:
       buffer_size: 500
+logging:
+  backends:
+    - id: primary-mysql
+      backend: mysql
+      config:
+        host: 127.0.0.1
+        port: 3306
+        user: foghorn
+        password: secret
+        database: foghorn_stats
+        # Optional: control which Python DB driver is used.
+        driver: auto               # auto | mariadb | mysql-connector-python | mysql
+        # Optional: encrypt connections with TLS. Paths accept ~ and are
+        # resolved to absolute paths and validated at load time.
+        tls:
+          ca_file: ~/.foghorn/keys/foghorn_ca.pem
+          # Optional client certificate pair (both or neither).
+          cert_file: ~/.foghorn/keys/docker_client.pem
+          key_file: ~/.foghorn/keys/docker_client-key.pem
+          # Verify the server certificate against ca_file (default: true).
+          verify: true
 stats:
   enabled: true
   interval_seconds: 300

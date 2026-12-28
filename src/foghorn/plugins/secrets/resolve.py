@@ -241,16 +241,43 @@ def resolve_tls_material(
     else:
         return None
     slots = {"cert": rec.cert_pem, "key": rec.key_pem, "ca": rec.ca_pem}
-    pem = slots[requested]
-    if pem:
-        return pem
+    candidates: list[bytes] = []
+    requested_pem = slots[requested]
+    if requested_pem:
+        candidates.append(requested_pem)
     # Single-path TLS entries store the PEM in the cert slot; fall back across
     # populated slots so cert_secret/key_secret/ca_secret refs resolve by the
     # entry id they reference (one path per entry).
     for name in ("cert", "key", "ca"):
-        if name != requested and slots[name]:
-            return slots[name]
-    return None
+        alt = slots[name]
+        if name != requested and alt:
+            candidates.append(alt)
+    if not candidates:
+        return None
+
+    if requested == "ca":
+        return candidates[0]
+
+    try:
+        from foghorn.utils.pem_tls import classify_pem_blocks, split_tls_pem
+    except ImportError:  # pragma: no cover
+        return candidates[0]
+
+    for pem in candidates:
+        blocks = classify_pem_blocks(pem)
+        if requested == "key":
+            if blocks.has_private_key:
+                _cert, key = split_tls_pem(pem)
+                return key or pem
+            continue
+        # cert: prefer a combined blob so one cert_secret can fill both paths;
+        # otherwise return certificate blocks only.
+        if blocks.is_combined:
+            return pem
+        if blocks.has_certificate:
+            cert, _key = split_tls_pem(pem)
+            return cert or pem
+    return candidates[0]
 
 
 def _write_staged_pem(staging_dir: Path, path: Path, pem: bytes) -> None:
@@ -411,6 +438,29 @@ def materialize_tls_paths(
                 out[path_key] = path_s
         except Exception as exc:
             logger.warning("Failed materializing TLS %s path: %s", field, exc)
+
+    # Complete separate/combined pairs: a single combined PEM path can fill both
+    # cert_file and key_file when the other side is still unset.
+    try:
+        from foghorn.utils.pem_tls import normalize_tls_path_pair
+
+        raw_cert = out.get("cert_file")
+        raw_key = out.get("key_file")
+        completed = normalize_tls_path_pair(
+            raw_cert if isinstance(raw_cert, str) else None,
+            raw_key if isinstance(raw_key, str) else None,
+            require_material=False,
+        )
+        cert_c, key_c = completed
+        if cert_c is not None:
+            out["cert_file"] = cert_c
+        if key_c is not None:
+            out["key_file"] = key_c
+    except ValueError:
+        # Incomplete non-combined material: leave for the TLS consumer to report.
+        pass
+    except Exception as exc:
+        logger.debug("TLS path pair completion skipped: %s", exc)
     return out
 
 

@@ -177,8 +177,19 @@ class ListenerDot(ListenerConnLimits):
             "while certs/secrets/generate are set, startup fails."
         ),
     )
-    cert_file: str | None = None
-    key_file: str | None = None
+    cert_file: str | None = Field(
+        default=None,
+        description=(
+            "PEM certificate path, or a combined PEM (cert+key) when key_file is "
+            "omitted."
+        ),
+    )
+    key_file: str | None = Field(
+        default=None,
+        description=(
+            "PEM private-key path. Optional when cert_file is a combined PEM."
+        ),
+    )
     cert_secret: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -216,8 +227,19 @@ class ListenerDoh(StrictModel):
             "while certs/secrets are set, startup fails."
         ),
     )
-    cert_file: str | None = None
-    key_file: str | None = None
+    cert_file: str | None = Field(
+        default=None,
+        description=(
+            "PEM certificate path, or a combined PEM (cert+key) when key_file is "
+            "omitted."
+        ),
+    )
+    key_file: str | None = Field(
+        default=None,
+        description=(
+            "PEM private-key path. Optional when cert_file is a combined PEM."
+        ),
+    )
     cert_secret: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -609,8 +631,19 @@ class ServerHttpConfig(StrictModel):
             "while certs/secrets/generate are set, startup fails."
         ),
     )
-    cert_file: str | None = None
-    key_file: str | None = None
+    cert_file: str | None = Field(
+        default=None,
+        description=(
+            "PEM certificate path, or a combined PEM (cert+key) when key_file is "
+            "omitted."
+        ),
+    )
+    key_file: str | None = Field(
+        default=None,
+        description=(
+            "PEM private-key path. Optional when cert_file is a combined PEM."
+        ),
+    )
     cert_secret: dict[str, Any] | None = Field(
         default=None,
         description=(

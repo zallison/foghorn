@@ -9,6 +9,8 @@ Outputs:
 
 from __future__ import annotations
 
+import logging
+import os
 import time
 import types
 from typing import Any, List, Optional, Tuple
@@ -197,6 +199,8 @@ def _init_cache_with_fake_conn(
     user: Optional[str] = "u",
     password: Optional[str] = "p",
     connect_kwargs: Optional[dict] = None,
+    tls: Optional[dict] = None,
+    param_style: str = "format",
 ):
     """Brief: Build a MySQLTTLCache bound to fake driver/connection objects.
 
@@ -206,6 +210,9 @@ def _init_cache_with_fake_conn(
       - user: Optional user name.
       - password: Optional password.
       - connect_kwargs: Additional connect kwargs.
+      - tls: Optional tls config block passed through to the backend.
+      - param_style: Placeholder style returned by the fake driver import
+        ('format' for mysql-connector-python, 'qmark' for mariadb).
 
     Outputs:
       - tuple[MySQLTTLCache, FakeConn, FakeDriver].
@@ -213,7 +220,7 @@ def _init_cache_with_fake_conn(
     conn = FakeConn()
     driver = FakeDriver(conn)
     monkeypatch.setattr(
-        mysql_mod, "import_mysql_driver", lambda **_kwargs: (driver, "format")
+        mysql_mod, "import_mysql_driver", lambda **_kwargs: (driver, param_style)
     )
     cache = mysql_mod.MySQLTTLCache(
         host="h",
@@ -223,8 +230,28 @@ def _init_cache_with_fake_conn(
         database="db",
         namespace=namespace,
         connect_kwargs=connect_kwargs or {"autocommit": True},
+        tls=tls,
     )
     return cache, conn, driver
+
+
+def _tls_files(tmp_path) -> dict:
+    """Brief: Create dummy TLS files and return them as a tls config block.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - dict: tls block with ca_file/cert_file/key_file paths. Contents are
+        intentionally inert; the backend only checks existence/readability.
+    """
+    ca = tmp_path / "ca.pem"
+    ca.write_text("dummy CA bundle\n")
+    cert = tmp_path / "client.pem"
+    cert.write_text("dummy client certificate\n")
+    key = tmp_path / "client-key.pem"
+    key.write_text("dummy client key\n")
+    return {"ca_file": str(ca), "cert_file": str(cert), "key_file": str(key)}
 
 
 def _bind_single_cursor(conn: FakeConn, cursor: FakeCursor) -> None:
@@ -442,3 +469,169 @@ def test_set_clamps_negative_ttl(monkeypatch) -> None:
     cache.set("akey", -100, "value")
     params = cur.executes[-1][1]
     assert int(params[4]) == 0
+
+
+def test_init_without_tls_passes_no_ssl_kwargs(monkeypatch) -> None:
+    """No tls block must pass no TLS kwargs at all (behavior unchanged)."""
+    cache, conn, driver = _init_cache_with_fake_conn(monkeypatch)
+    assert driver.kwargs is not None
+    assert not any(key.startswith("ssl_") for key in driver.kwargs)
+    assert driver.kwargs["autocommit"] is True
+
+
+def test_init_tls_kwargs_identical_for_both_drivers(monkeypatch, tmp_path) -> None:
+    """Both driver styles receive the same ssl_* kwargs from the tls block."""
+    files = _tls_files(tmp_path)
+    for param_style in ("qmark", "format"):
+        _cache, _conn, driver = _init_cache_with_fake_conn(
+            monkeypatch, tls=dict(files), param_style=param_style
+        )
+        assert driver.kwargs is not None
+        assert driver.kwargs["ssl_ca"] == files["ca_file"]
+        assert driver.kwargs["ssl_cert"] == files["cert_file"]
+        assert driver.kwargs["ssl_key"] == files["key_file"]
+        assert driver.kwargs["ssl_verify_cert"] is True
+        # ssl_verify_identity must never be set automatically.
+        assert "ssl_verify_identity" not in driver.kwargs
+
+
+def test_init_tls_verify_false_maps_explicitly(monkeypatch, tmp_path) -> None:
+    """verify: false maps to ssl_verify_cert=False (driver default is False)."""
+    files = _tls_files(tmp_path)
+    files["verify"] = False
+    _cache, _conn, driver = _init_cache_with_fake_conn(monkeypatch, tls=files)
+    assert driver.kwargs is not None
+    assert driver.kwargs["ssl_verify_cert"] is False
+    assert driver.kwargs["ssl_ca"] == files["ca_file"]
+
+
+def test_init_tls_verify_defaults_to_true(monkeypatch, tmp_path) -> None:
+    """Omitting verify defaults to true, matching the upstream tls convention."""
+    files = _tls_files(tmp_path)
+    _cache, _conn, driver = _init_cache_with_fake_conn(monkeypatch, tls=files)
+    assert driver.kwargs is not None
+    assert driver.kwargs["ssl_verify_cert"] is True
+
+
+def test_init_tls_resolves_paths_to_absolute(monkeypatch, tmp_path) -> None:
+    """~ and relative paths are expanded and absolutized for all tls fields."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text("dummy CA bundle\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+
+    _cache, _conn, driver = _init_cache_with_fake_conn(
+        monkeypatch,
+        tls={"ca_file": "~/ca.pem"},
+    )
+    assert driver.kwargs is not None
+    assert driver.kwargs["ssl_ca"] == str(ca)
+    assert os.path.isabs(driver.kwargs["ssl_ca"])
+
+    # A relative path resolves against the current working directory.
+    _cache2, _conn2, driver2 = _init_cache_with_fake_conn(
+        monkeypatch,
+        tls={"ca_file": "ca.pem"},
+    )
+    assert driver2.kwargs is not None
+    assert driver2.kwargs["ssl_ca"] == str(ca)
+    assert os.path.isabs(driver2.kwargs["ssl_ca"])
+
+
+def test_init_tls_missing_ca_file_raises(monkeypatch, tmp_path) -> None:
+    """A missing ca_file raises ValueError naming the tls field."""
+    missing = str(tmp_path / "nope.pem")
+    with pytest.raises(ValueError, match=r"tls\.ca_file"):
+        _init_cache_with_fake_conn(monkeypatch, tls={"ca_file": missing})
+
+
+def test_init_tls_cert_without_key_raises(monkeypatch, tmp_path) -> None:
+    """cert_file without key_file raises a clear XOR error."""
+    files = _tls_files(tmp_path)
+    del files["key_file"]
+    with pytest.raises(ValueError, match=r"cert_file.*key_file"):
+        _init_cache_with_fake_conn(monkeypatch, tls=files)
+
+
+def test_init_tls_key_without_cert_raises(monkeypatch, tmp_path) -> None:
+    """key_file without cert_file raises a clear XOR error."""
+    files = _tls_files(tmp_path)
+    del files["cert_file"]
+    with pytest.raises(ValueError, match=r"cert_file.*key_file"):
+        _init_cache_with_fake_conn(monkeypatch, tls=files)
+
+
+def test_init_tls_unknown_option_raises(monkeypatch, tmp_path) -> None:
+    """Unknown tls keys raise instead of being silently dropped."""
+    files = _tls_files(tmp_path)
+    files["server_name"] = "db.example"
+    with pytest.raises(ValueError, match="unknown tls option"):
+        _init_cache_with_fake_conn(monkeypatch, tls=files)
+
+
+def test_init_tls_empty_block_raises(monkeypatch) -> None:
+    """An empty tls block is a config mistake and raises."""
+    with pytest.raises(ValueError, match="tls block is empty"):
+        _init_cache_with_fake_conn(monkeypatch, tls={})
+
+
+def test_init_tls_non_mapping_raises(monkeypatch) -> None:
+    """A non-mapping tls value raises with the allowed keys named."""
+    with pytest.raises(ValueError, match="tls must be a mapping"):
+        _init_cache_with_fake_conn(monkeypatch, tls="yes")
+
+
+def test_init_tls_verify_non_bool_raises(monkeypatch, tmp_path) -> None:
+    """A non-boolean verify raises instead of coercing silently."""
+    files = _tls_files(tmp_path)
+    files["verify"] = "true"
+    with pytest.raises(ValueError, match="tls.verify must be true or false"):
+        _init_cache_with_fake_conn(monkeypatch, tls=files)
+
+
+def test_init_tls_takes_precedence_over_connect_kwargs(monkeypatch, tmp_path) -> None:
+    """Explicit tls fields win over conflicting connect_kwargs entries."""
+    files = _tls_files(tmp_path)
+    _cache, _conn, driver = _init_cache_with_fake_conn(
+        monkeypatch,
+        connect_kwargs={"ssl_ca": "ignored.pem", "autocommit": True},
+        tls=files,
+    )
+    assert driver.kwargs is not None
+    assert driver.kwargs["ssl_ca"] == files["ca_file"]
+    assert driver.kwargs["autocommit"] is True
+
+
+def test_init_logs_info_when_tls_enabled(monkeypatch, tmp_path, caplog) -> None:
+    """INFO is logged after connect when TLS is enabled, naming what is on."""
+    files = _tls_files(tmp_path)
+    with caplog.at_level(
+        logging.INFO, logger="foghorn.plugins.cache.backends.mysql_ttl"
+    ):
+        _init_cache_with_fake_conn(monkeypatch, tls=files)
+
+    info_records = [r for r in caplog.records if r.levelno == logging.INFO]
+    assert any(
+        "TLS enabled" in r.getMessage()
+        and "CA=" in r.getMessage()
+        and "client cert=" in r.getMessage()
+        and "verify=true" in r.getMessage()
+        for r in info_records
+    )
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_init_logs_warn_without_tls(monkeypatch, caplog) -> None:
+    """WARN is logged after connect when no tls block is configured."""
+    with caplog.at_level(
+        logging.WARNING, logger="foghorn.plugins.cache.backends.mysql_ttl"
+    ):
+        _init_cache_with_fake_conn(monkeypatch)
+
+    assert any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )

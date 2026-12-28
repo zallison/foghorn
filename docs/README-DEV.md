@@ -188,7 +188,53 @@ Built‑in DNS cache plugins include aliases such as:
 - `redis` / `valkey`
 - `memcached` / `memcache`
 - `mongodb` / `mongo`
+- `mysql` / `mariadb` (MySQL/MariaDB TTL cache; see TLS options below)
 - `none` / `null` / `off` / `disabled` / `no_cache`
+
+#### MySQL/MariaDB TLS options
+
+The `mysql`/`mariadb` cache plugin and the `mysql`/`mariadb` statistics backend
+share the same optional nested `tls` block. It is validated at load time and
+translated into the selected driver's `connect` kwargs by
+`src/foghorn/plugins/mysql_tls.py`:
+
+```yaml
+server:
+  cache:
+    module: mysql
+    config:
+      tls:
+        ca_file: ~/.foghorn/keys/foghorn_ca.pem     # verify server certificate
+        cert_file: ~/.foghorn/keys/docker_client.pem    # optional client cert
+        key_file: ~/.foghorn/keys/docker_client-key.pem # optional client key
+        verify: true                                  # default: true
+```
+
+- `ca_file`, `cert_file`, `key_file`: PEM file paths. `~` is expanded and each
+  path is resolved to an absolute path and checked for existence/readability at
+  load time (mariadb requires absolute paths for all TLS files).
+- `cert_file` and `key_file` must be provided together (client certificate
+  authentication); a missing pair raises a clear error naming the field.
+- `verify` (default `true`, matching the upstream `tls` convention) controls
+  server certificate verification. Both drivers default to *not* verifying, so
+  the flag is passed explicitly as `ssl_verify_cert`.
+- Driver mapping (identical keyword names for both supported drivers):
+  `ca_file`→`ssl_ca`, `cert_file`→`ssl_cert`, `key_file`→`ssl_key`,
+  `verify`→`ssl_verify_cert`.
+- Per-driver differences: mariadb (Connector/Python) has no
+  `ssl_verify_identity`; mysql-connector-python enforces `ssl_cert`/`ssl_key`
+  both-or-neither and defaults `ssl_verify_cert`/`ssl_verify_identity` to
+  `false`. Foghorn never sets `ssl_verify_identity` (it breaks self-signed local
+  setups); pass it via `connect_kwargs` if needed.
+- Explicit `tls` fields take precedence over `connect_kwargs` (which remains a
+  pass-through escape hatch). Omitting the `tls` block passes no TLS kwargs and
+  preserves driver-default behavior exactly.
+- Backends log `INFO` at startup when TLS is enabled (naming CA, client cert,
+  and verify state) and `WARN` when they connect without TLS. Secret values are
+  never logged.
+
+The same `tls` block is accepted under `logging.backends[].config` for the
+`mysql`/`mariadb` statistics backend (see §4.3).
 
 ### 4.3 Statistics/query-log backends
 
@@ -203,7 +249,8 @@ Statistics and query-log backends live under `src/foghorn/plugins/querylog` and 
 Built‑in backends include aliases such as:
 
 - `sqlite`, `sqlite3`
-- `mysql`, `mariadb`
+- `mysql`, `mariadb` (supports the same `tls` block as the cache plugin; see
+  §4.2 "MySQL/MariaDB TLS options")
 - `postgres`, `postgresql`, `pg`
 - `mongo`, `mongodb`
 - `influx`, `influxdb` (logging‑only)

@@ -306,7 +306,9 @@ async def serve_dot(
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = min_version
     try:
-        ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
+        from foghorn.utils.pem_tls import load_cert_chain_paths
+
+        load_cert_chain_paths(ctx, cert_file, key_file)
     except FileNotFoundError as exc:
         from foghorn.servers.webserver.tls_certs import format_missing_tls_files_message
 

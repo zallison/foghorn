@@ -28,6 +28,9 @@ class MySqlCache(CachePlugin):
           - namespace (str): Namespace/table name (default "dns_cache").
           - table (str): Backward-compatible alias for namespace.
           - connect_kwargs (dict): Additional connection kwargs.
+          - tls (dict): Optional nested TLS block with keys ca_file, cert_file,
+            key_file, and verify (see foghorn.plugins.mysql_tls). Explicit tls
+            fields take precedence over connect_kwargs.
           - driver (str): Preferred DB driver: auto|mariadb|mysql-connector-python (or mysql).
           - driver_fallback (str|list[str]): Fallback policy: auto|none|<driver>|[<driver>,...].
           - min_cache_ttl (int): Optional cache TTL floor.
@@ -46,6 +49,11 @@ class MySqlCache(CachePlugin):
           password: secret
           database: foghorn_cache
           min_cache_ttl: 60
+          tls:
+            ca_file: ~/.foghorn/keys/foghorn_ca.pem
+            cert_file: ~/.foghorn/keys/docker_client.pem      # optional client cert
+            key_file: ~/.foghorn/keys/docker_client-key.pem   # optional client key
+            verify: true                                      # default: true
     """
 
     def __init__(self, **config: object) -> None:
@@ -80,6 +88,16 @@ class MySqlCache(CachePlugin):
         if not isinstance(connect_kwargs, dict):
             connect_kwargs = None
 
+        # Non-mapping tls values raise here with a clear location; mappings
+        # are passed through verbatim and validated by MySQLTTLCache, which
+        # raises clear errors naming the offending tls field.
+        tls = config.get("tls")
+        if tls is not None and not isinstance(tls, dict):
+            raise ValueError(
+                "server.cache.config.tls must be a mapping with keys ca_file, "
+                "cert_file, key_file, verify"
+            )
+
         driver = config.get("driver")
         driver_fallback = config.get("driver_fallback")
 
@@ -91,6 +109,7 @@ class MySqlCache(CachePlugin):
             database=str(database),
             namespace=str(namespace),
             connect_kwargs=connect_kwargs,
+            tls=tls,
             driver=str(driver) if isinstance(driver, str) else None,
             driver_fallback=driver_fallback,
         )
