@@ -194,9 +194,12 @@ class UpdateZoneApexConfig(BaseModel):
     """
 
     zone: str = Field(..., description="Zone apex (e.g. 'example.com').")
-    tsig: dict | None = Field(
+    tsig: dict[str, Any] | None = Field(
         default=None,
-        description="TSIG authentication configuration.",
+        description=(
+            "TSIG authentication configuration mapping (keys/key_sources). "
+            "Validated via UpdateTsigKeyConfig for each keys[] entry at load."
+        ),
     )
     psk: dict | None = Field(
         default=None,
@@ -279,6 +282,40 @@ class UpdateZoneApexConfig(BaseModel):
             "dns_update.zones[].psk is not supported; UPDATE auth is TSIG-only "
             "(omit psk and configure tsig.keys / tsig.key_sources)"
         )
+
+    @field_validator("tsig")
+    @classmethod
+    def validate_tsig_keys(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Brief: Validate tsig.keys[] entries with UpdateTsigKeyConfig.
+
+        Inputs:
+          - v: Optional tsig mapping (keys/key_sources).
+
+        Outputs:
+          - The same mapping when valid or unset.
+
+        Raises:
+          - ValueError: when keys entries fail UpdateTsigKeyConfig validation.
+        """
+        if v is None:
+            return None
+        if not isinstance(v, dict):
+            raise ValueError("dns_update.zones[].tsig must be a mapping")
+        keys = v.get("keys") or []
+        if keys and not isinstance(keys, list):
+            raise ValueError("dns_update.zones[].tsig.keys must be a list")
+        for index, entry in enumerate(keys):
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    f"dns_update.zones[].tsig.keys[{index}] must be a mapping"
+                )
+            try:
+                UpdateTsigKeyConfig.model_validate(entry)
+            except Exception as exc:
+                raise ValueError(
+                    f"dns_update.zones[].tsig.keys[{index}] invalid: {exc}"
+                ) from exc
+        return v
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1021,7 +1058,7 @@ class ZoneRecordsConfig(BaseModel):
     dnssec_signing: ZoneDnssecSigningConfig | None = None
     dns_update: DnsUpdateConfig | None = None
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 def _upstream_fingerprint(upstreams: list[dict]) -> str:

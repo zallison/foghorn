@@ -281,7 +281,7 @@ class MdnsBridgeConfig(BaseModel):
     enable_rrtype_fallback: bool = False
     enable_additional_glue: bool = True
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 @dataclass(frozen=True)

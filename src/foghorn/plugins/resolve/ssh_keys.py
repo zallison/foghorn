@@ -86,7 +86,7 @@ class SshKeysConfig(BaseModel):
     allow_public_scan: bool = Field(default=False)
     max_targets: int = Field(default=4096, ge=0)
     max_cidr_hosts: int = Field(default=1024, ge=0)
-    lazy_scan: bool = Field(default=True)
+    lazy_scan: bool = Field(default=False)
     max_lazy_scans: int = Field(default=32, ge=0)
     response_allowlist: List[str] = Field(default_factory=list)
     response_blocklist: List[str] = Field(default_factory=list)
@@ -101,7 +101,7 @@ class SshKeysConfig(BaseModel):
     initial_scan_background: bool = Field(default=True)
     initial_scan_deadline_seconds: float = Field(default=120.0, ge=0.0)
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 @plugin_aliases("ssh_keys")
@@ -765,12 +765,17 @@ class SshKeys(BasePlugin):
             return
 
         try:
+            # Connect to the resolve-time IP (not the hostname) to close TOCTOU
+            # between policy check and TCP connect.
             info = fetch_ssh_host_key_hex(
-                hostname, port=self._port, timeout=self._timeout
+                resolved_ip, port=self._port, timeout=self._timeout
             )
         except Exception as exc:
             logger.info(
-                "SshKeys: failed to fetch SSH key for hostname %s: %s", hostname, exc
+                "SshKeys: failed to fetch SSH key for hostname %s via %s: %s",
+                hostname,
+                resolved_ip,
+                exc,
             )
             return
 

@@ -61,12 +61,21 @@ class EtcHostsConfig(BaseModel):
     """
 
     file_paths: Optional[List[str]] = None
+    file_path: Optional[str] = Field(
+        default=None,
+        description="Legacy single hosts-file path; prefer file_paths.",
+    )
     watchdog_enabled: Optional[bool] = None
     watchdog_min_interval_seconds: float = Field(default=1.0, ge=0)
     watchdog_poll_interval_seconds: float = Field(default=60.0, ge=0)
     ttl: int = Field(default=300, ge=0)
+    admin_editable_file_paths: Optional[List[str]] = None
+    admin_allow_names: Optional[List[str]] = None
+    admin_block_names: Optional[List[str]] = None
+    admin_allow_update_ips: Optional[List[str]] = None
+    admin_block_update_ips: Optional[List[str]] = None
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 @plugin_aliases("hosts", "hostfile", "etc-hosts", "etc_hosts", "etchosts", "/etc/hosts")
@@ -531,6 +540,137 @@ class EtcHosts(BasePlugin):
 
         return True, None
 
+    @staticmethod
+    def _admin_upsert_hosts_line(
+        existing_lines: List[str], *, name_norm: str, value_norm: str
+    ) -> List[str]:
+        """Brief: Upsert one hosts mapping while preserving sibling hostnames.
+
+        Inputs:
+          - existing_lines: Current file lines (no trailing newlines required).
+          - name_norm: Normalized hostname to upsert.
+          - value_norm: IP text to assign.
+
+        Outputs:
+          - New list of file lines.
+        """
+
+        out_lines: List[str] = []
+        replaced = False
+        for raw_line in existing_lines:
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                out_lines.append(raw_line)
+                continue
+            parts = line.split()
+            if len(parts) >= 2 and any(
+                dns_names.normalize_name(host) == name_norm for host in parts[1:]
+            ):
+                # Keep sibling hostnames on the same line; only rewrite the IP
+                # and ensure name_norm is present once.
+                siblings = [
+                    host
+                    for host in parts[1:]
+                    if dns_names.normalize_name(host) != name_norm
+                ]
+                host_tokens = [name_norm, *siblings]
+                comment = ""
+                if "#" in raw_line:
+                    comment = " #" + raw_line.split("#", 1)[1]
+                elif not siblings:
+                    comment = " # foghorn-admin"
+                out_lines.append(f"{value_norm} {' '.join(host_tokens)}{comment}".rstrip())
+                replaced = True
+            else:
+                out_lines.append(raw_line)
+        if not replaced:
+            out_lines.append(f"{value_norm} {name_norm} # foghorn-admin")
+        return out_lines
+
+    @staticmethod
+    def _admin_delete_hosts_line(existing_lines: List[str], *, name_norm: str) -> List[str]:
+        """Brief: Remove name_norm from hosts lines; drop empty host rows.
+
+        Inputs:
+          - existing_lines: Current file lines.
+          - name_norm: Normalized hostname to remove.
+
+        Outputs:
+          - New list of file lines with name_norm removed; sibling hostnames kept.
+        """
+
+        out_lines: List[str] = []
+        for raw_line in existing_lines:
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                out_lines.append(raw_line)
+                continue
+            parts = line.split()
+            if len(parts) >= 2 and any(
+                dns_names.normalize_name(host) == name_norm for host in parts[1:]
+            ):
+                remaining = [
+                    host
+                    for host in parts[1:]
+                    if dns_names.normalize_name(host) != name_norm
+                ]
+                if not remaining:
+                    continue
+                comment = ""
+                if "#" in raw_line:
+                    comment = " #" + raw_line.split("#", 1)[1]
+                out_lines.append(f"{parts[0]} {' '.join(remaining)}{comment}".rstrip())
+            else:
+                out_lines.append(raw_line)
+        return out_lines
+
+    def _admin_rewrite_hosts_file(
+        self,
+        target_path: str,
+        *,
+        mutate: Any,
+    ) -> None:
+        """Brief: Atomically rewrite a hosts file under an exclusive flock.
+
+        Inputs:
+          - target_path: Absolute/expanded path to rewrite.
+          - mutate: Callable taking list[str] lines and returning new lines.
+
+        Outputs:
+          - None; writes via temp file + os.replace under flock.
+        """
+
+        import fcntl
+
+        lock_path = target_path + ".lock"
+        os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
+        with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            existing_lines: List[str] = []
+            if os.path.exists(target_path):
+                with open(target_path, "r", encoding="utf-8") as f:
+                    existing_lines = [ln.rstrip("\n") for ln in f.readlines()]
+            out_lines = list(mutate(existing_lines))
+            tmp_path = f"{target_path}.tmp.{os.getpid()}"
+            try:
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    body = "\n".join(out_lines).rstrip("\n")
+                    if body:
+                        f.write(body + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, target_path)
+            finally:
+                try:
+                    if os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
+                except OSError as exc:
+                    logger.debug(
+                        "EtcHosts: failed removing temp hosts file %s: %s",
+                        tmp_path,
+                        exc,
+                    )
+
     def admin_validate_record_mutation(self, *, name: str, value: str) -> Dict[str, object]:
         """Brief: Validate an admin etc_hosts record mutation request.
 
@@ -579,6 +719,23 @@ class EtcHosts(BasePlugin):
 
         target_path: str | None = None
         if persist:
+            # Fail closed: persistence requires at least one admin policy so any
+            # admin token cannot rewrite arbitrary hosts entries by default.
+            has_policy = any(
+                self.config.get(k)
+                for k in (
+                    "admin_allow_names",
+                    "admin_block_names",
+                    "admin_allow_update_ips",
+                    "admin_block_update_ips",
+                )
+            )
+            if not has_policy:
+                raise ValueError(
+                    "persist=true requires at least one admin_* policy "
+                    "(admin_allow_names, admin_block_names, admin_allow_update_ips, "
+                    "or admin_block_update_ips)"
+                )
             allowed_paths = self._admin_editable_file_paths()
             if not allowed_paths:
                 raise ValueError(
@@ -594,29 +751,12 @@ class EtcHosts(BasePlugin):
                 target_path = str(allowed_paths[0])
 
             os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
-            existing_lines: List[str] = []
-            if os.path.exists(target_path):
-                with open(target_path, "r", encoding="utf-8") as f:
-                    existing_lines = [ln.rstrip("\n") for ln in f.readlines()]
-            out_lines: List[str] = []
-            replaced = False
-            for raw_line in existing_lines:
-                line = raw_line.split("#", 1)[0].strip()
-                if not line:
-                    out_lines.append(raw_line)
-                    continue
-                parts = line.split()
-                if len(parts) >= 2 and any(
-                    dns_names.normalize_name(host) == name_norm for host in parts[1:]
-                ):
-                    out_lines.append(f"{value_norm} {name_norm} # foghorn-admin")
-                    replaced = True
-                else:
-                    out_lines.append(raw_line)
-            if not replaced:
-                out_lines.append(f"{value_norm} {name_norm} # foghorn-admin")
-            with open(target_path, "w", encoding="utf-8") as f:
-                f.write("\n".join(out_lines).rstrip("\n") + "\n")
+            self._admin_rewrite_hosts_file(
+                target_path,
+                mutate=lambda lines: self._admin_upsert_hosts_line(
+                    lines, name_norm=name_norm, value_norm=value_norm
+                ),
+            )
 
         lock = getattr(self, "_hosts_lock", None)
         if lock is None:
@@ -692,22 +832,12 @@ class EtcHosts(BasePlugin):
                 self._entry_sources.pop(name_norm, None)
 
         if target_path is not None and os.path.exists(target_path):
-            with open(target_path, "r", encoding="utf-8") as f:
-                existing = [ln.rstrip("\n") for ln in f.readlines()]
-            out_lines: List[str] = []
-            for raw_line in existing:
-                line = raw_line.split("#", 1)[0].strip()
-                if not line:
-                    out_lines.append(raw_line)
-                    continue
-                parts = line.split()
-                if len(parts) >= 2 and any(
-                    dns_names.normalize_name(host) == name_norm for host in parts[1:]
-                ):
-                    continue
-                out_lines.append(raw_line)
-            with open(target_path, "w", encoding="utf-8") as f:
-                f.write("\n".join(out_lines).rstrip("\n") + ("\n" if out_lines else ""))
+            self._admin_rewrite_hosts_file(
+                target_path,
+                mutate=lambda lines: self._admin_delete_hosts_line(
+                    lines, name_norm=name_norm
+                ),
+            )
 
         return {
             "name": name_norm,

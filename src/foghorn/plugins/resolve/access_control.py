@@ -61,9 +61,12 @@ class AccessControlConfig(BaseModel):
     allow: List[str] = Field(default_factory=list)
     deny: List[str] = Field(default_factory=list)
     deny_response: str = Field(default="refused")
+    deny_response_ip4: Optional[str] = Field(default=None)
+    deny_response_ip6: Optional[str] = Field(default=None)
+    ttl: Optional[int] = Field(default=None)
     use_effective_target_ip: bool = Field(default=False)
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 @plugin_aliases("acl", "access_control")
@@ -104,7 +107,9 @@ class AccessControl(BasePlugin):
           - deny_response (str, optional): One of: nxdomain, refused, servfail,
             noerror_empty/nodata, ip, drop.
           - deny_response_ip4 (str, optional): IPv4 for deny_response="ip".
+            Defaults to 0.0.0.0 in ip mode when unset.
           - deny_response_ip6 (str, optional): IPv6 for deny_response="ip".
+            Defaults to :: in ip mode when unset.
           - ttl (int, optional): TTL used for synthesized A responses.
           - use_effective_target_ip (bool, optional): Evaluate allow/deny rules
             using ctx.effective_target_ip when true.
@@ -121,8 +126,10 @@ class AccessControl(BasePlugin):
 
         self.default = str(self.config.get("default", "allow") or "allow").lower()
         if self.default not in {"allow", "deny"}:
-            logger.warning("AccessControl: invalid default %r; using 'allow'", self.default)
-            self.default = "allow"
+            # Fail closed: a typo must not disable default-deny posture.
+            raise ValueError(
+                f"AccessControl: invalid default {self.default!r}; expected 'allow' or 'deny'"
+            )
 
         def _parse_network_or_raise(value: object) -> ipaddress._BaseNetwork:
             """Brief: Parse a CIDR/IP string into a network or raise.
@@ -167,6 +174,12 @@ class AccessControl(BasePlugin):
         # Optional IP-mode parameters (AccessControlConfig permits extras).
         self.deny_response_ip4 = self.config.get("deny_response_ip4")
         self.deny_response_ip6 = self.config.get("deny_response_ip6")
+
+        # In ip mode, default both address families to sinkhole addresses so a
+        # deny always has usable rdata even when the operator omitted them.
+        if self.deny_response == "ip":
+            self.deny_response_ip4 = self.deny_response_ip4 or "0.0.0.0"
+            self.deny_response_ip6 = self.deny_response_ip6 or "::"
 
         # Used by BasePlugin._make_a_response for A records.
         try:

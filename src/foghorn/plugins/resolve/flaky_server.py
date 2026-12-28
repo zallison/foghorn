@@ -56,7 +56,7 @@ class FlakyServerConfig(BaseModel):
     fuzz_actions: List[str] = Field(default_factory=lambda: ["bit_flip", "swap_bytes"])
     seed: Optional[int] = None
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 @plugin_aliases("flaky_server", "flaky", "buggy")

@@ -318,6 +318,7 @@ class FilterConfig(BaseModel):
       - deny_response: Policy for deny responses ('nxdomain', 'refused', 'servfail',
         'noerror_empty'/'nodata', 'ip', or 'drop').
       - deny_response_ip4 / deny_response_ip6: Optional IPs for IP-mode denies.
+        In ip mode, unset values default to 0.0.0.0 (v4) and :: (v6).
       - allow_qtypes / deny_qtypes: Optional lists of DNS qtype names to allow or deny.
       - *_domains_files: List paths for loading allow/block lists from files.
       - blocked_domains / allowed_domains: Inline domain lists.
@@ -366,7 +367,7 @@ class FilterConfig(BaseModel):
     max_pattern_match_domain_length: int = Field(default=253, ge=1)
     deny_response_ip_fallback: str = Field(default="nxdomain")
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 @plugin_aliases("filter", "block", "allow")
@@ -604,6 +605,12 @@ class Filter(BasePlugin):
         elif self.deny_response_ip_fallback == "ip":
             logger.warning("deny_response_ip_fallback cannot be 'ip'; defaulting to 'nxdomain'")
             self.deny_response_ip_fallback = "nxdomain"
+
+        # In ip mode, default both address families to sinkhole addresses so a
+        # deny always has usable rdata even when the operator omitted them.
+        if self.deny_response == "ip":
+            self.deny_response_ip4 = self.deny_response_ip4 or "0.0.0.0"
+            self.deny_response_ip6 = self.deny_response_ip6 or "::"
 
         self.blocklist_files: List[str] = self._expand_globs(
             list(self.config.get("blocked_domains_files", [])),

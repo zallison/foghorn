@@ -285,21 +285,19 @@ def test_access_control_respects_baseplugin_targets(tmp_path):
     assert decision is None
 
 
-def test_access_control_invalid_default_warns_and_defaults_allow(caplog) -> None:
-    """Brief: Invalid default policy logs warning and resets to allow.
+def test_access_control_invalid_default_raises() -> None:
+    """Brief: Invalid default policy fails closed with ValueError.
 
     Inputs:
-      - caplog: pytest fixture for log capture.
+      - None.
 
     Outputs:
-      - None
+      - None; setup raises rather than silently switching to allow.
     """
 
     plugin = AccessControl(default="nope")
-    with caplog.at_level("WARNING"):
+    with pytest.raises(ValueError, match="invalid default"):
         plugin.setup()
-    assert plugin.default == "allow"
-    assert any("invalid default" in record.getMessage() for record in caplog.records)
 
 
 def test_access_control_invalid_network_raises() -> None:
@@ -493,8 +491,8 @@ def test_access_control_deny_response_ip_fallback_without_a_or_aaaa() -> None:
     assert denied.rr == []
 
 
-def test_access_control_deny_response_ip_without_config_falls_back_to_deny() -> None:
-    """Brief: deny_response ip without IP config falls back to deny.
+def test_access_control_deny_response_ip_default_sinkhole() -> None:
+    """Brief: deny_response ip with no configured IPs defaults both families to sinkhole addresses.
 
     Inputs:
       - None
@@ -505,15 +503,28 @@ def test_access_control_deny_response_ip_without_config_falls_back_to_deny() -> 
 
     plugin = AccessControl(default="deny", deny_response="ip")
     plugin.setup()
-    ctx = PluginContext(client_ip="198.51.100.22")
-    decision = plugin.pre_resolve(
-        "example.com", QTYPE.A, DNSRecord.question("example.com", "A").pack(), ctx
+    ctx = PluginContext(client_ip="198.51.100.30")
+    dec_a = plugin.pre_resolve(
+        "example.com",
+        QTYPE.A,
+        DNSRecord.question("example.com", "A").pack(),
+        ctx,
     )
-    assert decision.action == "deny"
+    assert dec_a.action == "override"
+    assert str(DNSRecord.parse(dec_a.response).rr[0].rdata) == "0.0.0.0"
+
+    dec_6 = plugin.pre_resolve(
+        "example.com",
+        QTYPE.AAAA,
+        DNSRecord.question("example.com", "AAAA").pack(),
+        ctx,
+    )
+    assert dec_6.action == "override"
+    assert str(DNSRecord.parse(dec_6.response).rr[0].rdata) == "::"
 
 
-def test_access_control_deny_response_ip_mismatched_family_denies() -> None:
-    """Brief: deny_response ip with a mismatched address family falls back to deny.
+def test_access_control_deny_response_ip_partial_config_defaults() -> None:
+    """Brief: deny_response ip defaults only the unconfigured family; explicit values are kept.
 
     Inputs:
       - None
@@ -528,14 +539,15 @@ def test_access_control_deny_response_ip_mismatched_family_denies() -> None:
         deny_response_ip4="192.0.2.55",
     )
     plugin.setup()
-    ctx = PluginContext(client_ip="198.51.100.30")
-    decision = plugin.pre_resolve(
+    ctx = PluginContext(client_ip="198.51.100.31")
+    dec_6 = plugin.pre_resolve(
         "example.com",
         QTYPE.AAAA,
         DNSRecord.question("example.com", "AAAA").pack(),
         ctx,
     )
-    assert decision.action == "deny"
+    assert dec_6.action == "override"
+    assert str(DNSRecord.parse(dec_6.response).rr[0].rdata) == "::"
 
     plugin6 = AccessControl(
         default="deny",
@@ -543,14 +555,15 @@ def test_access_control_deny_response_ip_mismatched_family_denies() -> None:
         deny_response_ip6="2001:db8::55",
     )
     plugin6.setup()
-    ctx6 = PluginContext(client_ip="198.51.100.31")
-    decision6 = plugin6.pre_resolve(
+    ctx6 = PluginContext(client_ip="198.51.100.32")
+    dec_a = plugin6.pre_resolve(
         "example.com",
         QTYPE.A,
         DNSRecord.question("example.com", "A").pack(),
         ctx6,
     )
-    assert decision6.action == "deny"
+    assert dec_a.action == "override"
+    assert str(DNSRecord.parse(dec_a.response).rr[0].rdata) == "0.0.0.0"
 
 
 def test_access_control_parse_client_ip_invalid_raises() -> None:

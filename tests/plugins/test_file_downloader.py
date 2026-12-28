@@ -29,6 +29,9 @@ def _setup_downloader_for_tests(dl: FileDownloader) -> None:
       - None; calls setup() after stubbing _maybe_run.
     """
 
+    # Most unit tests exercise private-host policy with http:// fixtures; the
+    # production default https_only=true is covered by a dedicated test.
+    dl._https_only = False
     dl._maybe_run = lambda force: None
     dl.setup()
 
@@ -48,13 +51,20 @@ def _stub_file_downloader_dns(monkeypatch):
         resolution rejection paths.
     """
 
-    def _no_live_dns(host, port, *args, **kwargs):  # noqa: ANN001, ARG001
-        raise file_downloader_mod.socket.gaierror(
-            getattr(file_downloader_mod.socket, "EAI_NONAME", -2),
-            f"mocked NXDOMAIN for {host!r}",
-        )
+    def _public_dns(host, port, *args, **kwargs):  # noqa: ANN001, ARG001
+        # Return a stable public IP so IP-pinning connect path works without live DNS.
+        # Tests that need private resolution re-patch getaddrinfo themselves.
+        return [
+            (
+                file_downloader_mod.socket.AF_INET,
+                file_downloader_mod.socket.SOCK_STREAM,
+                6,
+                "",
+                ("*************", 0),
+            )
+        ]
 
-    monkeypatch.setattr(file_downloader_mod.socket, "getaddrinfo", _no_live_dns)
+    monkeypatch.setattr(file_downloader_mod.socket, "getaddrinfo", _public_dns)
 
 
 @pytest.fixture
@@ -452,19 +462,35 @@ def test_request_with_safe_redirects_rejects_private_redirect_target(
 
     class RedirectResp:
         status_code = 302
-        headers = {"Location": "http://127.0.0.1/blocked.txt"}
+        headers = {"Location": "http://*********/blocked.txt"}
 
         def close(self) -> None:
             calls["closed"] += 1
 
-    def fake_get(url, stream, timeout, allow_redirects):
+    def fake_getaddrinfo(host, port, type=None):  # noqa: ANN001, ARG001
+        # First hop (example.com) resolves public; redirect target is IP-literal private.
+        if host == "example.com":
+            return [
+                (
+                    file_downloader_mod.socket.AF_INET,
+                    file_downloader_mod.socket.SOCK_STREAM,
+                    6,
+                    "",
+                    ("93.184.216.34", 0),
+                )
+            ]
+        raise file_downloader_mod.socket.gaierror(-2, f"mocked NXDOMAIN for {host!r}")
+
+    def fake_get(url, stream, timeout, allow_redirects, headers=None):
         calls["count"] += 1
-        assert url == "https://example.com/list.txt"
+        assert "93.184.216.34" in url  # pinned connect IP
+        assert headers and headers.get("Host") == "example.com"
         assert stream is True
         assert timeout == 20
         assert allow_redirects is False
         return RedirectResp()
 
+    monkeypatch.setattr(file_downloader_mod.socket, "getaddrinfo", fake_getaddrinfo)
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
 
     with pytest.raises(ValueError, match="private host"):
@@ -502,13 +528,25 @@ def test_request_with_safe_redirects_enforces_redirect_hop_limit(monkeypatch, tm
         def close(self) -> None:
             calls["closed"] += 1
 
-    def fake_get(url, stream, timeout, allow_redirects):
+    def fake_getaddrinfo(host, port, type=None):  # noqa: ANN001, ARG001
+        return [
+            (
+                file_downloader_mod.socket.AF_INET,
+                file_downloader_mod.socket.SOCK_STREAM,
+                6,
+                "",
+                ("93.184.216.34", 0),
+            )
+        ]
+
+    def fake_get(url, stream, timeout, allow_redirects, headers=None):
         calls["count"] += 1
         assert stream is True
         assert timeout == 20
         assert allow_redirects is False
         return RedirectResp()
 
+    monkeypatch.setattr(file_downloader_mod.socket, "getaddrinfo", fake_getaddrinfo)
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
 
     with pytest.raises(ValueError, match="exceeded max redirect hops"):
@@ -645,16 +683,18 @@ def test_needs_update_uses_last_modified_header(monkeypatch, tmp_path):
 
     calls = {}
 
-    def fake_head(url, timeout, allow_redirects=False):
-        calls["args"] = (url, timeout, allow_redirects)
+    def fake_head(url, timeout, allow_redirects=False, headers=None):
+        calls["args"] = (url, timeout, allow_redirects, headers)
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "head", fake_head)
 
     # Remote newer than local -> True
     assert dl._needs_update("https://example.com/a.txt", str(f)) is True
-    assert calls["args"][0] == "https://example.com/a.txt"
+    # Connect is IP-pinned; Host header carries the original name.
+    assert "*************" in calls["args"][0]
     assert calls["args"][2] is False
+    assert calls["args"][3] and calls["args"][3].get("Host") == "example.com"
 
     # Remote older than local -> False
     DummyResp.headers = {"Last-Modified": "Sun, 05 Feb 2000 01:23:45 GMT"}
@@ -685,7 +725,7 @@ def test_needs_update_false_on_bad_last_modified(monkeypatch, tmp_path):
         def close(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_head(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_head(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "head", fake_head)
@@ -710,7 +750,7 @@ def test_needs_update_false_on_request_exception(monkeypatch, tmp_path):
     f.write_text("# header\n")
     os.utime(f, (1_700_000_000, 1_700_000_000))
 
-    def fake_head(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_head(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         raise requests.RequestException("boom")
 
     monkeypatch.setattr(file_downloader_mod.requests, "head", fake_head)
@@ -742,7 +782,7 @@ def test_needs_update_true_when_no_last_modified(monkeypatch, tmp_path):
         def close(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_head(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_head(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "head", fake_head)
@@ -773,7 +813,7 @@ def test_needs_update_false_for_recent_file(monkeypatch, tmp_path):
 
     def fake_head(
         url, timeout, allow_redirects=False
-    ):  # pragma: no cover - should not be called
+    , headers=None):  # pragma: no cover - should not be called
         assert allow_redirects is False
         raise AssertionError("requests.head should not be called for fresh files")
 
@@ -808,7 +848,7 @@ def test_needs_update_uses_interval_days_for_min_age(monkeypatch, tmp_path):
 
     def fake_head(
         url, timeout, allow_redirects=False
-    ):  # pragma: no cover - should not be called
+    , headers=None):  # pragma: no cover - should not be called
         assert allow_redirects is False
         raise AssertionError(
             "requests.head should not be called when file is newer than interval_days"
@@ -942,8 +982,8 @@ def test_fetch_writes_header_and_body(monkeypatch, tmp_path):
         def close(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_get(u, timeout, stream, allow_redirects=False):
-        assert u == url
+    def fake_get(u, timeout, stream, allow_redirects=False, headers=None):
+        assert "*************" in u or u == url
         assert timeout == 20
         assert stream is True
         assert allow_redirects is False
@@ -1004,8 +1044,8 @@ def test_fetch_rejects_response_with_oversized_content_length(monkeypatch, tmp_p
         def close(self) -> None:
             calls["closed"] += 1
 
-    def fake_get(u, timeout, stream, allow_redirects=False):
-        assert u == url
+    def fake_get(u, timeout, stream, allow_redirects=False, headers=None):
+        assert "*************" in u or u == url
         assert timeout == 20
         assert stream is True
         assert allow_redirects is False
@@ -1062,8 +1102,8 @@ def test_fetch_rejects_stream_when_total_bytes_exceed_limit(monkeypatch, tmp_pat
         def close(self) -> None:
             calls["closed"] += 1
 
-    def fake_get(u, timeout, stream, allow_redirects=False):
-        assert u == url
+    def fake_get(u, timeout, stream, allow_redirects=False, headers=None):
+        assert "*************" in u or u == url
         assert timeout == 20
         assert stream is True
         assert allow_redirects is False
@@ -1201,7 +1241,7 @@ def test_maybe_run_respects_interval(monkeypatch, tmp_path):
         def raise_for_status(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_get(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_get(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
@@ -1254,7 +1294,7 @@ def test_maybe_run_force_ignores_interval(monkeypatch, tmp_path):
         def raise_for_status(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_get(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_get(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
@@ -1297,7 +1337,7 @@ def test_setup_calls_maybe_run_and_returns_none(monkeypatch, tmp_path):
         def raise_for_status(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_get(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_get(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
@@ -1486,7 +1526,7 @@ def test_setup_merges_url_files_and_logs_debug(monkeypatch, tmp_path, caplog):
         def raise_for_status(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_get(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_get(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
@@ -1540,7 +1580,7 @@ def test_setup_invalid_interval_configuration_disables_refresh(
         def raise_for_status(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_get(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_get(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
@@ -1582,7 +1622,7 @@ def test_setup_starts_background_thread_with_valid_interval(monkeypatch, tmp_pat
         def raise_for_status(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_get(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_get(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         return DummyResp()
 
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
@@ -1681,7 +1721,7 @@ def test_needs_update_ignores_stat_oserror_and_uses_remote(monkeypatch, tmp_path
         def close(self) -> None:  # pragma: no cover - trivial
             return None
 
-    def fake_head(url, timeout, allow_redirects=False):  # noqa: ARG001
+    def fake_head(url, timeout, allow_redirects=False, headers=None):  # noqa: ARG001
         assert allow_redirects is False
         return DummyResp()
 
@@ -1689,3 +1729,19 @@ def test_needs_update_ignores_stat_oserror_and_uses_remote(monkeypatch, tmp_path
     monkeypatch.setattr(file_downloader_mod.requests, "head", fake_head)
 
     assert dl._needs_update("https://example.com/a.txt", str(f)) is True
+
+def test_https_only_rejects_http_by_default(tmp_path):
+    """Brief: https_only defaults true and rejects plaintext list URLs.
+
+    Inputs:
+      - tmp_path: pytest temp dir.
+
+    Outputs:
+      - None; asserts ValueError for http:// when https_only is default.
+    """
+    import pytest
+    from foghorn.plugins.resolve.file_downloader import FileDownloader
+
+    dl = FileDownloader(download_path=str(tmp_path), urls=[], url_files=[])
+    with pytest.raises(ValueError, match="https_only"):
+        dl._validate_and_normalize_url("http://example.com/list.txt", source="urls")

@@ -1126,11 +1126,15 @@ def test_build_deny_decision_ip_mode_and_fallback(tmp_path):
     decision_mx = plugin._build_deny_decision("example.com", QTYPE.MX, wire_mx, ctx)
     assert decision_mx.action == "deny"
 
-    # When no IPs are configured, IP mode falls back to a simple deny.
+    # When no IPs are configured, IP mode defaults both families to sinkhole
+    # addresses (0.0.0.0 / ::) rather than falling back to a plain deny.
     plugin2 = RateLimit(db_path=str(db), deny_response="ip")
     plugin2.setup()
+    assert plugin2.deny_response_ip4 == "0.0.0.0"
+    assert plugin2.deny_response_ip6 == "::"
     decision_fallback = plugin2._build_deny_decision("example.com", QTYPE.A, wire_a, ctx)
-    assert decision_fallback.action == "deny"
+    assert decision_fallback.action == "override"
+    assert decision_fallback.response is not None
 
 
 def test_pre_resolve_respects_targets_and_missing_client_ip(tmp_path, monkeypatch):

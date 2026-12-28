@@ -154,6 +154,7 @@ class RateLimitConfig(BaseModel):
       - deny_response: Policy for limited queries ('nxdomain', 'refused', 'servfail',
         'noerror_empty'/'nodata', 'ip', or 'drop'). Defaults to 'nxdomain'.
       - deny_response_ip4 / deny_response_ip6: Optional IPs used when deny_response=='ip'.
+        Unset values default to 0.0.0.0 (v4) and :: (v6) in ip mode.
       - ttl: Optional TTL used when synthesizing IP responses.
       - stats_log_interval_seconds: Interval for periodic rate-limit summary logs
         (0 disables).
@@ -543,6 +544,12 @@ class RateLimit(BasePlugin):
         self.deny_response: str = deny_resp
         self.deny_response_ip4 = self.config.get("deny_response_ip4")
         self.deny_response_ip6 = self.config.get("deny_response_ip6")
+
+        # In ip mode, default both address families to sinkhole addresses so a
+        # deny always has usable rdata even when the operator omitted them.
+        if self.deny_response == "ip":
+            self.deny_response_ip4 = self.deny_response_ip4 or "0.0.0.0"
+            self.deny_response_ip6 = self.deny_response_ip6 or "::"
 
         # TTL for synthetic IP responses when deny_response == 'ip'
         self._ttl = as_int(self.config.get("ttl", 60))

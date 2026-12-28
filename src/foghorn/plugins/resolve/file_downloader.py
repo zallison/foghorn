@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlunparse
 
 import requests
 from pydantic import BaseModel, ConfigDict, Field
@@ -56,6 +56,7 @@ class FileDownloaderConfig(BaseModel):
         include a URL hash (default: False).
       - allow_private_hosts: When True, allow loopback/link-local/RFC1918 targets.
       - allowlist_hosts: Optional list of hostnames or domain suffixes to allow.
+      - https_only: When True (default), reject plaintext http:// list URLs.
       - head_check: When to issue upstream HEAD requests ('always', 'half_age',
         'stale', or 'never').
 
@@ -72,9 +73,10 @@ class FileDownloaderConfig(BaseModel):
     hash_filenames: bool = Field(default=False)
     allow_private_hosts: bool = Field(default=False)
     allowlist_hosts: list[str] | None = Field(default=None)
+    https_only: bool = Field(default=True)
     head_check: str = Field(default="stale")
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 class FileDownloader(BasePlugin):
@@ -170,6 +172,9 @@ class FileDownloader(BasePlugin):
         self._allow_private_hosts: bool = bool(
             self.config.get("allow_private_hosts", False)
         )
+        # Default fail-closed: plaintext http list URLs are rejected unless the
+        # operator explicitly sets https_only=false.
+        self._https_only: bool = bool(self.config.get("https_only", True))
         raw_allowlist = self.config.get("allowlist_hosts")
         self._allowlist_hosts: list[str] = [
             str(host).strip().lower()
@@ -177,6 +182,10 @@ class FileDownloader(BasePlugin):
             if str(host).strip()
         ]
         self._head_check: str = str(self.config.get("head_check", "stale")).lower()
+
+        # Unique http URLs already warned about; refresh cycles re-validate the
+        # same entries, so the warning is logged once per URL per instance.
+        self._plaintext_warned_urls: set[str] = set()
 
         # Public, string-only URL list preserved for backwards compatibility and
         # tests. Per-URL options are tracked separately in _url_options.
@@ -1233,6 +1242,8 @@ class FileDownloader(BasePlugin):
           - Rejects loopback/link-local/RFC1918 targets unless configured.
           - Resolves hostname targets and rejects those resolving to private
             addresses unless explicitly allowed.
+          - Warns once per unique http:// entry (deduped across refresh
+            cycles); https entries never warn.
         """
         candidate = str(url).strip()
         if not candidate:
@@ -1240,18 +1251,46 @@ class FileDownloader(BasePlugin):
         parsed = urlparse(candidate)
         if parsed.scheme not in ("http", "https"):
             raise ValueError(f"{source} entry has invalid scheme: {candidate}")
+        if self._https_only and parsed.scheme != "https":
+            raise ValueError(
+                f"{source} entry must use https:// when https_only=true: {candidate}"
+            )
         hostname = parsed.hostname
         if not hostname:
             raise ValueError(f"{source} entry missing hostname: {candidate}")
         host_lc = hostname.lower().rstrip(".")
         if self._allowlist_hosts and self._is_allowlisted_host(host_lc):
+            self._warn_plaintext_url(candidate, parsed.scheme, host_lc)
             return candidate
         if not self._allow_private_hosts and (
             self._is_private_host(host_lc)
             or self._host_resolves_to_private_address(host_lc)
         ):
             raise ValueError(f"{source} entry points to private host: {candidate}")
+        self._warn_plaintext_url(candidate, parsed.scheme, host_lc)
         return candidate
+
+    def _warn_plaintext_url(self, url: str, scheme: str, host: str) -> None:
+        """Brief: Warn once per unique URL when an accepted entry uses http.
+
+        Inputs:
+          - url (str): Accepted candidate URL; used only as the dedup key.
+          - scheme (str): Parsed URL scheme; only http warns.
+          - host (str): Lowercased hostname for the message. Query strings are
+            never logged because they may carry tokens.
+
+        Outputs:
+          - None; logs one WARNING per unique URL per plugin instance.
+        """
+
+        if scheme != "http" or url in self._plaintext_warned_urls:
+            return
+        self._plaintext_warned_urls.add(url)
+        logger.warning(
+            "FileDownloader URL http://%s uses plaintext http; configure an "
+            "https:// URL to encrypt downloads",
+            host,
+        )
 
     def _is_allowlisted_host(self, host: str) -> bool:
         """Brief: Check if host matches configured allowlist entries.
@@ -1296,6 +1335,93 @@ class FileDownloader(BasePlugin):
             or ip.is_multicast
             or ip.is_unspecified
         )
+
+    def _pin_url_to_validated_ip(
+        self, url: str, *, source: str
+    ) -> tuple[str, str | None]:
+        """Brief: Rewrite URL host to a resolve-time safe IP for connect pinning.
+
+        Inputs:
+          - url: Already-validated absolute URL.
+          - source: Label for error messages.
+
+        Outputs:
+          - (request_url, host_header): URL whose netloc uses a pinned IP and
+            the original hostname for the Host header (None when URL host is
+            already an IP literal).
+
+        Notes:
+          - Re-checks private-address policy at pin time to close DNS-rebinding
+            windows between validate and connect.
+        """
+
+        parsed = urlparse(url)
+        host = parsed.hostname
+        if not host:
+            raise ValueError(f"{source} entry missing hostname: {url}")
+        host_lc = host.lower().rstrip(".")
+
+        # Already an IP literal: nothing to pin.
+        try:
+            ipaddress.ip_address(host_lc)
+            return url, None
+        except ValueError:
+            pass
+
+        try:
+            addrinfo = socket.getaddrinfo(host_lc, None, type=socket.SOCK_STREAM)
+        except Exception as exc:
+            # Fail closed when DNS is unavailable after validation: without a pin
+            # we cannot prevent rebinding between check and connect.
+            raise ValueError(
+                f"{source} entry failed DNS resolve for pin (private host check): {host_lc}"
+            ) from exc
+
+        chosen_ip: str | None = None
+        saw_private = False
+        for _family, _socktype, _proto, _canonname, sockaddr in addrinfo:
+            try:
+                candidate = str(sockaddr[0]).split("%", 1)[0].strip().lower()
+            except Exception:
+                continue
+            if not self._allow_private_hosts and self._is_private_host(candidate):
+                saw_private = True
+                continue
+            chosen_ip = candidate
+            break
+
+        if chosen_ip is None:
+            if saw_private and not self._allow_private_hosts:
+                raise ValueError(f"{source} entry points to private host: {url}")
+            raise ValueError(
+                f"{source} entry has no usable non-private address to pin: {url}"
+            )
+
+        # Final private check after selection (defense in depth).
+        if not self._allow_private_hosts and self._is_private_host(chosen_ip):
+            raise ValueError(f"{source} pinned address is private: {chosen_ip}")
+
+        try:
+            ip_obj = ipaddress.ip_address(chosen_ip)
+            netloc_host = f"[{chosen_ip}]" if isinstance(ip_obj, ipaddress.IPv6Address) else chosen_ip
+        except ValueError:
+            netloc_host = chosen_ip
+
+        port = parsed.port
+        if port is not None:
+            netloc = f"{netloc_host}:{int(port)}"
+        else:
+            netloc = netloc_host
+
+        pinned = urlunparse(
+            (parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment)
+        )
+        # Host header must include port when non-default so virtual hosts match.
+        if port is not None:
+            host_header = f"{host_lc}:{int(port)}"
+        else:
+            host_header = host_lc
+        return pinned, host_header
 
     def _host_resolves_to_private_address(self, host: str) -> bool:
         """Brief: Return True when DNS resolution yields any private IP address.
@@ -1357,18 +1483,26 @@ class FileDownloader(BasePlugin):
         current_url = self._validate_and_normalize_url(url, source=source)
         redirect_hops = 0
         while True:
+            # Pin the validated resolve-time IP for the TCP connect so a
+            # DNS-rebinding TOCTOU cannot switch the peer after validation.
+            request_url, host_header = self._pin_url_to_validated_ip(
+                current_url, source=source
+            )
+            headers = {"Host": host_header} if host_header else None
             if method_norm == "GET":
                 response = requests.get(
-                    current_url,
+                    request_url,
                     stream=bool(stream),
                     timeout=int(timeout),
                     allow_redirects=False,
+                    headers=headers,
                 )
             else:
                 response = requests.head(
-                    current_url,
+                    request_url,
                     timeout=int(timeout),
                     allow_redirects=False,
+                    headers=headers,
                 )
 
             location = response.headers.get("Location")

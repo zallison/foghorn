@@ -46,7 +46,7 @@ class DnsRebindingConfig(BaseModel):
         default_factory=lambda: list(_DEFAULT_PRIVATE_CIDRS)
     )
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 @plugin_aliases("dns_rebinding", "no_rebinding", "rebinding")
@@ -209,9 +209,20 @@ class DnsRebinding(BasePlugin):
 
         Outputs:
           - bool indicating whether the address is in a configured private CIDR.
+
+        Notes:
+          - IPv4-mapped IPv6 (::ffff:x.x.x.x) is normalized to IPv4 before the
+            private-CIDR check so mapped private addresses cannot bypass.
         """
 
-        return any(ip_value in network for network in self._private_networks)
+        check_ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ip_value
+        try:
+            mapped = getattr(ip_value, "ipv4_mapped", None)
+            if mapped is not None:
+                check_ip = mapped
+        except Exception:
+            check_ip = ip_value
+        return any(check_ip in network for network in self._private_networks)
 
     def post_resolve(
         self, qname: str, qtype: int, response_wire: bytes, ctx: PluginContext

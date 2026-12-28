@@ -138,7 +138,7 @@ class DockerHostsConfig(BaseModel):
     expose_txt_in_additional: bool = Field(default=False)
     dns_name_label: str = Field(default="dns_name")
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
 
 @plugin_aliases("docker-hosts", "docker_hosts", "docker")

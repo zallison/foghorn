@@ -136,18 +136,57 @@ def test_pre_resolve_deny_response_ip_override(tmp_path):
         assert str(reply.rr[0].rdata) == "192.0.2.55"
 
 
-def test_pre_resolve_deny_response_ip_mismatched_family_denies(tmp_path):
-    """Brief: deny_response='ip' with a mismatched address family falls back to a plain deny.
+def test_pre_resolve_deny_response_ip_default_sinkhole(tmp_path):
+    """Brief: deny_response='ip' with no deny IPs defaults both families to sinkhole addresses.
+
+    Inputs:
+      - blocked_domains: ['blocked.com']
+      - deny_response: 'ip' (no deny_response_ip4 / deny_response_ip6 configured)
+
+    Outputs:
+      - None: Asserts A denies to 0.0.0.0 and AAAA to '::'.
+    """
+    db = tmp_path / "bl_ipmode_defaults.db"
+    p = Filter(
+        db_path=str(db),
+        blocked_domains=["blocked.com"],
+        default="allow",
+        deny_response="ip",
+    )
+    p.setup()
+    ctx = PluginContext(client_ip="1.2.3.4")
+    qa, wa = _mk_query("blocked.com", "A")
+    q6, w6 = _mk_query("blocked.com", "AAAA")
+
+    with closing(p.conn):
+        dec_a = p.pre_resolve("blocked.com", QTYPE.A, wa, ctx)
+        assert isinstance(dec_a, PluginDecision)
+        assert dec_a.action == "override"
+        assert str(DNSRecord.parse(dec_a.response).rr[0].rdata) == "0.0.0.0"
+
+        dec_6 = p.pre_resolve("blocked.com", QTYPE.AAAA, w6, ctx)
+        assert isinstance(dec_6, PluginDecision)
+        assert dec_6.action == "override"
+        assert str(DNSRecord.parse(dec_6.response).rr[0].rdata) == "::"
+
+
+def test_pre_resolve_deny_response_ip_partial_config_defaults(tmp_path):
+    """Brief: deny_response='ip' defaults only the family that was left unconfigured.
 
     Inputs:
       - blocked_domains: ['blocked.com']
       - deny_response: 'ip'
-      - deny_response_ip4: '192.0.2.55' (no deny_response_ip6 configured)
+      - First instance: deny_response_ip4 set, deny_response_ip6 omitted.
+      - Second instance: deny_response_ip6 set, deny_response_ip4 omitted.
 
     Outputs:
-      - None: Asserts an AAAA query denies without raising while packing rdata.
+      - None: Asserts explicit values are kept and the missing family uses the sinkhole default.
     """
-    db = tmp_path / "bl_ipmode_mismatch.db"
+    ctx = PluginContext(client_ip="1.2.3.4")
+    qa, wa = _mk_query("blocked.com", "A")
+    q6, w6 = _mk_query("blocked.com", "AAAA")
+
+    db = tmp_path / "bl_ipmode_partial_v4.db"
     p = Filter(
         db_path=str(db),
         blocked_domains=["blocked.com"],
@@ -156,42 +195,51 @@ def test_pre_resolve_deny_response_ip_mismatched_family_denies(tmp_path):
         deny_response_ip4="192.0.2.55",
     )
     p.setup()
-    ctx = PluginContext(client_ip="1.2.3.4")
-    q6, wire6 = _mk_query("blocked.com", "AAAA")
-
     with closing(p.conn):
-        dec6 = p.pre_resolve("blocked.com", QTYPE.AAAA, wire6, ctx)
-        assert isinstance(dec6, PluginDecision)
-        assert dec6.action == "deny"
+        dec_a = p.pre_resolve("blocked.com", QTYPE.A, wa, ctx)
+        assert dec_a.action == "override"
+        assert str(DNSRecord.parse(dec_a.response).rr[0].rdata) == "192.0.2.55"
+        dec_6 = p.pre_resolve("blocked.com", QTYPE.AAAA, w6, ctx)
+        assert dec_6.action == "override"
+        assert str(DNSRecord.parse(dec_6.response).rr[0].rdata) == "::"
 
-
-def test_pre_resolve_deny_response_ip_v6_only_mismatched_family_denies(tmp_path):
-    """Brief: deny_response='ip' with only an IPv6 deny address falls back to deny for A queries.
-
-    Inputs:
-      - blocked_domains: ['blocked.com']
-      - deny_response: 'ip'
-      - deny_response_ip6: '2001:db8::55' (no deny_response_ip4 configured)
-
-    Outputs:
-      - None: Asserts an A query denies without raising while packing rdata.
-    """
-    db = tmp_path / "bl_ipmode_mismatch_v6.db"
-    p = Filter(
-        db_path=str(db),
+    db6 = tmp_path / "bl_ipmode_partial_v6.db"
+    p6 = Filter(
+        db_path=str(db6),
         blocked_domains=["blocked.com"],
         default="allow",
         deny_response="ip",
         deny_response_ip6="2001:db8::55",
     )
-    p.setup()
-    ctx = PluginContext(client_ip="1.2.3.4")
-    q, wire = _mk_query("blocked.com", "A")
+    p6.setup()
+    with closing(p6.conn):
+        dec_a = p6.pre_resolve("blocked.com", QTYPE.A, wa, ctx)
+        assert dec_a.action == "override"
+        assert str(DNSRecord.parse(dec_a.response).rr[0].rdata) == "0.0.0.0"
+        dec_6 = p6.pre_resolve("blocked.com", QTYPE.AAAA, w6, ctx)
+        assert dec_6.action == "override"
+        assert str(DNSRecord.parse(dec_6.response).rr[0].rdata) == "2001:db8::55"
 
-    with closing(p.conn):
-        dec = p.pre_resolve("blocked.com", QTYPE.A, wire, ctx)
-        assert isinstance(dec, PluginDecision)
-        assert dec.action == "deny"
+
+def test_pre_resolve_deny_response_non_ip_mode_has_no_ip_defaults(tmp_path):
+    """Brief: non-ip deny_response modes leave deny_response_ip4/ip6 unset.
+
+    Inputs:
+      - deny_response: 'refused' (not 'ip')
+
+    Outputs:
+      - None: Asserts the sinkhole defaults are not applied outside ip mode.
+    """
+    db = tmp_path / "bl_ipmode_scope.db"
+    p = Filter(
+        db_path=str(db),
+        blocked_domains=["blocked.com"],
+        default="allow",
+        deny_response="refused",
+    )
+    p.setup()
+    assert p.deny_response_ip4 is None
+    assert p.deny_response_ip6 is None
 
 
 def test_pre_resolve_deny_response_drop(tmp_path):
