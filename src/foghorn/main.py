@@ -1052,6 +1052,24 @@ def main(argv: list[str] | None = None) -> int:
                 logger.debug("DoH TLS secrets materialization skipped", exc_info=True)
         doh_cert_file = doh_cfg.get("cert_file")
         doh_key_file = doh_cfg.get("key_file")
+        if doh_cert_file or doh_key_file:
+            try:
+                from foghorn.utils.pem_tls import normalize_tls_path_pair
+
+                doh_cert_file, doh_key_file = normalize_tls_path_pair(
+                    str(doh_cert_file) if doh_cert_file else None,
+                    str(doh_key_file) if doh_key_file else None,
+                    require_material=False,
+                    location="server.listen.doh",
+                )
+                if doh_cert_file:
+                    doh_cfg["cert_file"] = doh_cert_file
+                if doh_key_file:
+                    doh_cfg["key_file"] = doh_key_file
+            except ValueError as exc:
+                _record_listener_error("doh", str(exc))
+                logger.error("%s; refusing to start", exc)
+                return 1
         logger.info("Starting DoH listener on %s:%d", h, p)
 
         try:

@@ -696,12 +696,22 @@ class DockerHosts(DynamicHostsPlugin):
                 + ". Provide readable paths via endpoint tls_cert/tls_key/tls_ca."
             )
 
-        # Docker SDK requires both cert and key together when either is set.
-        if bool(tls_cert) ^ bool(tls_key):
-            raise DockerException(
-                "Docker TLS client auth requires both tls_cert and tls_key; "
-                f"got tls_cert={tls_cert!r} tls_key={tls_key!r}"
+        # Accept separate tls_cert/tls_key or one combined PEM (cert alone / key alone).
+        try:
+            from foghorn.utils.pem_tls import normalize_tls_path_pair
+
+            tls_cert, tls_key = normalize_tls_path_pair(
+                tls_cert,
+                tls_key,
+                require_material=bool(tls_cert or tls_key),
+                location="Docker TLS",
             )
+        except ValueError as exc:
+            raise DockerException(str(exc)) from None
+
+        # Stash completed paths (combined PEMs set both to the same path).
+        endpoint["tls_cert"] = tls_cert
+        endpoint["tls_key"] = tls_key
 
         client_cert = None
         if tls_cert and tls_key:
@@ -798,7 +808,9 @@ class DockerHosts(DynamicHostsPlugin):
                     ctx.check_hostname = False
                     ctx.verify_mode = ssl.CERT_NONE
                 if client_cert is not None:
-                    ctx.load_cert_chain(client_cert[0], client_cert[1])
+                    from foghorn.utils.pem_tls import load_cert_chain_paths
+
+                    load_cert_chain_paths(ctx, client_cert[0], client_cert[1])
                 pool_kwargs["ssl_context"] = ctx
                 return super().init_poolmanager(
                     connections, maxsize, block=block, **pool_kwargs

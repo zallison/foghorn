@@ -3645,14 +3645,15 @@ def test_start_webserver_warns_for_public_plaintext_admin_bind(monkeypatch, capl
     assert any("bound to 0.0.0.0 over plaintext HTTP" in rec.getMessage() for rec in caplog.records)
 
 
-def test_resolve_admin_tls_files_requires_both_or_neither() -> None:
-    """Brief: server.http TLS accepts both cert/key or neither.
+def test_resolve_admin_tls_files_allows_combined_or_separate() -> None:
+    """Brief: server.http TLS accepts separate cert/key, combined cert-only, or neither.
 
     Inputs:
       - Partial and complete TLS path mappings.
 
     Outputs:
-      - ValueError for half-configured TLS; normalized paths otherwise.
+      - cert-only and key-only left for ensure_admin_tls_files to validate;
+        separate pairs returned as-is.
     """
 
     from foghorn.servers.webserver import tls_certs
@@ -3662,11 +3663,8 @@ def test_resolve_admin_tls_files_requires_both_or_neither() -> None:
         "a.pem",
         "a.key",
     )
-    try:
-        tls_certs.resolve_admin_tls_files({"cert_file": "a.pem"})
-        raise AssertionError("expected ValueError")
-    except ValueError as exc:
-        assert "both cert_file and key_file" in str(exc)
+    assert tls_certs.resolve_admin_tls_files({"cert_file": "a.pem"}) == ("a.pem", None)
+    assert tls_certs.resolve_admin_tls_files({"key_file": "a.key"}) == (None, "a.key")
 
 
 def test_start_webserver_passes_tls_files_to_uvicorn(monkeypatch, tmp_path) -> None:
@@ -3745,10 +3743,10 @@ def test_start_webserver_passes_tls_files_to_uvicorn(monkeypatch, tmp_path) -> N
 
 
 def test_start_webserver_rejects_partial_tls_config(caplog) -> None:
-    """Brief: start_webserver returns None when only one TLS path is set.
+    """Brief: start_webserver returns None when cert_file is missing on disk.
 
     Inputs:
-      - Config with cert_file but no key_file.
+      - Config with cert_file but no key_file and a missing path.
 
     Outputs:
       - None handle and an error log about invalid TLS configuration.
@@ -3758,7 +3756,7 @@ def test_start_webserver_rejects_partial_tls_config(caplog) -> None:
         "server": {
             "http": {
                 "enabled": True,
-                "host": "127.0.0.1",
+                "host": "*********",
                 "port": 0,
                 "cert_file": "./missing.pem",
             }
@@ -3769,8 +3767,7 @@ def test_start_webserver_rejects_partial_tls_config(caplog) -> None:
     assert handle is None
     msgs = [rec.getMessage() for rec in caplog.records]
     assert any("TLS certificate/key not found" in m for m in msgs)
-    assert any("cert_file" in m and "key_file" in m for m in msgs)
-    assert any("both cert_file and key_file" in m for m in msgs)
+    assert any("cert_file" in m for m in msgs)
 
 
 def test_start_webserver_no_plaintext_warning_when_tls_enabled(

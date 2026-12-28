@@ -4,7 +4,14 @@ All notable changes to this project will be documented in this file.
 
 
 ## [Unreleased]
+
 ### Added
+- TLS listeners and Docker client TLS accept either separate `cert_file`/`key_file`
+  (or `tls_cert`/`tls_key`) **or** one combined PEM containing both a
+  `CERTIFICATE` and `PRIVATE KEY` block. Shared helpers live in
+  `foghorn.utils.pem_tls` (split/combine/normalize/`load_cert_chain_paths`).
+  Secrets `materialize_tls_paths` completes pairs from a single combined path;
+  `resolve_tls_material` can extract cert vs key blocks from a combined blob.
 - Admin `GET /api/v1/plugins/available` (FastAPI and threaded): discovery-backed list of addable plugin types with `type`, `name`, `module`, `description`, `aliases`, and `has_config_model` (no hardcoded menu).
 - `scripts/migrate_dnssec_key_files.py`: idempotent in-place rename of legacy `K<apex>.{ksk,zsk}.key` (and companion meta) files to `domainkey_<apex>.…` (`--dry-run` supported).
 - Shared `foghorn.plugins.sql_reconnect` helpers for MySQL/MariaDB and PostgreSQL connection-loss detection and bounded reconnect/retry (rate-limited outage warnings); SQLite backends gain bounded lock-contention retries (no reconnect). Wired through cache TTL, query-log, and stats SQL stores so transient DB outages no longer drop writes permanently.

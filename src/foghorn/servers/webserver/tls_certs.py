@@ -371,18 +371,27 @@ def format_missing_tls_files_message(
     key_path = str(key_file).strip() if key_file else ""
     cert_exists = bool(cert_path and os.path.isfile(cert_path))
     key_exists = bool(key_path and os.path.isfile(key_path))
+    combined = bool(
+        cert_path and (not key_path or key_path == cert_path) and cert_exists
+    )
     parts = [
         f"{location} TLS certificate/key not found",
         f"cert_file={cert_path or '<unset>'} (exists={cert_exists})",
         f"key_file={key_path or '<unset>'} (exists={key_exists})",
     ]
+    if combined:
+        parts.append(
+            "combined PEM mode: cert_file must contain both CERTIFICATE and "
+            "PRIVATE KEY blocks (or set key_file separately)"
+        )
     if detail:
         text = str(detail).strip()
         if text:
             parts.append(f"detail={text}")
     parts.append(
         f"Fix the paths, create the files, or set {location}.generate=maybe|yes "
-        "(requires openssl)."
+        "(requires openssl). Separate cert_file+key_file or one combined PEM "
+        "are both accepted."
     )
     return "; ".join(parts)
 
@@ -420,22 +429,28 @@ def resolve_admin_tls_files(
       - location: Config path label used in error messages.
 
     Outputs:
-      - tuple[str | None, str | None]: (cert_file, key_file). Either both set
-        or both None. Raises ValueError when only one side is configured.
+      - tuple[str | None, str | None]: (cert_file, key_file).
+        * both None when unset
+        * both set for separate PEMs
+        * cert_file set and key_file None when only cert_file is configured
+          (combined PEM; ensure_admin_tls_files completes the pair on disk)
+
+    Raises:
+      - ValueError: when key_file is set without cert_file and the path is not
+        a readable combined PEM (delegated to normalize when the file exists).
+
+    Notes:
+      - Path existence and combined-PEM detection happen in
+        ensure_admin_tls_files after path resolution. This step only normalizes
+        configured string values.
     """
 
     cert_file = _normalize_optional_path(web_cfg.get("cert_file"))
     key_file = _normalize_optional_path(web_cfg.get("key_file"))
-    if bool(cert_file) ^ bool(key_file):
-        # Same operator-facing format as missing-on-disk failures.
-        raise ValueError(
-            format_missing_tls_files_message(
-                location=location,
-                cert_file=cert_file,
-                key_file=key_file,
-                detail="TLS requires both cert_file and key_file (or neither)",
-            )
-        )
+    if key_file and not cert_file:
+        # key_file alone is only valid once the path is resolved and inspected
+        # as a combined PEM; keep both for ensure_admin_tls_files.
+        return None, key_file
     return cert_file, key_file
 
 
@@ -660,7 +675,9 @@ def ensure_admin_tls_files(
       - tuple[str | None, str | None]: Effective (cert_file, key_file).
 
     Behaviour:
-      - generate=no (default): never create files; both paths or neither.
+      - generate=no (default): never create files. Accepts separate
+        cert_file+key_file or a single combined PEM via cert_file (or a
+        combined key_file alone).
       - generate=maybe|yes: if openssl is available and cert/key files are
         missing, create a self-signed pair. If paths are unset, defaults under
         <config_dir>/keys or ./keys are used.
@@ -710,6 +727,33 @@ def ensure_admin_tls_files(
         config_path=config_path,
     )
 
+    from foghorn.utils.pem_tls import normalize_tls_path_pair
+
+    def _complete_pair(
+        cert: str | None, key: str | None, *, require: bool
+    ) -> tuple[str | None, str | None]:
+        """Brief: Complete combined PEM pairs and optionally require on-disk material."""
+
+        try:
+            completed = normalize_tls_path_pair(
+                cert, key, require_material=require, location=location
+            )
+        except ValueError as exc:
+            raise ValueError(
+                format_missing_tls_files_message(
+                    location=location,
+                    cert_file=cert,
+                    key_file=key,
+                    detail=str(exc),
+                )
+            ) from None
+        c, k = completed
+        if c is not None:
+            web_cfg["cert_file"] = c
+        if k is not None:
+            web_cfg["key_file"] = k
+        return c, k
+
     if policy == "no":
         if cert_file is None and key_file is None:
             warn_if_default_admin_tls_unused(
@@ -718,19 +762,7 @@ def ensure_admin_tls_files(
             )
             return cert_file, key_file
 
-        assert cert_file is not None and key_file is not None
-        cert_exists = os.path.isfile(cert_file)
-        key_exists = os.path.isfile(key_file)
-        if cert_exists and key_exists:
-            return cert_file, key_file
-        raise ValueError(
-            format_missing_tls_files_message(
-                location=location,
-                cert_file=cert_file,
-                key_file=key_file,
-                detail=("generate=no and TLS files are missing or incomplete on disk"),
-            )
-        )
+        return _complete_pair(cert_file, key_file, require=True)
 
     # Fill default paths when auto-generation is requested and none configured.
     if cert_file is None and key_file is None:
@@ -739,6 +771,45 @@ def ensure_admin_tls_files(
         web_cfg["cert_file"] = cert_file
         web_cfg["key_file"] = key_file
 
+    # Combined PEM already on disk (cert-only or key-only config) — use it.
+    try:
+        completed = normalize_tls_path_pair(
+            cert_file, key_file, require_material=False, location=location
+        )
+    except ValueError as exc:
+        raise ValueError(
+            format_missing_tls_files_message(
+                location=location,
+                cert_file=cert_file,
+                key_file=key_file,
+                detail=str(exc),
+            )
+        ) from None
+    cert_file, key_file = completed
+    if cert_file is not None:
+        web_cfg["cert_file"] = cert_file
+    if key_file is not None:
+        web_cfg["key_file"] = key_file
+
+    if cert_file and key_file and os.path.isfile(cert_file) and os.path.isfile(key_file):
+        return cert_file, key_file
+
+    # Generation always writes separate cert+key files. If only one path was
+    # configured (combined mode) but the file is missing, expand to defaults.
+    if cert_file is not None and key_file is None:
+        # Missing combined file: derive a sibling key path for generation.
+        cert_path = Path(cert_file)
+        key_file = str(cert_path.with_suffix(".key"))
+        web_cfg["key_file"] = key_file
+        enforce_admin_tls_path_allowlist(cert_file, key_file, config_path=config_path)
+    elif key_file is not None and cert_file is None:
+        key_path = Path(key_file)
+        cert_file = str(key_path.with_suffix(".pem"))
+        if cert_file == key_file:
+            cert_file = str(key_path.with_name(key_path.stem + ".cert.pem"))
+        web_cfg["cert_file"] = cert_file
+        enforce_admin_tls_path_allowlist(cert_file, key_file, config_path=config_path)
+
     assert cert_file is not None and key_file is not None
     cert_exists = os.path.isfile(cert_file)
     key_exists = os.path.isfile(key_file)
@@ -746,7 +817,7 @@ def ensure_admin_tls_files(
         return cert_file, key_file
 
     # One present, one missing: do not half-overwrite; require operator fix
-    # unless both missing.
+    # unless both missing. Combined same-path is already handled above.
     if cert_exists ^ key_exists:
         raise ValueError(
             format_missing_tls_files_message(
@@ -755,7 +826,8 @@ def ensure_admin_tls_files(
                 key_file=key_file,
                 detail=(
                     "TLS pair is incomplete (one file exists, the other is missing); "
-                    "provide both files or remove both and set generate=maybe"
+                    "provide both files, one combined PEM, or remove both and set "
+                    "generate=maybe"
                 ),
             )
         )
