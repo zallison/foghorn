@@ -291,7 +291,13 @@ def update_from_dnskey_rrset(
                     changed = True
 
             elif status == "pending_remove":
-                if tag not in live_by_tag and now - first_seen >= hold_remove:
+                if tag in live_by_tag:
+                    # Key reappeared during hold-down: restore trusted and
+                    # refresh continuity timestamps (RFC 5011).
+                    entry["status"] = "trusted"
+                    entry["last_seen"] = now.isoformat()
+                    changed = True
+                elif now - first_seen >= hold_remove:
                     entries.remove(entry)
                     changed = True
         except Exception:

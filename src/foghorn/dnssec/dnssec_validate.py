@@ -356,6 +356,11 @@ def apply_dnssec_validation_runtime(
     configure_trust_anchors_from_dnssec_cfg(dnssec_cfg, enforce_data_root=enforce_data_root)
     mode = str(dnssec_mode or "ignore").lower()
     validation = str(dnssec_validation or "upstream_ad").lower()
+    if mode == "validate" and validation == "upstream_ad":
+        logger.warning(
+            "dnssec.validation=upstream_ad trusts the upstream AD bit and cannot "
+            "distinguish bogus from unsigned; prefer validation=local or local_extended"
+        )
     if mode == "validate" and validation in {"local", "local_extended"}:
         if str(resolver_mode or "").lower() == "forward":
             hosts = [str(h) for h in (upstream_hosts or []) if str(h).strip()]
@@ -724,9 +729,19 @@ def _ds_matches_dnskey(
       - bool.
     """
 
+    # SHA-1 DS digests are legacy; only match modern digests by default.
+    digest_algs: list[dns.dnssec.DSDigest | str] = [dns.dnssec.DSDigest.SHA256]
+    try:
+        sha384 = getattr(dns.dnssec.DSDigest, "SHA384", None)
+        if sha384 is not None:
+            digest_algs.append(sha384)
+    except Exception:
+        logger.debug("DS digest alg probe failed; using SHA256 only", exc_info=True)
+        digest_algs = [dns.dnssec.DSDigest.SHA256]
+
     for dnskey in child_dnskey:
         try:
-            for algorithm in (dns.dnssec.DSDigest.SHA256, dns.dnssec.DSDigest.SHA1):
+            for algorithm in digest_algs:
                 computed = dns.dnssec.make_ds(child, dnskey, algorithm)
                 if any(
                     x.digest == computed.digest and x.key_tag == computed.key_tag for x in ds_rrset
@@ -1630,8 +1645,10 @@ def _nsec3_proves_nxdomain(
             return False
         origin, algorithm, iterations, salt = params
 
-        digest = dns.dnssec.nsec3_hash(qname, salt, iterations, algorithm)
-        hash_label = base64.b32encode(digest).decode("ascii").strip("=").lower()  # type: ignore[arg-type]
+        # dnspython nsec3_hash already returns a base32hex label string.
+        hash_label = str(
+            dns.dnssec.nsec3_hash(qname, salt, iterations, algorithm)
+        ).strip("=").lower()
         hashed_qname = dns.name.from_text(f"{hash_label}.{origin}")
 
         nsec_map: dict[dns.name.Name, dns.name.Name] = {}
@@ -1672,8 +1689,10 @@ def _nsec3_proves_nodata(
             return False
         origin, algorithm, iterations, salt = params
 
-        digest = dns.dnssec.nsec3_hash(qname, salt, iterations, algorithm)
-        hash_label = base64.b32encode(digest).decode("ascii").strip("=").lower()  # type: ignore[arg-type]
+        # dnspython nsec3_hash already returns a base32hex label string.
+        hash_label = str(
+            dns.dnssec.nsec3_hash(qname, salt, iterations, algorithm)
+        ).strip("=").lower()
         hashed_qname = dns.name.from_text(f"{hash_label}.{origin}")
 
         for rrset in nsec3_rrsets:

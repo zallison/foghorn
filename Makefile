@@ -162,14 +162,22 @@ dnssec-sign-zone: $(VENV)/bin/foghorn
 	fi
 	ALGO=$${ALGO:-ECDSAP256SHA256}; \
 	VALIDITY_DAYS=$${VALIDITY_DAYS:-30}; \
-	KEYS_ARG=""; if [ -n "$$KEYS_DIR" ]; then KEYS_ARG="--keys-dir $$KEYS_DIR"; fi; \
-	${VENV}/bin/python scripts/generate_zone_dnssec.py \
-	  --zone "$$ZONE" \
-	  --input "$$INPUT" \
-	  --output "$$OUTPUT" \
-	  $$KEYS_ARG \
-	  --algorithm "$$ALGO" \
-	  --validity-days "$$VALIDITY_DAYS"
+	if [ -n "$$KEYS_DIR" ]; then \
+	  ${VENV}/bin/python scripts/generate_zone_dnssec.py \
+	    --zone "$$ZONE" \
+	    --input "$$INPUT" \
+	    --output "$$OUTPUT" \
+	    --keys-dir "$$KEYS_DIR" \
+	    --algorithm "$$ALGO" \
+	    --validity-days "$$VALIDITY_DAYS"; \
+	else \
+	  ${VENV}/bin/python scripts/generate_zone_dnssec.py \
+	    --zone "$$ZONE" \
+	    --input "$$INPUT" \
+	    --output "$$OUTPUT" \
+	    --algorithm "$$ALGO" \
+	    --validity-days "$$VALIDITY_DAYS"; \
+	fi
 
 ## :DNS:Update:
 ##################
