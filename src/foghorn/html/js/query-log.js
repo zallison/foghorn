@@ -602,37 +602,14 @@
 
   // ---------- formatting ----------
 
-  // Normalize a query-log source label and, when source is upstream, attach
-  // upstream id/url context from the result payload.
+  // Normalize a query-log source label. Upstream rows stay plain "upstream":
+  // the upstream identity is already recorded on the row itself
+  // (upstream_id column, upstream/upstream_url in result), shown in the
+  // table's Upstream column.
   function normalizeQueryLogSourceDisplay(sourceRaw) {
     const sourceText = String(sourceRaw || "").trim().toLowerCase();
     if (!sourceText) return "";
     return sourceText;
-  }
-
-  function normalizeQueryLogSourceDisplayWithUpstream(sourceRaw, result, upstreamValue) {
-    const sourceText = normalizeQueryLogSourceDisplay(sourceRaw);
-    if (sourceText === 'upstream') {
-      const resultObj = result && typeof result === "object" ? result : {};
-      const upstreamBits = [];
-      let upstreamId =
-        resultObj.upstream != null && String(resultObj.upstream).trim()
-          ? String(resultObj.upstream).trim()
-          : resultObj.upstream_id != null && String(resultObj.upstream_id).trim()
-            ? String(resultObj.upstream_id).trim()
-            : upstreamValue != null && String(upstreamValue).trim()
-              ? String(upstreamValue).trim()
-              : "";
-      if (upstreamId) upstreamBits.push(upstreamId);
-      const upstreamUrl =
-        resultObj.upstream_url != null && String(resultObj.upstream_url).trim()
-          ? String(resultObj.upstream_url).trim()
-          : "";
-      if (upstreamUrl && upstreamUrl !== upstreamId) upstreamBits.push(upstreamUrl);
-      if (!upstreamBits.length) return "upstream";
-      return "upstream (" + upstreamBits.join(' | ') + ")";
-    }
-    return sourceText || String(sourceRaw || "");
   }
 
   function ttlOf(r) {
@@ -854,13 +831,9 @@
       key: "source",
       label: "Source",
       render: function (r) {
-        const sourceRaw = r.source;
-        const result = r.result;
-        const upstreamValue = r.upstream_id;
-        const display = normalizeQueryLogSourceDisplayWithUpstream(sourceRaw, result, upstreamValue);
+        const display = normalizeQueryLogSourceDisplay(r.source);
         if (!display) return '<span class="muted">—</span>';
-        const filterVal = normalizeQueryLogSourceDisplay(sourceRaw) || sourceRaw;
-        return cellFilter("source", filterVal, FH.esc(display));
+        return cellFilter("source", display, FH.esc(display));
       },
     },
     {

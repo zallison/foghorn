@@ -27,7 +27,7 @@ Run locally before opening a PR:
 Conventions used throughout the codebase:
 - Naming: `snake_case` for functions/vars, `CamelCase` for classes.
 - Plugins: avoid a `Plugin` suffix in class names (prefer `UpstreamRouter`, `MdnsBridge`, etc.).
-- Terminology: prefer `allowlist` / `blacklist` (avoid `whitelist` / `blocklist`).
+- Terminology: prefer `allowlist` / `blocklist` (avoid `whitelist` / `blacklist`).
 - Prefer specific exceptions; log via stdlib `logging`.
 
 ## Tests

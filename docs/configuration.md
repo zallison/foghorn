@@ -600,7 +600,7 @@ under `./keys` (full details in [OpenSSL make targets](open-ssl-make-easy.md)):
 - `make ssl-cert CNAME=myserver` — server key/cert signed by the local CA. Add names
   via `SAN_EXTRA="name1 name2 IP:1.2.3.4"` (bare names become DNS entries, `IP:`
   prefixes an address); they land in the certificate's subjectAltName.
-- `make ssl-server-pem CNAME=myserver` — combined `foghorn_${CNAME}.pem` (cert + key).
+- `make ssl-cert-pem CNAME=myserver` — combined `foghorn_${CNAME}.pem` (cert + key), plus separate `*.cert.pem` / `*.key.pem` files.
 
 Use `ca.pem` when Foghorn is a TLS **client** that must trust an internal CA; use
 `server.pem` when Foghorn acts as a TLS **server** and needs cert + key in one file.

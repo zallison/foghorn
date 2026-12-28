@@ -440,8 +440,6 @@ The `Makefile` in the project root provides shortcuts for common tasks. Importan
   - Create a virtual environment in `./venv` and install the package.
 - `make env-dev`
   - As above, but install in editable mode with development extras (`.[dev]`).
-- `make build`
-  - Ensure `venv` exists and the `foghorn` entrypoint is installed.
 - `make run`
   - Activate the venv, create `var/` if needed, and run `foghorn --config config/config.yaml`.
 - `make schema`

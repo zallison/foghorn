@@ -75,6 +75,40 @@ secrets:
 Inline material uses a separate backend (`module: inline`); the `file` backend
 rejects in-config PEMs/tokens/secrets and only accepts path material.
 
+### Transport security
+
+Every backend is classified by its transport:
+
+- `local` — `file`, `inline`, `catalog`: no network transport; never checked.
+- `encrypted` — TLS requested (mysql `tls` block, keycloak `https://` url).
+- `plaintext` — unencrypted network transport. Custom dotted-path backends
+  default to this classification (fail closed); a broken classifier also
+  counts as plaintext.
+
+A `plaintext` backend aborts startup with a clear error naming the backend,
+its module, and the fix, unless top-level `secrets.allow_insecure: true` is
+set — then it loads with a warning. The check ignores `abort_on_failure` (it
+is a config-policy rejection, not a connectivity failure) and runs before the
+backend connects, so no plaintext connection is ever made.
+
+```yaml
+secrets:
+  allow_insecure: true   # allow plaintext secrets backends (logs a warning)
+  backends:
+    - id: tsig-db
+      module: mysql
+      config:
+        host: db.example
+        user: foghorn
+        password: ${DB_PASSWORD}
+        # MySQL always requires a tls block; allow_insecure opts into plaintext.
+        tls: { allow_insecure: true }
+```
+
+To make a backend encrypted instead: give the mysql backend a real `tls` block
+(`ca_file`, `cert_file`, `key_file`, `verify`) without `allow_insecure`, or
+point keycloak at an `https://` url.
+
 ## References
 
 Consumers **must** name both:
@@ -301,6 +335,12 @@ Aliases: `mysql`, `mariadb`, `mysql_secrets`, `mariadb_secrets`.
   - default database name: `foghorn_secrets`
 - `table` (default `secrets`; `namespace` is accepted as an alias for `table`)
 - `driver` / `driver_fallback` (same as cache MySQL backend)
+- `tls` (required): nested TLS block (`ca_file`, `cert_file`, `key_file`,
+  `verify`, `verify_identity`, `allow_insecure`) mapped to driver `ssl_*`
+  connect kwargs; explicit tls fields take precedence over `connect_kwargs`.
+  Missing `tls` fails closed. `tls.allow_insecure: true` with no CA/cert
+  material is plaintext (also needs top-level `secrets.allow_insecure`); a
+  block with CA/cert material classifies as encrypted (see Transport security)
 - Stores TLS/TSIG/token/DNSSEC rows; supports `put()`
 - The row-type column is `type`. Tables that still have a legacy `kind`
   column (without `type`) are refused at startup; rename the column to
@@ -317,7 +357,10 @@ Keycloak entity (a user or a client).
 
 Config knobs:
 
-- `url` (required): Keycloak base URL, e.g. `https://keycloak.example.org`
+- `url` (required): Keycloak base URL, e.g. `https://keycloak.example.org`.
+  An `https://` url classifies the backend as encrypted; `http://` (or a
+  missing url) is plaintext and refused at startup unless
+  `secrets.allow_insecure` is set (see Transport security above)
 - `realm` (required): realm name
 - `entity` (required): the entity holding the secret attributes — a username
   or user id when `source: user`, a clientId when `source: client`

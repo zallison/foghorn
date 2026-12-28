@@ -5,7 +5,7 @@ This project includes a small set of `make` targets that hide most of the OpenSS
 The **fastest way** to get a working server certificate (and the CA certificate to trust it) is:
 
 ```bash
-make ssl-server-pem CNAME=server
+make ssl-ca-pem ssl-cert-pem CNAME=server
 ```
 
 This single command:
@@ -176,33 +176,6 @@ Concretely, the steps are:
 
 ---
 
-## ssl-server-pem (convenience wrapper)
-
-**Target:** `ssl-server-pem`
-
-**What it is intended to do:**
-- This is a convenience target that should run the full chain needed for a working server setup:
-  1. Ensure the key directory exists.
-  2. Create or reuse the CA key and certificate.
-  3. Generate a server key and CSR for the given `CNAME`.
-  4. Sign the server certificate with the CA.
-  5. Produce both the CA PEM and the server PEM.
-
-**How to use it:**
-
-```bash
-make ssl-server-pem CNAME=server
-```
-
-This is the **recommended fast path**:
-- After it completes, you should have:
-  - `${KEYDIR}/foghorn_ca.pem` — import this as a trusted CA in your client or system.
-  - `${KEYDIR}/foghorn_server.pem` — use this as the server’s TLS certificate/key bundle.
-
-Change `CNAME=server` to any hostname you want to embed in the certificate, e.g. `CNAME=myservice.local`.
-
----
-
 ## ssl-clean-keys
 
 **Target:** `ssl-clean-keys`
@@ -226,7 +199,7 @@ Change `CNAME=server` to any hostname you want to embed in the certificate, e.g.
 ### 1. Quick start (recommended)
 
 ```bash
-make ssl-server-pem CNAME=server
+make ssl-ca-pem ssl-cert-pem CNAME=server
 ```
 
 After running this:

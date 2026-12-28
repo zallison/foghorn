@@ -127,8 +127,6 @@ Queries flow through a pipeline of plugins. A plugin can appear multiple times w
 different configurations; plugins run in priority order and the first to produce a
 final answer short-circuits the pipeline.
 
-![Query pipeline](assets/query.png)
-
 ```text
 client --> UDP/TCP/DoT/DoH listener
 	  --> DNS cache (optional)
