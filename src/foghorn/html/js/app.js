@@ -5,6 +5,12 @@
   "use strict";
   const FH = (window.FH = window.FH || {});
 
+  // Theme: the UI ships dark-first. ?theme=light|dark deep-links the choice
+  // (the README screenshots use it); tokens.css carries the light ramp under
+  // [data-theme="light"]. Absent or unknown values keep the dark default.
+  const themeParam = /[?&]theme=(light|dark)/i.exec(window.location.search || "");
+  if (themeParam) document.documentElement.setAttribute("data-theme", themeParam[1].toLowerCase());
+
   // Live metadata defaults; the version is refreshed from GET /api/v1/about
   // (see loadAbout below). There is no bundled mock data anywhere.
   FH.meta = {

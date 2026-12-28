@@ -1,6 +1,7 @@
 /* tokens.css — Linear design system (id: linear-app).
    Every colour, space and type value in styles.css must come from here. */
 :root {
+  color-scheme: dark;
   --bg: #08090a;
   --surface: #191a1b;
   --surface-warm: var(--surface);
@@ -58,4 +59,32 @@
   --container-gutter-desktop: 24px;
   --container-gutter-tablet: 16px;
   --container-gutter-phone: 12px;
+}
+
+/* Light theme — opt-in via <html data-theme="light"> (app.js maps the
+   ?theme=light|dark query param; the UI ships dark-first). The neutral ramp
+   inverts; accent and semantic hues carry over, darkened where small text
+   needs 4.5:1 on light surfaces (badge/meter tones are text-coloured). */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef0f3;
+  --surface: #ffffff;
+  --surface-warm: var(--surface);
+  --fg: #14161a;
+  --fg-2: #3c424a;
+  --muted: #565e68;
+  --meta: #616873;
+  --border: rgba(18, 21, 26, 0.14);
+  --border-soft: rgba(18, 21, 26, 0.08);
+  --accent: #5e6ad2;
+  --accent-on: #ffffff;
+  --accent-hover: #4c59c9;
+  --accent-active: #414cb8;
+  --success: #1a7f37;
+  --warn: #9a6700;
+  --danger: #dc2626;
+  --info: #2563eb;
+  --elev-raised: rgba(18, 21, 26, 0.1) 0px 2px 4px, 0 0 0 1px rgba(18, 21, 26, 0.06);
+  --focus-ring: 0 0 0 2px color-mix(in oklab, var(--accent), transparent 30%),
+    0 4px 12px rgba(18, 21, 26, 0.12);
 }
