@@ -195,9 +195,12 @@ def main(argv: list[str] | None = None) -> int:
     stats_persistence_store: BaseStatsStore | None
 
     # web_handle is the admin HTTP/web UI handle returned by start_webserver().
+    # doh_handle is the optional DoH server handle (stoppable).
     # It is allowed to be None when the webserver is disabled but is treated as
     # fatal when http.enabled is true.
     web_handle = None
+    doh_handle = None
+    listener_handles: list[object] = []
 
     # Shared in-memory log buffer passed into the FastAPI admin app.
     web_log_buffer: RingBuffer | None = None
@@ -573,7 +576,9 @@ def main(argv: list[str] | None = None) -> int:
         # For termination-style signals, arm a hard-kill timer so that a stuck
         # shutdown cannot leave the process running indefinitely. The timer is
         # cancelled implicitly when shutdown_complete is set before it fires.
-        if reason in {"SIGTERM", "SIGINT"} and hard_kill_timer is None:
+        # Arm hard-kill for all termination-style signals including SIGHUP so a
+        # stuck shutdown cannot leave the process hanging after a clean-exit request.
+        if reason in {"SIGTERM", "SIGINT", "SIGHUP"} and hard_kill_timer is None:
 
             def _force_exit() -> None:
                 # If shutdown has completed in the meantime, do nothing.
@@ -819,7 +824,7 @@ def main(argv: list[str] | None = None) -> int:
         name: str,
         *,
         listener_key: str,
-    ) -> threading.Thread:
+    ) -> object:
         """Brief: Thin wrapper around shared asyncio listener starter.
 
         Inputs:
@@ -828,7 +833,7 @@ def main(argv: list[str] | None = None) -> int:
           - listener_key: Runtime-state listener key.
 
         Outputs:
-          - threading.Thread: Started listener thread.
+          - AsyncioListenerHandle: Stoppable listener handle.
         """
 
         return _start_asyncio_server(
@@ -841,6 +846,7 @@ def main(argv: list[str] | None = None) -> int:
             threading_module=threading,
             dot_cfg=dot_cfg if isinstance(dot_cfg, dict) else None,
             doh_cfg=doh_cfg if isinstance(doh_cfg, dict) else None,
+            listener_handles=listener_handles,
         )
 
     # Listener identity registry is per-process and set once per listener at
@@ -1162,6 +1168,8 @@ def main(argv: list[str] | None = None) -> int:
             plugins=plugins,
             shutdown_complete=shutdown_complete,
             shutdown_plugins=run_shutdown_plugins,
+            doh_handle=doh_handle,
+            listener_handles=listener_handles,
         )
 
     return exit_code_state[0]

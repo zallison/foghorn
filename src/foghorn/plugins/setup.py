@@ -862,6 +862,9 @@ def run_setup_plugins(
 
     providers_ready: List[BasePlugin] = []
     all_upstreams: List[Dict] = list(upstreams or []) + list(upstream_backups or [])
+    # Track plugins that completed setup successfully so a later abort can
+    # shut them down and avoid leaking threads/FDs across retries.
+    setup_completed: List[BasePlugin] = []
 
     for phase_name, phase_entries in (
         ("provider", provider_entries),
@@ -901,6 +904,20 @@ def run_setup_plugins(
                 logger.error("Setup for plugin %s failed: %s", name, e)
                 logger.debug("Setup traceback for plugin %s", name, exc_info=True)
                 if abort_on_failure:
+                    # Tear down already-set-up plugins before raising so a
+                    # repeated failed startup cannot exhaust resources.
+                    for done in reversed(setup_completed):
+                        shutdown = getattr(done, "shutdown", None)
+                        if not callable(shutdown):
+                            continue
+                        try:
+                            shutdown()
+                        except Exception:
+                            logger.warning(
+                                "Shutdown of already-set-up plugin %s failed during setup abort",
+                                done.__class__.__name__,
+                                exc_info=True,
+                            )
                     raise RuntimeError(f"Setup for plugin {name} failed") from e
                 logger.warning(
                     "Continuing startup despite setup failure in plugin %s because abort_on_failure is False",
@@ -908,6 +925,7 @@ def run_setup_plugins(
                 )
                 continue
 
+            setup_completed.append(plugin)
             if bool(getattr(plugin, "setup_provides_dns", False)):
                 providers_ready.append(plugin)
 

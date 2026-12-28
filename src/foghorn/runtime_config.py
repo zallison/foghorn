@@ -971,7 +971,27 @@ def reload_from_config(cfg: dict[str, Any], *, mode: str = "reload_only") -> Rel
             error=str(exc),
         )
 
-    _swap_snapshot(new_snapshot)
+    try:
+        _swap_snapshot(new_snapshot)
+    except Exception as exc:
+        # Apply-globals failure must not leave a committed broken generation.
+        logger.error("Reload failed while applying runtime globals: %s", exc, exc_info=True)
+        try:
+            # Best-effort: shut down plugins that were built for the failed swap
+            # so they do not leak across retries.
+            for p in list(new_snapshot.plugins or []):
+                shutdown = getattr(p, "shutdown", None)
+                if callable(shutdown):
+                    shutdown()
+        except Exception:
+            logger.debug("Failed shutting down plugins after reload apply error", exc_info=True)
+        return ReloadResult(
+            ok=False,
+            generation=current.generation,
+            restart_required=restart_required,
+            restart_reasons=restart_reasons,
+            error=str(exc),
+        )
     return ReloadResult(
         ok=True,
         generation=new_snapshot.generation,
@@ -996,13 +1016,15 @@ def _swap_snapshot(snapshot: RuntimeSnapshot) -> None:
 
     global _ACTIVE
 
+    # Apply globals BEFORE committing _ACTIVE so a DNSSEC ValueError (or similar)
+    # cannot leave the process with a half-applied snapshot and leaked plugins.
+    _apply_snapshot_to_runtime_globals(snapshot)
+
     old_plugins: list[object] | None = None
     with _LOCK:
         if _ACTIVE is not None:
             old_plugins = list(_ACTIVE.plugins or [])
         _ACTIVE = snapshot
-
-    _apply_snapshot_to_runtime_globals(snapshot)
 
     if old_plugins:
         with _OLD_PLUGINS_LOCK:

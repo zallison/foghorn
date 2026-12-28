@@ -189,6 +189,8 @@ class BaseStatsStore:
 
         q: "queue.Queue[tuple[str, tuple[Any, ...], dict[str, Any]]]" = queue.Queue(maxsize=maxsize)
         self._op_queue = q
+        # When True, enqueue paths drop rather than blocking or writing after close.
+        self._op_queue_closed: bool = False
 
         # Queue pressure warnings and drop counters are best-effort and must not
         # affect backend correctness.
@@ -620,6 +622,52 @@ class BaseStatsStore:
 
         raise NotImplementedError("validate_connection() must be implemented by a subclass")
 
+    def _drain_op_queue(self, *, timeout_seconds: float = 5.0) -> None:
+        """Brief: Stop accepting ops, signal the worker, and wait up to timeout.
+
+        Inputs:
+          - timeout_seconds: Maximum seconds to wait for queue drain/join.
+
+        Outputs:
+          - None; never blocks forever. Sets ``_op_queue_closed`` so later
+            inserts drop instead of racing a closed backend.
+        """
+
+        self._op_queue_closed = True
+        q = getattr(self, "_op_queue", None)
+        if q is None:
+            return
+        try:
+            # Non-blocking sentinel; if the queue is full, skip — worker will
+            # exit when the process ends, and closed flag drops new work.
+            q.put_nowait(("", (), {}))  # type: ignore[arg-type]
+        except Exception:
+            try:
+                q.put(("", (), {}), timeout=0.1)  # type: ignore[arg-type]
+            except Exception:
+                return
+
+        deadline = time.time() + max(0.0, float(timeout_seconds))
+        worker = getattr(self, "_op_worker", None)
+        # Prefer joining the worker with a remaining timeout so we never hang
+        # forever on q.join() when a backend write is stuck.
+        if worker is not None and hasattr(worker, "join"):
+            remaining = max(0.0, deadline - time.time())
+            try:
+                worker.join(timeout=remaining)
+            except Exception:
+                return
+            return
+        # Fallback: bounded q.join via remaining deadline (poll unfinished_tasks).
+        while time.time() < deadline:
+            try:
+                unfinished = int(getattr(q, "unfinished_tasks", 0) or 0)
+            except Exception:
+                break
+            if unfinished <= 0:
+                break
+            time.sleep(0.05)
+
     def close(self) -> None:  # pragma: no cover - interface only
         """Brief: Close the backend and release any associated resources.
 
@@ -651,6 +699,9 @@ class BaseStatsStore:
         """
 
         try:
+            if bool(getattr(self, "_op_queue_closed", False)):
+                self._record_queue_drop("increment_count", reason="closed")
+                return
             self._ensure_worker()
             q = getattr(self, "_op_queue", None)
             if q is None:
@@ -994,6 +1045,9 @@ class BaseStatsStore:
         """
 
         try:
+            if bool(getattr(self, "_op_queue_closed", False)):
+                self._record_queue_drop("insert_query_log", reason="closed")
+                return
             self._ensure_worker()
             q = getattr(self, "_op_queue", None)
             if q is None:

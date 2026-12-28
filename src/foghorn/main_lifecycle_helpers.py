@@ -122,6 +122,80 @@ def _resolve_doh(query_bytes: bytes, client_ip: str) -> bytes:
     )
 
 
+class AsyncioListenerHandle:
+    """Brief: Stoppable handle for an asyncio listener running in a thread.
+
+    Inputs:
+      - name: Thread/display name for logging.
+
+    Outputs:
+      - Handle exposing is_alive/join/stop for coordinated shutdown.
+    """
+
+    def __init__(self, name: str) -> None:
+        self.name = str(name)
+        self.thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._task: asyncio.Future[Any] | None = None
+        self._stop_requested = False
+
+    def is_alive(self) -> bool:
+        """Brief: Return True when the listener thread is still running.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - bool: Thread liveness.
+        """
+
+        t = self.thread
+        return bool(t is not None and t.is_alive())
+
+    def join(self, timeout: float | None = None) -> None:
+        """Brief: Wait for the listener thread to exit.
+
+        Inputs:
+          - timeout: Optional join timeout seconds.
+
+        Outputs:
+          - None.
+        """
+
+        t = self.thread
+        if t is not None:
+            t.join(timeout=timeout)
+
+    def stop(self, timeout: float = 5.0) -> None:
+        """Brief: Cancel the listener coroutine and join its thread.
+
+        Inputs:
+          - timeout: Join timeout seconds after requesting cancellation.
+
+        Outputs:
+          - None.
+        """
+
+        self._stop_requested = True
+        loop = self._loop
+        task = self._task
+        if loop is not None and task is not None and not task.done():
+
+            def _cancel() -> None:
+                if not task.done():
+                    task.cancel()
+
+            try:
+                loop.call_soon_threadsafe(_cancel)
+            except Exception:
+                logging.getLogger("foghorn.main").debug(
+                    "Failed to schedule cancel for asyncio listener %s",
+                    self.name,
+                    exc_info=True,
+                )
+        self.join(timeout=timeout)
+
+
 def _start_asyncio_server(
     coro_factory: Callable[[], Any],
     name: str,
@@ -133,7 +207,8 @@ def _start_asyncio_server(
     threading_module: Any | None = None,
     dot_cfg: dict | None = None,
     doh_cfg: dict | None = None,
-) -> threading.Thread:
+    listener_handles: list[Any] | None = None,
+) -> AsyncioListenerHandle:
     """Brief: Start an asyncio listener in a daemon background thread.
 
     Inputs:
@@ -147,18 +222,39 @@ def _start_asyncio_server(
         foghorn.main.threading so tests can monkeypatch that symbol.
       - dot_cfg: Optional DoT config for TLS missing-file messages.
       - doh_cfg: Optional DoH config for TLS missing-file messages.
+      - listener_handles: Optional list that receives the stoppable handle.
 
     Outputs:
-      - threading.Thread: The started listener thread.
+      - AsyncioListenerHandle: Stoppable handle (also thread-like via is_alive).
     """
+
+    handle = AsyncioListenerHandle(name=name)
 
     def runner() -> None:
         try:
-            asyncio.set_event_loop(asyncio.new_event_loop())
-            loop = asyncio.get_event_loop()
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            handle._loop = loop
             try:
-                loop.run_until_complete(coro_factory())
+                task = loop.create_task(coro_factory())
+                handle._task = task
+                try:
+                    loop.run_until_complete(task)
+                except asyncio.CancelledError:
+                    # Expected on stop(); treat as clean exit.
+                    pass
             finally:
+                try:
+                    # Drain leftover tasks after cancel so the loop closes cleanly.
+                    pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+                    for t in pending:
+                        t.cancel()
+                    if pending:
+                        loop.run_until_complete(
+                            asyncio.gather(*pending, return_exceptions=True)
+                        )
+                except Exception:
+                    pass
                 loop.close()
         except PermissionError as e:
             # Environment forbids creating asyncio self-pipe/socketpair (e.g.,
@@ -171,6 +267,8 @@ def _start_asyncio_server(
                 name,
             )
         except Exception as e:  # pragma: no cover - best-effort readiness tracking
+            if handle._stop_requested:
+                return
             record_listener_error(listener_key, e)
             _log = logging.getLogger("foghorn.main")
             try:
@@ -216,10 +314,13 @@ def _start_asyncio_server(
     # so unit tests can monkeypatch Thread without patching this helper module.
     _threading = threading_module or threading
     t = _threading.Thread(target=runner, name=name, daemon=True)
+    handle.thread = t
     t.start()
     loop_threads.append(t)
-    runtime_state.set_listener(listener_key, enabled=True, thread=t)
-    return t
+    if listener_handles is not None:
+        listener_handles.append(handle)
+    runtime_state.set_listener(listener_key, enabled=True, thread=handle)
+    return handle
 
 
 def _run_keepalive_loop(
@@ -332,6 +433,8 @@ def _teardown_main_process(
     plugins: list,
     shutdown_complete: threading.Event,
     shutdown_plugins: Callable[..., None] | None = None,
+    doh_handle: object | None = None,
+    listener_handles: list[object] | None = None,
 ) -> None:
     """Brief: Coordinated process teardown used by main()'s finally block.
 
@@ -348,14 +451,15 @@ def _teardown_main_process(
       - shutdown_plugins: Optional plugin shutdown callable (defaults to
         run_shutdown_plugins). Pass foghorn.main.run_shutdown_plugins so tests
         can monkeypatch that symbol.
+      - doh_handle: Optional DoH server handle with stop().
+      - listener_handles: Optional TCP/DoT asyncio listener handles with stop().
 
     Outputs:
       - None.
     """
 
-    # Request UDP server shutdown and close sockets before tearing down
-    # statistics and web components so that no new requests are processed
-    # during shutdown.
+    # Stop all DNS/HTTP listeners first so query_log inserts cannot race a
+    # closed persistence store (TCP/DoT/DoH/web must quiesce before close).
     if udp_handle is not None:
         try:
             udp_handle.stop()  # type: ignore[attr-defined]
@@ -368,6 +472,31 @@ def _teardown_main_process(
         except Exception:
             logger.exception("Error while waiting for UDP server thread to exit")
 
+    for handle in list(listener_handles or []):
+        stop_fn = getattr(handle, "stop", None)
+        if not callable(stop_fn):
+            continue
+        try:
+            stop_fn()
+        except Exception:
+            logger.exception("Unexpected error while stopping listener handle %r", handle)
+
+    if doh_handle is not None:
+        try:
+            logger.info("Stopping DoH listener")
+            doh_handle.stop()  # type: ignore[attr-defined]
+        except Exception:
+            logger.exception("Unexpected error while stopping DoH listener")
+
+    # Stop webserver before closing stats stores so admin query_log reads/writes
+    # cannot hit a closed backend during teardown.
+    if web_handle is not None:
+        logger.info("Stopping webserver")
+        try:
+            web_handle.stop()  # type: ignore[attr-defined]
+        except Exception:
+            logger.exception("Unexpected error while stopping webserver")
+
     # Stop statistics reporter on shutdown so background reporting threads
     # never outlive the main process and do not keep it alive.
     if stats_reporter is not None:
@@ -377,11 +506,6 @@ def _teardown_main_process(
     if stats_persistence_store is not None:
         logger.info("Closing statistics persistence store")
         stats_persistence_store.close()  # type: ignore[attr-defined]
-    # Stop webserver thread on shutdown. The handle abstraction lets the
-    # FastAPI-based web UI share the same shutdown semantics (is_running/stop).
-    if web_handle is not None:
-        logger.info("Stopping webserver")
-        web_handle.stop()  # type: ignore[attr-defined]
 
     # Shutdown best-effort background executor so pending refresh/notify
     # tasks do not outlive controlled process termination.

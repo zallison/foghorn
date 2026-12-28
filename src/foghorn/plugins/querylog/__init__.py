@@ -202,20 +202,11 @@ class MultiStatsStore(BaseStatsStore):
             failures are ignored.
         """
 
-        # If the BaseStatsStore async worker/queue was used, signal it to finish
-        # and wait for all queued operations to be processed so that tests and
-        # callers observe all writes before shutdown.
-        q = getattr(self, "_op_queue", None)
-        if q is not None:
-            try:
-                # Sentinel op_name "" is handled as a stop signal in _worker_loop.
-                q.put(("", (), {}))  # type: ignore[arg-type]
-                q.join()
-            except (
-                Exception
-            ):  # pragma: nocover - defensive fallback for unexpected queue implementations
-                # Best-effort: queue failures must not prevent backend close.
-                pass
+        # Bounded drain: never hang forever on q.join() if a backend write is stuck.
+        try:
+            self._drain_op_queue(timeout_seconds=5.0)
+        except Exception:  # pragma: nocover - defensive
+            pass
 
         for backend in self._backends:
             try:

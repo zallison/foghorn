@@ -1691,6 +1691,12 @@ class SqliteStatsStore(BaseStatsStore):
     def close(self) -> None:
         """Close the underlying SQLite connection, flushing any pending writes."""
 
+        # Drain async worker first so inserts cannot race a closed connection.
+        try:
+            self._drain_op_queue(timeout_seconds=5.0)
+        except Exception:  # pragma: no cover - defensive
+            logger.debug("SQLite querylog op-queue drain failed", exc_info=True)
+
         try:
             if self._batch_writes:
                 with self._lock:
