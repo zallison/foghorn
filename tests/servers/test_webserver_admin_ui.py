@@ -376,8 +376,9 @@ def test_admin_index_html_includes_ede_tooltips_and_section_title() -> None:
     Outputs:
       - Asserts dashboard.js defines STATS_TOOLTIPS ede_* entries and an
         "Extended DNS Errors (EDE)" section, that EDE rows open the query log
-        with an ede_code filter, and that query-log.js formats upstream sources
-        and exposes the ede_code filter control.
+        with an ede_code filter, and that query-log.js renders plain source
+        labels (upstream stays "upstream") and exposes the ede_code filter
+        control.
     """
 
     text = _admin_ui_source_text(
@@ -400,14 +401,11 @@ def test_admin_index_html_includes_ede_tooltips_and_section_title() -> None:
     assert "query-log-filter-ede-code" in text
     assert "openQueryLogWithFilters({ ede_code: edeCodeValue });" in text
 
-    # Query-log source formatting should include upstream id/url context when
-    # source=upstream.
-    assert (
-        "normalizeQueryLogSourceDisplayWithUpstream(sourceRaw, result, upstreamValue);"
-        in text
-    )
-    assert "sourceText === 'upstream'" in text
-    assert "upstreamBits.join(' | ')" in text
+    # Query-log source labels render plain normalized text; upstream rows stay
+    # "upstream" because the upstream identity is already recorded on the row
+    # (upstream_id column, upstream/upstream_url in result).
+    assert "normalizeQueryLogSourceDisplayWithUpstream" not in text
+    assert "upstreamBits" not in text
 
 
 def test_admin_index_html_persists_paged_table_search_and_sort_state() -> None:

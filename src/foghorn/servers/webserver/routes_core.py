@@ -186,19 +186,6 @@ def _register_config_routes(
         )
         return PlainTextResponse(body, media_type="application/x-yaml")
 
-    @app.get("/api/v1/config/raw", dependencies=[Depends(auth_dep)])
-    @app.get("/config/raw", dependencies=[Depends(auth_dep)], include_in_schema=False)
-    async def get_config_raw() -> PlainTextResponse:
-        status_code, raw_text, error_detail = _endpoint_services.build_config_raw_yaml_result(
-            config_path=getattr(app.state, "config_path", None),
-        )
-        if error_detail is not None:
-            raise HTTPException(
-                status_code=int(status_code),
-                detail=str(error_detail),
-            )
-        return PlainTextResponse(raw_text, media_type="application/x-yaml")
-
     @app.get("/api/v1/config.json", dependencies=[Depends(auth_dep)])
     @app.get("/config.json", dependencies=[Depends(auth_dep)], include_in_schema=False)
     async def get_config_json() -> dict[str, Any]:
@@ -233,22 +220,45 @@ def _register_config_routes(
             )
         return payload
 
-    @app.get("/api/v1/config/raw.json", dependencies=[Depends(auth_dep)])
-    @app.get(
-        "/config/raw.json",
-        dependencies=[Depends(auth_dep)],
-        include_in_schema=False,
-    )
-    async def get_config_raw_json() -> dict[str, Any]:
-        status_code, payload, error_detail = _endpoint_services.build_config_raw_json_result(
-            config_path=getattr(app.state, "config_path", None),
+    # Unredacted on-disk config (secrets included) is admin-only. When
+    # enable_admin is false these endpoints are not registered at all so a
+    # base API token cannot exfiltrate secrets via /config/raw(.json).
+    _raw_auth = admin_auth_dep if admin_auth_dep is not None else auth_dep
+    if enable_admin:
+
+        @app.get("/api/v1/config/raw", dependencies=[Depends(_raw_auth)])
+        @app.get(
+            "/config/raw",
+            dependencies=[Depends(_raw_auth)],
+            include_in_schema=False,
         )
-        if error_detail is not None or payload is None:
-            raise HTTPException(
-                status_code=int(status_code),
-                detail=str(error_detail or "failed to read config"),
+        async def get_config_raw() -> PlainTextResponse:
+            status_code, raw_text, error_detail = _endpoint_services.build_config_raw_yaml_result(
+                config_path=getattr(app.state, "config_path", None),
             )
-        return payload
+            if error_detail is not None:
+                raise HTTPException(
+                    status_code=int(status_code),
+                    detail=str(error_detail),
+                )
+            return PlainTextResponse(raw_text, media_type="application/x-yaml")
+
+        @app.get("/api/v1/config/raw.json", dependencies=[Depends(_raw_auth)])
+        @app.get(
+            "/config/raw.json",
+            dependencies=[Depends(_raw_auth)],
+            include_in_schema=False,
+        )
+        async def get_config_raw_json() -> dict[str, Any]:
+            status_code, payload, error_detail = _endpoint_services.build_config_raw_json_result(
+                config_path=getattr(app.state, "config_path", None),
+            )
+            if error_detail is not None or payload is None:
+                raise HTTPException(
+                    status_code=int(status_code),
+                    detail=str(error_detail or "failed to read config"),
+                )
+            return payload
 
     def _schedule_restart(*, delay_seconds: float = 1.0, reason: str | None = None) -> None:
         """Brief: Schedule a process restart by delivering SIGHUP.
