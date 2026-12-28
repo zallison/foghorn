@@ -1439,11 +1439,8 @@ def _resolve_core(
 
         Notes:
           - When TSIG verification succeeded (a signed reply is expected) but
-            the response ends up unsigned — because re-signing returned the wire
-            unchanged or raised — this logs a warning instead of failing silently.
-            Returning BADSIG in require mode is a deliberate follow-up; today the
-            unsigned response is still returned so optional-mode clients are not
-            broken by a signing hiccup.
+            re-signing fails, fail closed with NOTAUTH rather than emitting an
+            unsigned answer that a verifying client would reject silently.
         """
 
         if not gate_ran or not result.wire:
@@ -1452,8 +1449,7 @@ def _resolve_core(
         tsig_ctx = ctx.tsig_ctx if isinstance(ctx.tsig_ctx, dict) else {}
         tsig_mode = str(getattr(ctx.handler, "tsig_mode", "optional") or "optional").strip().lower()
         # sign_expected: verification succeeded and a signed reply is expected
-        # (not passthrough). When true, an unsigned result below is a loud
-        # failure rather than a silent skip.
+        # (not passthrough). When true, unsigned output is treated as failure.
         sign_expected = bool(
             tsig_ctx.get("ok")
             and tsig_ctx.get("keyname")
@@ -1462,7 +1458,10 @@ def _resolve_core(
         )
 
         try:
-            from foghorn.servers.tsig_utils import apply_client_tsig_to_response
+            from foghorn.servers.tsig_utils import (
+                apply_client_tsig_to_response,
+                build_tsig_error_response,
+            )
 
             signed = apply_client_tsig_to_response(
                 result.wire,
@@ -1472,26 +1471,42 @@ def _resolve_core(
             )
             if signed == result.wire:
                 if sign_expected:
-                    # Loud: verification succeeded but the reply went out unsigned
-                    # (re-signing returned the wire unchanged). A client that
-                    # requires a TSIG-signed answer will reject it.
-                    logger.warning(
+                    logger.error(
                         "Client TSIG response not signed as expected (key=%s); "
-                        "returning unsigned response",
+                        "returning NOTAUTH",
                         tsig_ctx.get("keyname"),
                     )
+                    err = build_tsig_error_response(
+                        ctx.data if isinstance(ctx.data, (bytes, bytearray)) else result.wire,
+                        key_configs=list(getattr(ctx.handler, "tsig_keys", []) or []),
+                        keyname=tsig_ctx.get("keyname"),
+                        algorithm=tsig_ctx.get("algorithm"),
+                        sign=False,
+                    )
+                    return result._replace(wire=err, rcode_name="NOTAUTH")
                 return result
             return result._replace(wire=signed)
         except Exception as exc:
-            if sign_expected:
-                # Loud: re-signing raised; still return the unsigned response so
-                # optional-mode clients keep working, but surface the failure.
-                logger.warning(
-                    "Client TSIG signing failed (%s) for key=%s; " "returning unsigned response",
-                    type(exc).__name__,
-                    tsig_ctx.get("keyname"),
+            if not sign_expected:
+                return result
+            logger.error(
+                "Client TSIG signing failed (%s) for key=%s; returning NOTAUTH",
+                type(exc).__name__,
+                tsig_ctx.get("keyname"),
+            )
+            try:
+                from foghorn.servers.tsig_utils import build_tsig_error_response
+
+                err = build_tsig_error_response(
+                    ctx.data if isinstance(ctx.data, (bytes, bytearray)) else result.wire,
+                    key_configs=list(getattr(ctx.handler, "tsig_keys", []) or []),
+                    keyname=tsig_ctx.get("keyname"),
+                    algorithm=tsig_ctx.get("algorithm"),
+                    sign=False,
                 )
-            return result
+                return result._replace(wire=err, rcode_name="NOTAUTH")
+            except Exception:
+                return result._replace(wire=b"", rcode_name="NOTAUTH")
 
     try:
         # Parse -> Validate -> Gate -> CacheLookup -> Resolve -> Pack

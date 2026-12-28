@@ -181,7 +181,7 @@ def test_pre_override_signed_authoritative_promotes_to_zone_secure(
     monkeypatch, set_runtime_snapshot
 ):
     """
-    Brief: Signed authoritative pre-override responses are promoted to zone-secure.
+    Brief: Unsigned local signed-authoritative overrides promote to zone-secure.
 
     Inputs:
       - monkeypatch: pytest fixture
@@ -189,6 +189,49 @@ def test_pre_override_signed_authoritative_promotes_to_zone_secure(
       - None; asserts dnssec_status and AD are set for local signed authoritative replies.
     """
     q = DNSRecord.question("pre-zone-secure.example", "A")
+
+    class _PreOverride:
+        pre_priority = 1
+
+        def pre_resolve(self, qname, qtype, data, ctx):
+            rep = DNSRecord.parse(data).reply()
+            return plugin_base.PluginDecision(action="override", response=rep.pack())
+
+        def post_resolve(self, qname, qtype, data, ctx):
+            return None
+
+    monkeypatch.setattr(
+        srv,
+        "_classify_dnssec_status_for_response",
+        lambda **_k: "dnssec_unsigned",
+    )
+    monkeypatch.setattr(srv, "_is_signed_authoritative_response", lambda _wire: True)
+
+    set_runtime_snapshot(
+        plugins=[_PreOverride()],
+        upstream_addrs=[],
+        dnssec_mode="validate",
+        dnssec_validation="local",
+    )
+
+    result = srv._resolve_core(q.pack(), "*********")
+    resp = DNSRecord.parse(result.wire)
+    assert result.dnssec_status == "dnssec_zone_secure"
+    assert resp.header.ad == 1
+
+
+def test_pre_override_dnssec_bogus_not_promoted_to_zone_secure(
+    monkeypatch, set_runtime_snapshot
+):
+    """Brief: dnssec_bogus must not be promoted to zone_secure / AD=1.
+
+    Inputs:
+      - monkeypatch: Force classify=dnssec_bogus and signed-authoritative=True.
+
+    Outputs:
+      - None; status stays bogus and AD remains clear.
+    """
+    q = DNSRecord.question("pre-zone-bogus.example", "A")
 
     class _PreOverride:
         pre_priority = 1
@@ -214,10 +257,10 @@ def test_pre_override_signed_authoritative_promotes_to_zone_secure(
         dnssec_validation="local",
     )
 
-    result = srv._resolve_core(q.pack(), "127.0.0.1")
+    result = srv._resolve_core(q.pack(), "*********")
     resp = DNSRecord.parse(result.wire)
-    assert result.dnssec_status == "dnssec_zone_secure"
-    assert resp.header.ad == 1
+    assert result.dnssec_status == "dnssec_bogus"
+    assert resp.header.ad == 0
 
 
 def test_forward_path_clears_ad_for_unsigned_dnssec_status(monkeypatch, set_runtime_snapshot):

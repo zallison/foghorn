@@ -766,37 +766,55 @@ def test_sign_response_tsig_empty_wire_or_keyname_returns_raw() -> None:
     )
 
 
-def test_sign_response_tsig_no_keyring_returns_raw() -> None:
-    """Brief: An unbuildable keyring returns the raw response.
+def test_sign_response_tsig_no_keyring_fail_closed() -> None:
+    """Brief: An unbuildable keyring raises TsigSignError by default.
 
     Inputs:
       - None.
 
     Outputs:
-      - None; asserts the keyring-None branch (line 458).
+      - None; asserts fail-closed raise and fail_closed=False returns raw.
     """
+    import pytest
+    from foghorn.servers.tsig_utils import TsigSignError
 
     raw = _signed_query_wire()
-    assert (
+    with pytest.raises(TsigSignError):
         sign_response_tsig(
             raw, key_configs=_key_configs(secret="bad!secret"), keyname=_KEY_NAME
+        )
+    assert (
+        sign_response_tsig(
+            raw,
+            key_configs=_key_configs(secret="bad!secret"),
+            keyname=_KEY_NAME,
+            fail_closed=False,
         )
         == raw
     )
 
 
-def test_sign_response_tsig_unparseable_response_returns_raw() -> None:
-    """Brief: A response that fails to parse is returned unsigned.
+def test_sign_response_tsig_unparseable_response_fail_closed() -> None:
+    """Brief: Unparseable response raises TsigSignError by default.
 
     Inputs:
       - None.
 
     Outputs:
-      - None; asserts the from_wire failure branch (lines 461-462).
+      - None; asserts fail-closed raise and fail_closed=False returns raw.
     """
+    import pytest
+    from foghorn.servers.tsig_utils import TsigSignError
 
     raw = b"\x00garbage-response"
-    assert sign_response_tsig(raw, key_configs=_key_configs(), keyname=_KEY_NAME) == raw
+    with pytest.raises(TsigSignError):
+        sign_response_tsig(raw, key_configs=_key_configs(), keyname=_KEY_NAME)
+    assert (
+        sign_response_tsig(
+            raw, key_configs=_key_configs(), keyname=_KEY_NAME, fail_closed=False
+        )
+        == raw
+    )
 
 
 class _TsigSetterBoomStub:
@@ -878,22 +896,31 @@ def test_sign_response_tsig_tsig_clear_failure_warns_but_signs(
     )
 
 
-def test_sign_response_tsig_use_tsig_failure_returns_raw(
+def test_sign_response_tsig_use_tsig_failure_fail_closed(
     _stub_from_wire,
 ) -> None:
-    """Brief: A signing failure returns the original response bytes.
+    """Brief: A signing failure raises TsigSignError by default.
 
     Inputs:
       - _stub_from_wire: Fixture installing the use_tsig-raising stub.
 
     Outputs:
-      - None; asserts the except branch (lines 485-487).
+      - None; asserts fail-closed raise and fail_closed=False returns raw.
     """
+    import pytest
+    from foghorn.servers.tsig_utils import TsigSignError
 
     _stub_from_wire(_UseTsigBoomStub())
 
     raw = b"\x00" * 12
-    assert sign_response_tsig(raw, key_configs=_key_configs(), keyname=_KEY_NAME) == raw
+    with pytest.raises(TsigSignError):
+        sign_response_tsig(raw, key_configs=_key_configs(), keyname=_KEY_NAME)
+    assert (
+        sign_response_tsig(
+            raw, key_configs=_key_configs(), keyname=_KEY_NAME, fail_closed=False
+        )
+        == raw
+    )
 
 
 def test_sign_response_tsig_real_response_roundtrip() -> None:

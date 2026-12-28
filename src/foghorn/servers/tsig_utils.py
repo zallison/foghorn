@@ -30,6 +30,18 @@ from foghorn.utils.exception_logging import warn_suppressed_exception
 
 logger = logging.getLogger(__name__)
 
+
+class TsigSignError(RuntimeError):
+    """Brief: Raised when a TSIG response must be signed but signing fails.
+
+    Inputs:
+      - message: Human-readable failure reason (no secrets).
+
+    Outputs:
+      - Exception instance for fail-closed callers.
+    """
+
+
 # Timestamp skew fudge (seconds). BIND and dnspython default to 300.
 DEFAULT_TSIG_MAX_FUDGE_SECONDS = 300
 
@@ -586,6 +598,7 @@ def sign_response_tsig(
     keyname: object,
     algorithm: object | None = None,
     request_msg: Any = None,
+    fail_closed: bool = True,
 ) -> bytes:
     """Brief: Attach a TSIG signature to a response wire using the request key.
 
@@ -595,9 +608,14 @@ def sign_response_tsig(
       - keyname: TSIG key name from the verified request.
       - algorithm: Optional algorithm override.
       - request_msg: Optional verified request message for context.
+      - fail_closed: When True (default), raise TsigSignError instead of
+        returning unsigned wire after a signing/keyring failure.
 
     Outputs:
-      - bytes: Signed response wire, or original wire on failure.
+      - bytes: Signed response wire.
+
+    Raises:
+      - TsigSignError: When fail_closed and signing cannot complete.
     """
 
     raw = bytes(response_wire or b"")
@@ -605,14 +623,20 @@ def sign_response_tsig(
         return raw
     keyring, _by = build_tsig_keyring(key_configs)
     if keyring is None:
+        msg = "TSIG keyring unavailable for response signing"
+        if fail_closed:
+            raise TsigSignError(msg)
+        logger.debug("%s; returning unsigned wire", msg)
         return raw
     try:
         resp = dns.message.from_wire(raw, ignore_trailing=True)
-    except Exception:
+    except Exception as exc:
         warn_suppressed_exception(
             "failed to re-parse response wire for TSIG signing",
             logger=logger,
         )
+        if fail_closed:
+            raise TsigSignError("TSIG response wire unparseable") from exc
         return raw
     # Drop any existing TSIG before re-signing.
     try:
@@ -636,8 +660,12 @@ def sign_response_tsig(
             original_id=getattr(request_msg, "id", None),
         )
         return resp.to_wire()
+    except TsigSignError:
+        raise
     except Exception as exc:
         logger.debug("TSIG response signing failed: %s", exc)
+        if fail_closed:
+            raise TsigSignError(f"TSIG response signing failed: {type(exc).__name__}") from exc
         return raw
 
 
@@ -676,13 +704,18 @@ def build_tsig_error_response(
             resp.set_rcode(int(rcode))  # type: ignore[arg-type]
             wire = resp.to_wire()
             if sign and keyname and key_configs:
-                return sign_response_tsig(
-                    wire,
-                    key_configs=key_configs,
-                    keyname=keyname,
-                    algorithm=algorithm,
-                    request_msg=recovered,
-                )
+                # Error responses: best-effort sign; never raise out of this path.
+                try:
+                    return sign_response_tsig(
+                        wire,
+                        key_configs=key_configs,
+                        keyname=keyname,
+                        algorithm=algorithm,
+                        request_msg=recovered,
+                        fail_closed=False,
+                    )
+                except TsigSignError:
+                    return wire
             return wire
         except Exception:
             warn_suppressed_exception(
@@ -757,9 +790,8 @@ def resolve_features_tsig_keys(tsig_cfg: dict | None) -> List[dict]:
     try:
         return list(update_helpers.resolve_tsig_key_configs(zone_like, source_loaders=None) or [])
     except Exception as exc:
-        # Loud: key resolution failed, so the QUERY TSIG feature loads no keys
-        # and degrades to unsigned (optional mode) or NOTAUTH (require mode,
-        # no_keys). Log the configured key names only; never secret values.
+        # Fail closed: when TSIG keys/key_sources were configured, do not
+        # silently degrade to an empty keyring (unsigned optional path).
         try:
             key_names = [
                 str(k.get("name", ""))
@@ -769,12 +801,17 @@ def resolve_features_tsig_keys(tsig_cfg: dict | None) -> List[dict]:
         except Exception:  # pragma: no cover - defensive against malformed shapes
             logger.debug("Malformed TSIG key shapes; key_names left empty")
             key_names = []
-        logger.warning(
+        has_sources = bool(tsig_cfg.get("key_sources") or tsig_cfg.get("keys"))
+        logger.error(
             "server.features.tsig key resolution failed (%s); "
-            "QUERY TSIG loaded no keys; configured_keys=%s",
+            "configured_keys=%s; refusing empty keyring",
             type(exc).__name__,
             key_names,
         )
+        if has_sources:
+            raise RuntimeError(
+                f"server.features.tsig key resolution failed: {type(exc).__name__}"
+            ) from exc
         return []
 
 
@@ -824,6 +861,7 @@ def apply_client_tsig_to_response(
         keyname=ctx.get("keyname"),
         algorithm=ctx.get("algorithm"),
         request_msg=ctx.get("request_msg"),
+        fail_closed=True,
     )
 
 

@@ -85,10 +85,13 @@ def _finalize_resolved_response(
         dnssec_mode = str(getattr(handler, "dnssec_mode", "ignore")).lower()
     except Exception:
         dnssec_mode = "ignore"
+    # Promote only unclassified/unsigned local authoritative answers that
+    # carry RRSIG material. Never promote dnssec_bogus: classification already
+    # failed validation, and RRSIG presence alone must not set AD=1.
     if (
         dnssec_mode == "validate"
         and upstream_id is None
-        and dnssec_status in (None, "dnssec_unsigned", "dnssec_bogus")
+        and dnssec_status in (None, "dnssec_unsigned")
         and _is_signed_authoritative_response(out)
     ):
         dnssec_status = "dnssec_zone_secure"

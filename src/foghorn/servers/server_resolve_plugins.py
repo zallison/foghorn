@@ -357,9 +357,10 @@ def _run_pre_plugins(
                     dnssec_mode = str(getattr(handler, "dnssec_mode", "ignore")).lower()
                 except Exception:
                     dnssec_mode = "ignore"
+                # Never promote dnssec_bogus: RRSIG presence is not verification.
                 if (
                     dnssec_mode == "validate"
-                    and dnssec_status in (None, "dnssec_unsigned", "dnssec_bogus")
+                    and dnssec_status in (None, "dnssec_unsigned")
                     and _is_signed_authoritative_response(resp_wire)
                 ):
                     dnssec_status = "dnssec_zone_secure"

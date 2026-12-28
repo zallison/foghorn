@@ -651,6 +651,13 @@ class RecursiveResolver:
                     exc,
                 )
                 continue
+            # Cryptographic TXID (not Mersenne Twister) to resist prediction/poisoning.
+            try:
+                import secrets as _secrets
+
+                stage_req.header.id = int(_secrets.randbelow(65536))
+            except Exception as exc:
+                logger.debug("Failed to set cryptographic TXID: %s", exc)
             stage_req.header.rd = 0
             wire = stage_req.pack()
 
