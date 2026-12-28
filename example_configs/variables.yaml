@@ -22,7 +22,7 @@ upstreams:
   - host: 8.8.8.8
     port: 53
 plugins:
-- type: greylist
+- type: greylist_example
   config:
     db_path: ${DATABASES}/greylist.db
 - type: filter
