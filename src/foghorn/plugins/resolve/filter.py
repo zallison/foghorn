@@ -70,9 +70,7 @@ _DAY_GROUP_TO_ISO: dict[str, tuple[int, ...]] = {
 # Internal time-rule shape: (domains, windows, days, action).
 # windows are (start_minutes, end_minutes) pairs; days is a frozenset of ISO
 # weekdays (empty means every day).
-CompiledTimeRule = tuple[
-    tuple[str, ...], tuple[tuple[int, int], ...], frozenset[int], str
-]
+CompiledTimeRule = tuple[tuple[str, ...], tuple[tuple[int, int], ...], frozenset[int], str]
 
 
 def _hhmm_to_minutes(value: object) -> int:
@@ -153,13 +151,9 @@ def _parse_day_token(value: object) -> frozenset[int]:
         if token.isdigit():
             number = int(token)
             if not 1 <= number <= 7:
-                raise ValueError(
-                    f"Invalid day number {value!r}; expected 1-7 (Mon-Sun)"
-                )
+                raise ValueError(f"Invalid day number {value!r}; expected 1-7 (Mon-Sun)")
             return frozenset({number})
-        raise ValueError(
-            f"Invalid day {value!r}; expected mon..sun, weekdays/weekend, or 1-7"
-        )
+        raise ValueError(f"Invalid day {value!r}; expected mon..sun, weekdays/weekend, or 1-7")
     raise TypeError(f"Invalid day {value!r}; expected weekday name or 1-7")
 
 
@@ -183,9 +177,7 @@ def _parse_days(value: object) -> frozenset[int]:
     if isinstance(value, (int, bool)):
         value = [value]
     if not isinstance(value, (list, tuple, set, frozenset)):
-        raise TypeError(
-            f"Invalid days {value!r}; expected day name/list or weekdays/weekend"
-        )
+        raise TypeError(f"Invalid days {value!r}; expected day name/list or weekdays/weekend")
     if len(value) == 0:
         return frozenset()
     days: set[int] = set()
@@ -398,7 +390,7 @@ class Filter(BasePlugin):
     Example use:
         In config.yaml:
         plugins:
-          - module: foghorn.plugins.resolve.filter.Filter
+          - type: foghorn.plugins.resolve.filter.Filter
             config:
               # Pre-resolve (domain) filterings (exact match)
               allowed_domains:
@@ -496,9 +488,7 @@ class Filter(BasePlugin):
                 pass
             else:
                 if get_data_root() is not None:
-                    self.db_path = enforce_data_root_path(
-                        self.db_path, kind="Filter db_path"
-                    )
+                    self.db_path = enforce_data_root_path(self.db_path, kind="Filter db_path")
         self.strict_file_loading = bool(self.config.get("strict_file_loading", False))
         self.max_domain_labels = max(1, int(self.config.get("max_domain_labels", 32)))
         self.max_pattern_match_domain_length = max(
@@ -526,9 +516,7 @@ class Filter(BasePlugin):
         #   - "noerror_empty"/"nodata": NOERROR with no answer records
         #   - "ip": synthesize an A/AAAA answer using deny_response_ip4/deny_response_ip6
         #   - "drop": send no response (client observes a timeout)
-        self.deny_response: str = str(
-            self.config.get("deny_response", "nxdomain")
-        ).lower()
+        self.deny_response: str = str(self.config.get("deny_response", "nxdomain")).lower()
         self.deny_response_ip4: Optional[str] = self.config.get("deny_response_ip4")
         self.deny_response_ip6: Optional[str] = self.config.get("deny_response_ip6")
         self.deny_response_ip_fallback: str = str(
@@ -575,20 +563,15 @@ class Filter(BasePlugin):
                     out.add(int(val))
             return out
 
-        self._allow_qtypes: Set[int] = _qtype_names_to_ints(
-            self.config.get("allow_qtypes")
-        )
-        self._deny_qtypes: Set[int] = _qtype_names_to_ints(
-            self.config.get("deny_qtypes")
-        )
+        self._allow_qtypes: Set[int] = _qtype_names_to_ints(self.config.get("allow_qtypes"))
+        self._deny_qtypes: Set[int] = _qtype_names_to_ints(self.config.get("deny_qtypes"))
 
         # Time-of-day / day-of-week domain rules (pre-resolve). Outcomes depend
         # on the clock, so they are evaluated fresh on every query and never
         # written to the TTL decision cache.
         self._time_tz = self._resolve_time_timezone(self.config.get("timezone"))
         self._time_rules: list[CompiledTimeRule] = [
-            self._compile_time_rule(raw_rule)
-            for raw_rule in (self.config.get("time_rules") or [])
+            self._compile_time_rule(raw_rule) for raw_rule in (self.config.get("time_rules") or [])
         ]
         if self._time_rules:
             logger.debug(
@@ -619,9 +602,7 @@ class Filter(BasePlugin):
             )
             self.deny_response_ip_fallback = "nxdomain"
         elif self.deny_response_ip_fallback == "ip":
-            logger.warning(
-                "deny_response_ip_fallback cannot be 'ip'; defaulting to 'nxdomain'"
-            )
+            logger.warning("deny_response_ip_fallback cannot be 'ip'; defaulting to 'nxdomain'")
             self.deny_response_ip_fallback = "nxdomain"
 
         self.blocklist_files: List[str] = self._expand_globs(
@@ -636,10 +617,7 @@ class Filter(BasePlugin):
         self.blocklist = self.config.get("blocked_domains", [])
         self.allowlist = self.config.get("allowed_domains", [])
         if self.db_path == ":memory:" and (
-            self.blocklist_files
-            or self.allowlist_files
-            or self.blocklist
-            or self.allowlist
+            self.blocklist_files or self.allowlist_files or self.blocklist or self.allowlist
         ):
             logger.warning(
                 "Filter: db_path is ':memory:'; data and list cache will reset each startup"
@@ -659,9 +637,7 @@ class Filter(BasePlugin):
 
         # Post-resolve (IP) filtering configuration
         # Maps IP networks/addresses to their actions
-        self.blocked_networks: Dict[
-            Union[ipaddress.IPv4Network, ipaddress.IPv6Network], Dict
-        ] = {}
+        self.blocked_networks: Dict[Union[ipaddress.IPv4Network, ipaddress.IPv6Network], Dict] = {}
         self._blocked_networks_by_prefix: Dict[
             int,
             Dict[
@@ -673,9 +649,7 @@ class Filter(BasePlugin):
             4: tuple(),
             6: tuple(),
         }
-        self.blocked_ips: Dict[
-            Union[ipaddress.IPv4Address, ipaddress.IPv6Address], Dict
-        ] = {}
+        self.blocked_ips: Dict[Union[ipaddress.IPv4Address, ipaddress.IPv6Address], Dict] = {}
 
         # Parse IP addresses and networks with actions from inline config
         for ip_config in self.config.get("blocked_ips", []):
@@ -709,9 +683,7 @@ class Filter(BasePlugin):
                         )
                         continue
                     # Validate the replacement IP
-                    if (
-                        ip_networks.parse_ip(replace_with) is None
-                    ):  # pragma: no cover - defensive
+                    if ip_networks.parse_ip(replace_with) is None:  # pragma: no cover - defensive
                         logger.error(
                             "Invalid 'replace_with' IP address '%s' for rule '%s'",
                             replace_with,
@@ -871,9 +843,7 @@ class Filter(BasePlugin):
             Compiled pattern or None when rejected/invalid.
         """
         source = (
-            f"{path}:{line_number}"
-            if path is not None and line_number is not None
-            else "config"
+            f"{path}:{line_number}" if path is not None and line_number is not None else "config"
         )
         if not self._is_pattern_safe(pattern):
             logger.warning(
@@ -906,9 +876,7 @@ class Filter(BasePlugin):
         for network, action in self.blocked_networks.items():
             version = int(network.version)
             prefixlen = int(network.prefixlen)
-            by_prefix.setdefault(version, {}).setdefault(prefixlen, []).append(
-                (network, action)
-            )
+            by_prefix.setdefault(version, {}).setdefault(prefixlen, []).append((network, action))
         self._blocked_networks_by_prefix = by_prefix
         self._blocked_network_prefixes = {
             version: tuple(sorted(prefixes.keys(), reverse=True))
@@ -971,9 +939,7 @@ class Filter(BasePlugin):
                 else:  # pragma: no cover - defensive
                     norm_key = (self._normalize_domain(key[0]) if key else "", 0)
 
-            self._domain_cache.set(
-                norm_key, int(self.cache_ttl_seconds), b"1" if allowed else b"0"
-            )
+            self._domain_cache.set(norm_key, int(self.cache_ttl_seconds), b"1" if allowed else b"0")
         except (
             Exception
         ) as e:  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
@@ -1045,9 +1011,7 @@ class Filter(BasePlugin):
         # Check keyword filtering
         for keyword in self.blocked_keywords:
             if keyword.lower() in domain:
-                logger.debug(
-                    "Domain '%s' blocked (contains keyword '%s')", qname, keyword
-                )
+                logger.debug("Domain '%s' blocked (contains keyword '%s')", qname, keyword)
                 self.add_to_cache(domain_key, False)
                 return self._build_deny_decision_pre(qname, qtype, req, ctx)
 
@@ -1062,9 +1026,7 @@ class Filter(BasePlugin):
             return self._build_deny_decision_pre(qname, qtype, req, ctx)
         for pattern in self.blocked_patterns:
             if pattern.search(domain):
-                logger.debug(
-                    "Domain '%s' blocked (matches pattern '%s')", qname, pattern.pattern
-                )
+                logger.debug("Domain '%s' blocked (matches pattern '%s')", qname, pattern.pattern)
                 self.add_to_cache(domain_key, False)
                 return self._build_deny_decision_pre(qname, qtype, req, ctx)
 
@@ -1105,12 +1067,9 @@ class Filter(BasePlugin):
             if not any(domain == d or domain.endswith("." + d) for d in domains):
                 continue
             if any(
-                self._window_matches(weekday, minutes, start, end, days)
-                for start, end in windows
+                self._window_matches(weekday, minutes, start, end, days) for start, end in windows
             ):
-                logger.debug(
-                    "Domain '%s' blocked by time rule (action=%s)", qname, action
-                )
+                logger.debug("Domain '%s' blocked by time rule (action=%s)", qname, action)
                 if action == "drop":
                     return PluginDecision(action="drop")
                 return self._build_deny_decision_pre(qname, qtype, raw_req, ctx)
@@ -1283,9 +1242,7 @@ class Filter(BasePlugin):
 
         # Check each answer record
         for rr in original_records:
-            record, changed, denied_ip, removed_ip = self._resolve_post_record_action(
-                rr, qname
-            )
+            record, changed, denied_ip, removed_ip = self._resolve_post_record_action(rr, qname)
             if record is not None:
                 modified_records.append(record)
             if denied_ip is not None:
@@ -1513,13 +1470,14 @@ class Filter(BasePlugin):
                         return PluginDecision(action="deny")
                     return decision
                 return PluginDecision(action="deny")
+            # Only use the deny IP that matches the query family. A mismatched
+            # family cannot be packed into rdata (an IPv4 address is invalid AAAA
+            # rdata and vice versa), so fall through to a plain deny instead.
             ipaddr: Optional[str] = None
             if qtype == QTYPE.A and self.deny_response_ip4:
                 ipaddr = str(self.deny_response_ip4)
             elif qtype == QTYPE.AAAA and self.deny_response_ip6:
                 ipaddr = str(self.deny_response_ip6)
-            elif self.deny_response_ip4 or self.deny_response_ip6:
-                ipaddr = str(self.deny_response_ip4 or self.deny_response_ip6)
 
             if ipaddr:
                 if ip_networks.parse_ip(ipaddr) is None:  # pragma: no cover - defensive
@@ -1646,9 +1604,7 @@ class Filter(BasePlugin):
             logger.warning("parse failure while building A/AAAA response: %s", e)
             return None
 
-        reply = DNSRecord(
-            DNSHeader(id=request.header.id, qr=1, aa=1, ra=1), q=request.q
-        )
+        reply = DNSRecord(DNSHeader(id=request.header.id, qr=1, aa=1, ra=1), q=request.q)
 
         if query_type == QTYPE.A:
             reply.add_answer(
@@ -1753,9 +1709,7 @@ class Filter(BasePlugin):
                     resolved.append(target)
                 else:
                     if strict:
-                        raise FileNotFoundError(
-                            f"No file(s) match pattern or path: {p}"
-                        )
+                        raise FileNotFoundError(f"No file(s) match pattern or path: {p}")
                     logger.warning(
                         "skipping missing list/pattern path %s (strict_file_loading=false)",
                         p,
@@ -1785,12 +1739,7 @@ class Filter(BasePlugin):
         with open(path, "r", encoding="utf-8") as fh:
             for idx, raw in enumerate(fh, start=1):
                 line = raw.strip()
-                if (
-                    not line
-                    or line.startswith("#")
-                    or line.startswith("!")
-                    or line.startswith("[")
-                ):
+                if not line or line.startswith("#") or line.startswith("!") or line.startswith("["):
                     continue
                 yield idx, line
 
@@ -1829,9 +1778,7 @@ class Filter(BasePlugin):
                         flags |= re.IGNORECASE
                 if flags == 0:
                     flags = re.IGNORECASE
-                compiled = self._compile_block_pattern(
-                    patt, path=path, line_number=ln, flags=flags
-                )
+                compiled = self._compile_block_pattern(patt, path=path, line_number=ln, flags=flags)
                 if compiled is not None:
                     patterns.append(compiled)
             else:
@@ -1917,9 +1864,7 @@ class Filter(BasePlugin):
                     # Use csv to parse robustly
                     row = next(csv.reader([text]))
                     if len(row) < 2 or len(row) > 3:
-                        logger.error(
-                            "Invalid blocked_ips CSV in %s:%d: %r", path, ln, text
-                        )
+                        logger.error("Invalid blocked_ips CSV in %s:%d: %r", path, ln, text)
                         continue
                     ip_spec = row[0].strip()
                     action = (row[1] or "").strip().lower() or "deny"
@@ -1996,9 +1941,7 @@ class Filter(BasePlugin):
                     else:
                         self.blocked_ips[ip_addr] = {"action": action}
             except ValueError as e:
-                logger.error(
-                    "Invalid IP/network spec in %s:%d: %s (%s)", path, ln, text, e
-                )
+                logger.error("Invalid IP/network spec in %s:%d: %s (%s)", path, ln, text, e)
 
     def _db_init(self) -> None:
         """Create the blocked_domains table if it does not exist."""
@@ -2112,9 +2055,7 @@ class Filter(BasePlugin):
                 "FROM list_file_cache"
             )
             self.conn.execute("DROP TABLE list_file_cache")
-            self.conn.execute(
-                "ALTER TABLE list_file_cache_v2 RENAME TO list_file_cache"
-            )
+            self.conn.execute("ALTER TABLE list_file_cache_v2 RENAME TO list_file_cache")
 
     def _db_insert_domain(self, domain: str, filename: str, mode: str) -> None:
         """
@@ -2476,18 +2417,12 @@ class Filter(BasePlugin):
                         try:
                             obj = json.loads(line)
                         except json.JSONDecodeError as e:
-                            logger.error(
-                                "Invalid JSON domain line in %s: %s", filename, e
-                            )
+                            logger.error("Invalid JSON domain line in %s: %s", filename, e)
                             continue
                         if not isinstance(obj, dict):
-                            logger.error(
-                                "JSON domain line not an object in %s", filename
-                            )
+                            logger.error("JSON domain line not an object in %s", filename)
                             continue
-                        domain_val = self._normalize_list_token(
-                            str(obj.get("domain", "")).strip()
-                        )
+                        domain_val = self._normalize_list_token(str(obj.get("domain", "")).strip())
                         line_mode = obj.get("mode")
                         if isinstance(line_mode, str) and line_mode.lower() in {
                             "allow",
@@ -2503,24 +2438,17 @@ class Filter(BasePlugin):
                             if adguard_mode in {"allow", "deny"}:
                                 eff_mode = adguard_mode
                             if adguard_domain:
-                                domains_to_insert.append(
-                                    self._normalize_list_token(adguard_domain)
-                                )
+                                domains_to_insert.append(self._normalize_list_token(adguard_domain))
                         else:
-                            host_domains, hosts_matched = self._extract_hosts_domains(
-                                line
-                            )
+                            host_domains, hosts_matched = self._extract_hosts_domains(line)
                             if hosts_matched:
                                 matched_supported_format = True
                                 domains_to_insert.extend(
-                                    self._normalize_list_token(domain)
-                                    for domain in host_domains
+                                    self._normalize_list_token(domain) for domain in host_domains
                                 )
                             elif self._is_plain_domain_token(line):
                                 matched_supported_format = True
-                                domains_to_insert.append(
-                                    self._normalize_list_token(line)
-                                )
+                                domains_to_insert.append(self._normalize_list_token(line))
                             else:
                                 unsupported_lines += 1
                                 continue
@@ -2549,11 +2477,7 @@ class Filter(BasePlugin):
                 mode,
                 source_filename,
             )
-        if (
-            not matched_supported_format
-            and unsupported_lines > 0
-            and inserted_domains == 0
-        ):
+        if not matched_supported_format and unsupported_lines > 0 and inserted_domains == 0:
             logger.warning(
                 "unsupported list format in %s (no entries loaded)",
                 filename,
@@ -2584,11 +2508,7 @@ class Filter(BasePlugin):
         labels = normalized.split(".") if normalized else []
         if len(labels) > int(self.max_domain_labels):
             labels = labels[-int(self.max_domain_labels) :]
-        candidates = (
-            [".".join(labels[i:]) for i in range(len(labels))]
-            if labels
-            else [normalized]
-        )
+        candidates = [".".join(labels[i:]) for i in range(len(labels))] if labels else [normalized]
         mode_by_domain: Dict[str, str] = {}
         with self._db_lock:
             placeholders = ",".join("?" for _ in candidates)
@@ -2620,8 +2540,7 @@ class Filter(BasePlugin):
                 slug="filter",
                 title="Filter",
                 description=(
-                    "Domain, pattern, keyword and IP filtering rules for this "
-                    "Filter instance."
+                    "Domain, pattern, keyword and IP filtering rules for this " "Filter instance."
                 ),
                 layout="one_column",
                 kind="filter",
@@ -2706,9 +2625,7 @@ class Filter(BasePlugin):
         summary["timezone"] = str(cfg.get("timezone") or "system local")
 
         summary["blocked_patterns"] = len(getattr(self, "blocked_patterns", []) or [])
-        summary["blocked_keywords"] = len(
-            getattr(self, "blocked_keywords", set()) or set()
-        )
+        summary["blocked_keywords"] = len(getattr(self, "blocked_keywords", set()) or set())
         summary["blocked_ips"] = len(getattr(self, "blocked_ips", {}) or {})
         summary["blocked_networks"] = len(getattr(self, "blocked_networks", {}) or {})
         summary["time_rules"] = len(getattr(self, "_time_rules", []) or [])
@@ -2719,9 +2636,7 @@ class Filter(BasePlugin):
         if conn is not None:
             try:
                 with self._db_lock:
-                    cur = conn.execute(
-                        "SELECT mode, COUNT(*) FROM blocked_domains GROUP BY mode"
-                    )
+                    cur = conn.execute("SELECT mode, COUNT(*) FROM blocked_domains GROUP BY mode")
                     for mode, count in cur.fetchall():
                         if str(mode) == "allow":
                             allowed_count = int(count)

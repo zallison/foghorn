@@ -121,9 +121,7 @@ class AccessControl(BasePlugin):
 
         self.default = str(self.config.get("default", "allow") or "allow").lower()
         if self.default not in {"allow", "deny"}:
-            logger.warning(
-                "AccessControl: invalid default %r; using 'allow'", self.default
-            )
+            logger.warning("AccessControl: invalid default %r; using 'allow'", self.default)
             self.default = "allow"
 
         def _parse_network_or_raise(value: object) -> ipaddress._BaseNetwork:
@@ -144,16 +142,10 @@ class AccessControl(BasePlugin):
                 raise ValueError(f"invalid network {value!r}")
             return net
 
-        self.allow_nets = [
-            _parse_network_or_raise(n) for n in self.config.get("allow", [])
-        ]
-        self.deny_nets = [
-            _parse_network_or_raise(n) for n in self.config.get("deny", [])
-        ]
+        self.allow_nets = [_parse_network_or_raise(n) for n in self.config.get("allow", [])]
+        self.deny_nets = [_parse_network_or_raise(n) for n in self.config.get("deny", [])]
 
-        deny_resp = str(
-            self.config.get("deny_response", "refused") or "refused"
-        ).lower()
+        deny_resp = str(self.config.get("deny_response", "refused") or "refused").lower()
         valid_deny = {
             "nxdomain",
             "refused",
@@ -170,9 +162,7 @@ class AccessControl(BasePlugin):
             )
             deny_resp = "refused"
         self.deny_response = deny_resp
-        self.use_effective_target_ip = bool(
-            self.config.get("use_effective_target_ip", False)
-        )
+        self.use_effective_target_ip = bool(self.config.get("use_effective_target_ip", False))
 
         # Optional IP-mode parameters (AccessControlConfig permits extras).
         self.deny_response_ip4 = self.config.get("deny_response_ip4")
@@ -241,8 +231,8 @@ class AccessControl(BasePlugin):
                 ipaddr = str(self.deny_response_ip4)
             elif qtype == QTYPE.AAAA and getattr(self, "deny_response_ip6", None):
                 ipaddr = str(self.deny_response_ip6)
-            elif getattr(self, "deny_response_ip4", None) or getattr(
-                self, "deny_response_ip6", None
+            elif qtype not in (QTYPE.A, QTYPE.AAAA) and (
+                getattr(self, "deny_response_ip4", None) or getattr(self, "deny_response_ip6", None)
             ):
                 ipaddr = str(
                     getattr(self, "deny_response_ip4", None)
@@ -336,9 +326,7 @@ class AccessControl(BasePlugin):
             AdminPageSpec(
                 slug="access-control",
                 title="Access Control",
-                description=(
-                    "Access control rules configured for this AccessControl instance."
-                ),
+                description=("Access control rules configured for this AccessControl instance."),
                 layout="one_column",
                 kind="access_control",
             )
@@ -424,13 +412,9 @@ class AccessControl(BasePlugin):
                 return 0
 
         snapshot["policy"] = {
-            "default": str(
-                getattr(self, "default", self.config.get("default", "allow"))
-            ),
+            "default": str(getattr(self, "default", self.config.get("default", "allow"))),
             "deny_response": str(
-                getattr(
-                    self, "deny_response", self.config.get("deny_response", "refused")
-                )
+                getattr(self, "deny_response", self.config.get("deny_response", "refused"))
             ),
             "allow_rules": int(_safe_len(allow_nets)),
             "deny_rules": int(_safe_len(deny_nets)),

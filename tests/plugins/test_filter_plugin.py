@@ -136,6 +136,64 @@ def test_pre_resolve_deny_response_ip_override(tmp_path):
         assert str(reply.rr[0].rdata) == "192.0.2.55"
 
 
+def test_pre_resolve_deny_response_ip_mismatched_family_denies(tmp_path):
+    """Brief: deny_response='ip' with a mismatched address family falls back to a plain deny.
+
+    Inputs:
+      - blocked_domains: ['blocked.com']
+      - deny_response: 'ip'
+      - deny_response_ip4: '192.0.2.55' (no deny_response_ip6 configured)
+
+    Outputs:
+      - None: Asserts an AAAA query denies without raising while packing rdata.
+    """
+    db = tmp_path / "bl_ipmode_mismatch.db"
+    p = Filter(
+        db_path=str(db),
+        blocked_domains=["blocked.com"],
+        default="allow",
+        deny_response="ip",
+        deny_response_ip4="192.0.2.55",
+    )
+    p.setup()
+    ctx = PluginContext(client_ip="1.2.3.4")
+    q6, wire6 = _mk_query("blocked.com", "AAAA")
+
+    with closing(p.conn):
+        dec6 = p.pre_resolve("blocked.com", QTYPE.AAAA, wire6, ctx)
+        assert isinstance(dec6, PluginDecision)
+        assert dec6.action == "deny"
+
+
+def test_pre_resolve_deny_response_ip_v6_only_mismatched_family_denies(tmp_path):
+    """Brief: deny_response='ip' with only an IPv6 deny address falls back to deny for A queries.
+
+    Inputs:
+      - blocked_domains: ['blocked.com']
+      - deny_response: 'ip'
+      - deny_response_ip6: '2001:db8::55' (no deny_response_ip4 configured)
+
+    Outputs:
+      - None: Asserts an A query denies without raising while packing rdata.
+    """
+    db = tmp_path / "bl_ipmode_mismatch_v6.db"
+    p = Filter(
+        db_path=str(db),
+        blocked_domains=["blocked.com"],
+        default="allow",
+        deny_response="ip",
+        deny_response_ip6="2001:db8::55",
+    )
+    p.setup()
+    ctx = PluginContext(client_ip="1.2.3.4")
+    q, wire = _mk_query("blocked.com", "A")
+
+    with closing(p.conn):
+        dec = p.pre_resolve("blocked.com", QTYPE.A, wire, ctx)
+        assert isinstance(dec, PluginDecision)
+        assert dec.action == "deny"
+
+
 def test_pre_resolve_deny_response_drop(tmp_path):
     """Brief: deny_response='drop' returns PluginDecision(action='drop').
 
@@ -365,9 +423,7 @@ def test_post_resolve_deny_overrides_remove_and_replace_paths(tmp_path):
 
     with closing(p.conn):
         # Deny path (presence of a deny IP causes overall deny)
-        resp = _mk_response_with_ips(
-            "ex.com", [("A", "1.2.3.4", 60), ("A", "9.9.9.9", 60)]
-        )
+        resp = _mk_response_with_ips("ex.com", [("A", "1.2.3.4", 60), ("A", "9.9.9.9", 60)])
         dec = p.post_resolve("ex.com", QTYPE.A, resp, ctx)
         assert isinstance(dec, PluginDecision) and dec.action == "deny"
 
@@ -502,17 +558,10 @@ def test_add_to_cache_and_get_ip_action(tmp_path):
 
         # _get_ip_action checks exact then networks
         plugin.blocked_ips[ipaddress.ip_address("1.2.3.4")] = {"action": "deny"}
-        plugin.blocked_networks[ipaddress.ip_network("10.0.0.0/8")] = {
-            "action": "remove"
-        }
+        plugin.blocked_networks[ipaddress.ip_network("10.0.0.0/8")] = {"action": "remove"}
         plugin._rebuild_blocked_network_index()
-        assert (
-            plugin._get_ip_action(ipaddress.ip_address("1.2.3.4"))["action"] == "deny"
-        )
-        assert (
-            plugin._get_ip_action(ipaddress.ip_address("10.1.2.3"))["action"]
-            == "remove"
-        )
+        assert plugin._get_ip_action(ipaddress.ip_address("1.2.3.4"))["action"] == "deny"
+        assert plugin._get_ip_action(ipaddress.ip_address("10.1.2.3"))["action"] == "remove"
         # Non-matching IP returns None
         assert plugin._get_ip_action(ipaddress.ip_address("192.0.2.1")) is None
 
@@ -581,9 +630,7 @@ def test_post_resolve_aaaa_replace_and_mixed_records(tmp_path):
     """
     p = Filter(
         db_path=str(tmp_path / "bl.db"),
-        blocked_ips=[
-            {"ip": "2001:db8::2", "action": "replace", "replace_with": "2001:db8::3"}
-        ],
+        blocked_ips=[{"ip": "2001:db8::2", "action": "replace", "replace_with": "2001:db8::3"}],
     )
     plugin = p
     plugin.setup()
@@ -649,9 +696,7 @@ def test_add_to_cache_error_logs(tmp_path, monkeypatch, caplog):
 
     with closing(plugin.conn):
         plugin.add_to_cache("x.com", True)
-        assert any(
-            "exception adding to cache" in r.getMessage() for r in caplog.records
-        )
+        assert any("exception adding to cache" in r.getMessage() for r in caplog.records)
 
 
 def test_pre_resolve_cached_allow_returns_none(tmp_path):
@@ -688,9 +733,7 @@ def test_post_resolve_pack_failure_returns_deny(tmp_path, monkeypatch):
     """
     plugin = Filter(
         db_path=str(tmp_path / "bl.db"),
-        blocked_ips=[
-            {"ip": "9.9.9.9", "action": "replace", "replace_with": "127.0.0.1"}
-        ],
+        blocked_ips=[{"ip": "9.9.9.9", "action": "replace", "replace_with": "127.0.0.1"}],
     )
     plugin.setup()
     ctx = PluginContext(client_ip="1.2.3.4")
@@ -1001,9 +1044,7 @@ def test_pre_and_post_resolve_skip_when_not_target(tmp_path, monkeypatch):
       - None: Asserts both hooks return None when not targeting the client.
     """
     db = tmp_path / "bl_targets.db"
-    p = Filter(
-        db_path=str(db), blocked_domains=["blocked.com"], blocked_ips=["1.2.3.4"]
-    )
+    p = Filter(db_path=str(db), blocked_domains=["blocked.com"], blocked_ips=["1.2.3.4"])
     p.setup()
     ctx = PluginContext(client_ip="1.2.3.4")
     monkeypatch.setattr(p, "targets", lambda _ctx: False)
@@ -1123,9 +1164,7 @@ def test_pre_resolve_rejects_unsafe_regex_patterns(tmp_path):
         assert p.pre_resolve("aaaa.example", QTYPE.A, b"", ctx).action == "skip"
 
 
-def test_is_allowed_uses_single_query_and_respects_suffix_priority(
-    tmp_path, monkeypatch
-):
+def test_is_allowed_uses_single_query_and_respects_suffix_priority(tmp_path, monkeypatch):
     """Brief: is_allowed uses one DB query while preserving most-specific suffix semantics.
 
     Inputs:
@@ -1313,10 +1352,7 @@ def test_filter_admin_ui_descriptor_and_snapshot(tmp_path):
     assert descriptor["kind"] == "filter"
     assert descriptor["title"] == "Filter (malware_and_ads)"
     assert descriptor["order"] == 78
-    assert (
-        descriptor["endpoints"]["snapshot"]
-        == "/api/v1/plugins/malware_and_ads/snapshot"
-    )
+    assert descriptor["endpoints"]["snapshot"] == "/api/v1/plugins/malware_and_ads/snapshot"
     sections = descriptor["layout"]["sections"]
     assert sections[0]["id"] == "summary"
     assert sections[0]["type"] == "kv"

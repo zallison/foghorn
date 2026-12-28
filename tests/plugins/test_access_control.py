@@ -169,9 +169,7 @@ def test_access_control_deny_takes_precedence(tmp_path):
     Outputs:
       - None: Asserts decision to deny
     """
-    plugin = AccessControl(
-        default="allow", allow=["192.168.1.0/24"], deny=["192.168.1.10"]
-    )
+    plugin = AccessControl(default="allow", allow=["192.168.1.0/24"], deny=["192.168.1.10"])
     plugin.setup()
     ctx = PluginContext(client_ip="192.168.1.10")
     decision = plugin.pre_resolve(
@@ -339,9 +337,7 @@ def test_access_control_invalid_deny_response_defaults_to_refused(caplog) -> Non
     assert decision.action == "override"
     denied = DNSRecord.parse(decision.response)
     assert denied.header.rcode == RCODE.REFUSED
-    assert any(
-        "unknown deny_response" in record.getMessage() for record in caplog.records
-    )
+    assert any("unknown deny_response" in record.getMessage() for record in caplog.records)
 
 
 def test_access_control_deny_response_nxdomain() -> None:
@@ -516,6 +512,47 @@ def test_access_control_deny_response_ip_without_config_falls_back_to_deny() -> 
     assert decision.action == "deny"
 
 
+def test_access_control_deny_response_ip_mismatched_family_denies() -> None:
+    """Brief: deny_response ip with a mismatched address family falls back to deny.
+
+    Inputs:
+      - None
+
+    Outputs:
+      - None
+    """
+
+    plugin = AccessControl(
+        default="deny",
+        deny_response="ip",
+        deny_response_ip4="192.0.2.55",
+    )
+    plugin.setup()
+    ctx = PluginContext(client_ip="198.51.100.30")
+    decision = plugin.pre_resolve(
+        "example.com",
+        QTYPE.AAAA,
+        DNSRecord.question("example.com", "AAAA").pack(),
+        ctx,
+    )
+    assert decision.action == "deny"
+
+    plugin6 = AccessControl(
+        default="deny",
+        deny_response="ip",
+        deny_response_ip6="2001:db8::55",
+    )
+    plugin6.setup()
+    ctx6 = PluginContext(client_ip="198.51.100.31")
+    decision6 = plugin6.pre_resolve(
+        "example.com",
+        QTYPE.A,
+        DNSRecord.question("example.com", "A").pack(),
+        ctx6,
+    )
+    assert decision6.action == "deny"
+
+
 def test_access_control_parse_client_ip_invalid_raises() -> None:
     """Brief: _parse_client_ip raises ValueError for invalid IPs.
 
@@ -540,9 +577,7 @@ def test_access_control_admin_pages_descriptor_snapshot() -> None:
       - None
     """
 
-    plugin = AccessControl(
-        default="deny", allow=["192.168.0.0/24"], deny=["10.0.0.0/8"]
-    )
+    plugin = AccessControl(default="deny", allow=["192.168.0.0/24"], deny=["10.0.0.0/8"])
     plugin.setup()
     plugin.name = "acl_custom"
 
