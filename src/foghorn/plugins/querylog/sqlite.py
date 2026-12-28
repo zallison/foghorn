@@ -795,7 +795,8 @@ class SqliteStatsStore(BaseStatsStore):
             ede_code: Optional EDE code filter from result_json.
             listener_id: Optional exact listener bind address ("host:port") filter.
             protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-                matched case-insensitively.
+                matched case-insensitively; the "secure" (dot+doh) and
+                "insecure" (udp+tcp) aliases expand to their transport groups.
             upstream: Optional upstream identifier filter, matched
                 case-insensitively against the stored upstream_id.
             min_latency_ms: Optional inclusive lower bound for per-query
@@ -1000,7 +1001,8 @@ class SqliteStatsStore(BaseStatsStore):
             rcode: Optional exact rcode filter.
             listener_id: Optional exact listener bind address ("host:port") filter.
             protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-                matched case-insensitively.
+                matched case-insensitively; the "secure" (dot+doh) and
+                "insecure" (udp+tcp) aliases expand to their transport groups.
             group_by: Optional grouping dimension; returns sparse grouped rows.
 
         Outputs:
@@ -1623,6 +1625,9 @@ class SqliteStatsStore(BaseStatsStore):
               - qtype (str): case-insensitive qtype equality
               - rcode (str): case-insensitive rcode equality
               - status (str): case-insensitive status equality
+              - listener_id (str): exact listener bind address match
+              - protocol (str): case-insensitive transport equality; the
+                "secure"/"insecure" aliases expand to their transport groups
             dry_run: When True, only return match counts.
 
         Outputs:

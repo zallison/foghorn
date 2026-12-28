@@ -32,6 +32,7 @@ from foghorn.plugins.connection_warnings import (
     warn_plaintext_connection,
 )
 from foghorn.plugins.db_drivers import import_mongo_driver
+from foghorn.plugins.sql_safety import PROTOCOL_FILTER_GROUPS
 from foghorn.security_limits import (
     MAX_QUERY_LOG_AGG_GROUPED_RESULTS,
     enforce_query_log_aggregate_bucket_limit,
@@ -41,6 +42,28 @@ from .base import BaseStatsStore, QueryLogAggregateResult, QueryLogSelectResult
 from .common import normalize_domain as _normalize_domain
 
 logger = logging.getLogger(__name__)
+
+
+def _protocol_filter(protocol_s: str) -> Dict[str, Any]:
+    """Brief: Build the Mongo filter matching a normalized protocol value.
+
+    Inputs:
+      - protocol_s: Lowercased protocol filter text. The aliases "secure"
+        (dot+doh) and "insecure" (udp+tcp) match any member of their group;
+        any other value matches exactly one stored protocol name.
+
+    Outputs:
+      - Dict: Case-insensitively anchored $regex filter, mirroring the SQL
+        backends' LOWER(protocol) comparison so mixed-case stored values
+        cannot silently miss.
+    """
+
+    group = PROTOCOL_FILTER_GROUPS.get(protocol_s)
+    if group is not None:
+        pattern = "^(" + "|".join(re.escape(p) for p in group) + ")$"
+    else:
+        pattern = "^" + re.escape(protocol_s) + "$"
+    return {"$regex": pattern, "$options": "i"}
 
 
 class MongoStatsStore(BaseStatsStore):
@@ -726,7 +749,8 @@ class MongoStatsStore(BaseStatsStore):
 
         Inputs:
             filters: Optional filter mapping supporting before_ts, client_ip,
-                qname, qtype, rcode, and status.
+                qname, qtype, rcode, status, listener_id, and protocol (the
+                "secure"/"insecure" aliases expand to their transport groups).
             dry_run: When True, only return match counts.
 
         Outputs:
@@ -758,6 +782,10 @@ class MongoStatsStore(BaseStatsStore):
                 "$regex": f"^{re.escape(str(normalized['status']))}$",
                 "$options": "i",
             }
+        if "listener_id" in normalized:
+            filters["listener_id"] = normalized["listener_id"]
+        if "protocol" in normalized:
+            filters["protocol"] = _protocol_filter(str(normalized["protocol"]))
 
         self._flush_pending_query_log_docs()
         matched = int(self._query_log.count_documents(filters))
@@ -874,11 +902,7 @@ class MongoStatsStore(BaseStatsStore):
         if listener_id_s:
             filters["listener_id"] = listener_id_s
         if protocol_s:
-            # Match case-insensitively so mixed-case input cannot silently miss.
-            filters["protocol"] = {
-                "$regex": f"^{re.escape(protocol_s)}$",
-                "$options": "i",
-            }
+            filters["protocol"] = _protocol_filter(protocol_s)
         if upstream_s:
             # Match case-insensitively against the stored upstream_id, matching
             # the SQL backends' LOWER(upstream_id) comparison.
@@ -1087,11 +1111,7 @@ class MongoStatsStore(BaseStatsStore):
         if listener_id:
             filters["listener_id"] = listener_id.strip()
         if protocol:
-            # Match case-insensitively so mixed-case input cannot silently miss.
-            filters["protocol"] = {
-                "$regex": f"^{re.escape(protocol.strip().lower())}$",
-                "$options": "i",
-            }
+            filters["protocol"] = _protocol_filter(protocol.strip().lower())
 
         group_col = None
         group_label = None

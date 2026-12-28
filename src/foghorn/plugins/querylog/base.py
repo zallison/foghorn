@@ -1139,7 +1139,8 @@ class BaseStatsStore:
           - ede_code: Optional result.ede_code filter.
           - listener_id: Optional exact listener bind address ("host:port") filter.
           - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-            matched case-insensitively.
+            matched case-insensitively; the "secure" (dot+doh) and "insecure"
+            (udp+tcp) aliases expand to their transport groups.
           - upstream: Optional upstream identifier filter, matched
             case-insensitively against the stored upstream_id.
           - min_latency_ms: Optional inclusive lower bound for per-query latency
@@ -1188,7 +1189,8 @@ class BaseStatsStore:
           - rcode: Optional rcode filter (case-insensitive).
           - listener_id: Optional exact listener bind address ("host:port") filter.
           - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-            matched case-insensitively.
+            matched case-insensitively; the "secure" (dot+doh) and "insecure"
+            (udp+tcp) aliases expand to their transport groups.
           - group_by: Optional grouping dimension (for example,
             "client_ip", "qtype", "qname", "rcode", "listener_id", "protocol").
 
@@ -1366,7 +1368,8 @@ class BaseStatsStore:
 
         Outputs:
           - Dict[str, Any]: Normalized subset with optional keys:
-              before_ts, client_ip, qname, qtype, rcode, status.
+              before_ts, client_ip, qname, qtype, rcode, status, listener_id,
+              protocol.
 
         Raises:
           - ValueError: When before_ts is provided but not float-coercible.
@@ -1410,6 +1413,18 @@ class BaseStatsStore:
             status = str(status_raw).strip().lower()
             if status:
                 normalized["status"] = status
+
+        listener_id_raw = raw_filters.get("listener_id")
+        if listener_id_raw is not None:
+            listener_id = str(listener_id_raw).strip()
+            if listener_id:
+                normalized["listener_id"] = listener_id
+
+        protocol_raw = raw_filters.get("protocol")
+        if protocol_raw is not None:
+            protocol = str(protocol_raw).strip().lower()
+            if protocol:
+                normalized["protocol"] = protocol
 
         return normalized
 
@@ -1480,7 +1495,9 @@ class BaseStatsStore:
           - client_ip/qtype/qname/rcode/status/source/ede_code: Raw filter values.
           - listener_id: Optional exact listener bind address ("host:port") filter.
           - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-            lowercased for case-insensitive matching.
+            lowercased for case-insensitive matching; the "secure"/"insecure"
+            aliases expand to their transport groups downstream in the WHERE
+            builders.
           - upstream: Optional upstream identifier filter (stripped; matched
             case-insensitively against the stored upstream_id by callers).
           - min_latency_ms/max_latency_ms: Optional inclusive per-query latency

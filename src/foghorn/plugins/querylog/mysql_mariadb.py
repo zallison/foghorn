@@ -827,7 +827,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
 
         Inputs:
             filters: Optional filter mapping supporting before_ts, client_ip,
-                qname, qtype, rcode, and status.
+                qname, qtype, rcode, status, listener_id, and protocol (the
+                "secure"/"insecure" aliases expand to their transport groups).
             dry_run: When True, only return match counts.
 
         Outputs:
@@ -916,7 +917,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
             ede_code: Optional result.ede_code filter.
             listener_id: Optional exact listener bind address ("host:port") filter.
             protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-                matched case-insensitively.
+                matched case-insensitively; the "secure" (dot+doh) and
+                "insecure" (udp+tcp) aliases expand to their transport groups.
             upstream: Optional upstream identifier filter, matched
                 case-insensitively against the stored upstream_id.
             min_latency_ms: Optional inclusive lower bound for per-query
@@ -1100,7 +1102,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
             rcode: Optional rcode filter.
             listener_id: Optional exact listener bind address ("host:port") filter.
             protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-                matched case-insensitively.
+                matched case-insensitively; the "secure" (dot+doh) and
+                "insecure" (udp+tcp) aliases expand to their transport groups.
             group_by: Optional grouping dimension (client_ip/qtype/qname/rcode/
                 listener_id/protocol).
 

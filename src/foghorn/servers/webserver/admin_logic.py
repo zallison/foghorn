@@ -136,7 +136,9 @@ def build_query_log_payload(
       - status/source: Optional filters for query status and result source.
       - ede_code: Optional filter for result.ede_code in query-log rows.
       - listener_id: Optional exact listener bind address ("host:port") filter.
-      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
+      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter;
+        the "secure" (dot+doh) and "insecure" (udp+tcp) aliases expand to
+        their transport groups.
       - upstream: Optional upstream identifier filter, matched
         case-insensitively against the stored upstream_id.
       - min_latency_ms/max_latency_ms: Optional inclusive per-query latency
@@ -215,7 +217,9 @@ def build_query_log_aggregate_payload(
       - interval_seconds: Bucket size in seconds.
       - client_ip/qtype/qname/rcode/group_by: Optional aggregation filters.
       - listener_id: Optional exact listener bind address ("host:port") filter.
-      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
+      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter;
+        the "secure" (dot+doh) and "insecure" (udp+tcp) aliases expand to
+        their transport groups.
 
     Outputs:
       - Dict with keys: start, end, interval_seconds, items.
