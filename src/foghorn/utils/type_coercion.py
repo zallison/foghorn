@@ -74,13 +74,28 @@ def as_int(value: object) -> int | None:
 
     Outputs:
       - ``int(value)`` when the value is convertible (floats truncate);
-        None for None or any value that is not convertible. Callers decide
-        whether to warn.
+        None for None, non-finite floats (.inf/NaN), overflow, or other
+        non-convertible values. Callers decide whether to warn.
     """
-    if isinstance(value, (int, float, str)):
+    if isinstance(value, bool):
+        # bool is a subclass of int; treat as non-int config noise.
+        return int(value)
+    if isinstance(value, float):
+        try:
+            import math
+
+            if not math.isfinite(value):
+                return None
+        except Exception:
+            return None
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if isinstance(value, (int, str)):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
             return None
     return None
 

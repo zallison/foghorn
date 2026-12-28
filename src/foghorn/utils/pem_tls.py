@@ -16,7 +16,6 @@ Outputs:
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,12 +38,9 @@ _KEY_LABELS = frozenset(
     }
 )
 
-_PEM_BLOCK_RE = re.compile(
-    rb"-----BEGIN ([A-Z0-9 ]+)-----\r?\n"
-    rb"(?:.*?\r?\n)*?"
-    rb"-----END \1-----\r?\n?",
-    re.DOTALL,
-)
+# Linear PEM scan (no nested quantifiers) to avoid ReDoS on hostile PEMs.
+_BEGIN_MARKER = b"-----BEGIN "
+_END_PREFIX = b"-----END "
 
 
 @dataclass(frozen=True)
@@ -111,12 +107,36 @@ def iter_pem_blocks(pem: bytes | str | bytearray | memoryview) -> list[tuple[byt
 
     data = _as_bytes(pem)
     out: list[tuple[bytes, bytes]] = []
-    for match in _PEM_BLOCK_RE.finditer(data):
-        label = match.group(1).strip().upper()
-        block = match.group(0)
+    pos = 0
+    while True:
+        begin = data.find(_BEGIN_MARKER, pos)
+        if begin < 0:
+            break
+        label_start = begin + len(_BEGIN_MARKER)
+        label_end = data.find(b"-----", label_start)
+        if label_end < 0:
+            break
+        label = data[label_start:label_end].strip().upper()
+        header_end = data.find(b"\n", label_end)
+        if header_end < 0:
+            break
+        end_needle = _END_PREFIX + label + b"-----"
+        end = data.find(end_needle, header_end + 1)
+        if end < 0:
+            # Unknown/corrupt block; skip past this BEGIN to keep scanning linear.
+            pos = label_end + 5
+            continue
+        block_end = end + len(end_needle)
+        if block_end < len(data) and data[block_end : block_end + 1] in (b"\r", b"\n"):
+            if data[block_end : block_end + 2] == b"\r\n":
+                block_end += 2
+            else:
+                block_end += 1
+        block = data[begin:block_end]
         if not block.endswith(b"\n"):
             block = block + b"\n"
         out.append((label, block))
+        pos = block_end
     return out
 
 

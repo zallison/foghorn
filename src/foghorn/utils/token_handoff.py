@@ -97,9 +97,17 @@ def write_token_file(path: str, token: str) -> None:
 
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_name(f"{target.name}.tmp.{os.getpid()}")
+    # Random suffix + O_EXCL|O_NOFOLLOW: avoid predictable PID tmp paths and
+    # refuse to follow a planted symlink.
+    import secrets as _secrets
+
+    tmp_path = target.with_name(f"{target.name}.tmp.{_secrets.token_hex(8)}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_TRUNC
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        flags |= nofollow
     try:
-        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(str(tmp_path), flags, 0o600)
         try:
             os.write(fd, token.encode("utf-8"))
         finally:

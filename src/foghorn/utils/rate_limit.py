@@ -13,6 +13,9 @@ class RateLimiter:
         # State for window counters (DNS UPDATEs)
         # key -> {"start": float, "count": int}
         self._window_counters: Dict[str, Dict[str, Any]] = {}
+        self._window_counters_last_sweep = 0.0
+        self._window_counter_idle_ttl = 60.0
+        self._window_counter_max_entries = 4096
 
         # State for concurrent transfers
         self._concurrent_transfers = 0
@@ -75,6 +78,27 @@ class RateLimiter:
         """
         now = time.monotonic()
         with self._lock:
+            # Sweep stale client keys so UPDATE flood cannot grow memory unboundedly.
+            if (now - self._window_counters_last_sweep) >= 5.0:
+                stale_before = now - float(self._window_counter_idle_ttl)
+                stale = [
+                    k
+                    for k, st in self._window_counters.items()
+                    if float(st.get("start", 0.0)) < stale_before
+                ]
+                for k in stale:
+                    self._window_counters.pop(k, None)
+                # Hard cap: drop oldest starts if still over max entries.
+                if len(self._window_counters) > int(self._window_counter_max_entries):
+                    ordered = sorted(
+                        self._window_counters.items(),
+                        key=lambda item: float(item[1].get("start", 0.0)),
+                    )
+                    overflow = len(ordered) - int(self._window_counter_max_entries)
+                    for k, _ in ordered[: max(0, overflow)]:
+                        self._window_counters.pop(k, None)
+                self._window_counters_last_sweep = now
+
             state = self._window_counters.get(key)
             if state is None:
                 state = {"start": now, "count": 0}
@@ -119,6 +143,7 @@ class RateLimiter:
             self._token_buckets.clear()
             self._token_buckets_last_sweep = 0.0
             self._window_counters.clear()
+            self._window_counters_last_sweep = 0.0
             self._concurrent_transfers = 0
 
     def get_token_buckets_count(self) -> int:
