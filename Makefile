@@ -47,9 +47,15 @@ CA_PEM ?=  ${KEYDIR}/foghorn_ca.pem
 # Server keys for CNAME
 SERVER :=  ${KEYDIR}/$(KEY_PREFIX)_${CNAME}
 SERVER_PEM ?= ${SERVER}.pem
+# Separate PEM cert/key files for consumers that configure cert_file and
+# key_file separately (e.g. foghorn server.http.cert_file / key_file)
+SERVER_CERT_PEM ?= ${SERVER}.cert.pem
+SERVER_KEY_PEM ?= ${SERVER}.key.pem
 # Client keys for CNAME (clientAuth usage); same CA, prefix and SAN inputs
 CLIENT := ${KEYDIR}/$(KEY_PREFIX)_${CNAME}_client
 CLIENT_PEM ?= ${CLIENT}.pem
+CLIENT_CERT_PEM ?= ${CLIENT}.cert.pem
+CLIENT_KEY_PEM ?= ${CLIENT}.key.pem
 # subjectAltName value: CNAME first, then SAN_EXTRA; bare names become DNS: entries
 empty :=
 space := $(empty) $(empty)
@@ -95,7 +101,7 @@ vars-docker: vars-header-Docker var-print-PREFIX var-print-TAG var-print-CONTAIN
 
 # Variables for openssl
 .PHONY: vars-ssl
-vars-ssl: vars-header-SSL var-print-CNAME var-print-SAN_EXTRA var-print-SAN var-print-KEYDIR var-print-KEY_PREFIX var-print-CA_KEY var-print-CA_CERT var-print-CA_PEM var-print-SERVER var-print-SERVER_PEM var-print-CLIENT var-print-CLIENT_PEM
+vars-ssl: vars-header-SSL var-print-CNAME var-print-SAN_EXTRA var-print-SAN var-print-KEYDIR var-print-KEY_PREFIX var-print-CA_KEY var-print-CA_CERT var-print-CA_PEM var-print-SERVER var-print-SERVER_PEM var-print-SERVER_CERT_PEM var-print-SERVER_KEY_PEM var-print-CLIENT var-print-CLIENT_PEM var-print-CLIENT_CERT_PEM var-print-CLIENT_KEY_PEM
 	@echo
 
 # Variables for Python
@@ -246,8 +252,10 @@ ssl-ca-pem: ssl-ca $(CA_PEM)
 # Build CA + server certificate
 ssl-cert: ssl-key-dir ${SERVER}.crt
 
-# Build a combined server .pem (certificate + private key)
-ssl-cert-pem: ssl-cert $(SERVER_PEM)
+# Build a combined server .pem (certificate + private key), plus separate
+# cert/key PEM files for consumers that configure cert_file and key_file
+# separately (e.g. foghorn server.http.cert_file / key_file)
+ssl-cert-pem: ssl-cert $(SERVER_PEM) $(SERVER_CERT_PEM) $(SERVER_KEY_PEM)
 
 $(CA_CERT): ssl-key-dir $(CA_KEY)
 	@mkdir -p "$(dir $(CA_CERT))" || true
@@ -282,11 +290,20 @@ $(SERVER_PEM): ${SERVER}.crt ${SERVER}.key
 	@echo "== Generating ${SERVER}.pem (cert + key)"
 	cat ${SERVER}.crt ${SERVER}.key > ${SERVER}.pem
 
+$(SERVER_CERT_PEM): ${SERVER}.crt
+	@echo "== Generating ${SERVER_CERT_PEM} (cert PEM)"
+	openssl x509 -in ${SERVER}.crt -out ${SERVER_CERT_PEM} -outform PEM
+
+$(SERVER_KEY_PEM): ${SERVER}.key
+	@echo "== Generating ${SERVER_KEY_PEM} (key PEM)"
+	openssl pkey -in ${SERVER}.key -out ${SERVER_KEY_PEM}
+
 # Build CA + client certificate (clientAuth)
 ssl-client-cert: ssl-key-dir ${CLIENT}.crt
 
-# Build a combined client .pem (certificate + private key)
-ssl-client-cert-pem: ssl-client-cert $(CLIENT_PEM)
+# Build a combined client .pem (certificate + private key), plus separate
+# cert/key PEM files
+ssl-client-cert-pem: ssl-client-cert $(CLIENT_PEM) $(CLIENT_CERT_PEM) $(CLIENT_KEY_PEM)
 
 # :ssl:Client: Generate ${CLIENT} key, CSR, and sign with CA — same CA, key
 # size, validity and signing step as the server rules above. The client
@@ -309,6 +326,14 @@ $(CLIENT_PEM): ${CLIENT}.crt ${CLIENT}.key
 	@echo "== Generating $(CLIENT_PEM) (cert + key)"
 	cat ${CLIENT}.crt ${CLIENT}.key > $(CLIENT_PEM)
 
+$(CLIENT_CERT_PEM): ${CLIENT}.crt
+	@echo "== Generating $(CLIENT_CERT_PEM) (cert PEM)"
+	openssl x509 -in ${CLIENT}.crt -out $(CLIENT_CERT_PEM) -outform PEM
+
+$(CLIENT_KEY_PEM): ${CLIENT}.key
+	@echo "== Generating $(CLIENT_KEY_PEM) (key PEM)"
+	openssl pkey -in ${CLIENT}.key -out $(CLIENT_KEY_PEM)
+
 # :ssl:CA:
 $(CA_PEM): $(CA_CERT)
 	@echo "== Generating $(CA_PEM) from $(CA_CERT)"
@@ -316,7 +341,7 @@ $(CA_PEM): $(CA_CERT)
 
 # Clean up
 ssl-clean-keys:
-	rm -f ${KEYDIR}/*.key ${KEYDIR}/*.csr ${KEYDIR}/*.crt ${KEYDIR}/*.srl
+	rm -f ${KEYDIR}/*.key ${KEYDIR}/*.csr ${KEYDIR}/*.crt ${KEYDIR}/*.srl ${KEYDIR}/*.pem
 
 
 # ----------------
@@ -427,9 +452,9 @@ help:
 	@echo "  ssl-ca           - Generate only the CA key and certificate under ${KEYDIR} (.crt)"
 	@echo "  ssl-ca-pem       - Generate a PEM-encoded CA certificate ${CA_PEM} for use as a trust anchor"
 	@echo "  ssl-cert         - Generate a CA and server certificate/key pair under ${KEYDIR} for CN=${CNAME} with SAN=${SAN} (.crt/.key; add names via SAN_EXTRA=\"name1 name2 IP:1.2.3.4\"; server keys are ${KEY_PREFIX}_<cname>, set KEY_PREFIX= to rename)"
-	@echo "  ssl-cert-pem     - Generate a combined server PEM (${SERVER_PEM}) containing cert + key"
+	@echo "  ssl-cert-pem     - Generate a combined server PEM (${SERVER_PEM}) containing cert + key, plus separate ${SERVER_CERT_PEM} / ${SERVER_KEY_PEM} for cert_file/key_file use"
 	@echo "  ssl-client-cert - Generate a CA and client certificate/key pair (.crt/.key) with EKU=clientAuth + KU=digitalSignature (same CNAME/SAN/CA as ssl-cert)"
-	@echo "  ssl-client-cert-pem - Generate a combined client PEM (${CLIENT_PEM}) containing cert + key"
+	@echo "  ssl-client-cert-pem - Generate a combined client PEM (${CLIENT_PEM}) containing cert + key, plus separate $(CLIENT_CERT_PEM) / $(CLIENT_KEY_PEM)"
 	@echo "  ssl-clean-keys   - Remove generated CA and server key/cert files from ${KEYDIR}"
 
 	@echo "Git / GitHub helpers:"

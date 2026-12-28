@@ -404,9 +404,7 @@ def is_missing_tls_file_error(exc: BaseException) -> bool:
     if isinstance(exc, OSError) and getattr(exc, "errno", None) == _errno.ENOENT:
         return True
     lowered = str(exc).lower()
-    return (
-        "no such file" in lowered or "file not found" in lowered or "errno 2" in lowered
-    )
+    return "no such file" in lowered or "file not found" in lowered or "errno 2" in lowered
 
 
 def resolve_admin_tls_files(
@@ -589,7 +587,8 @@ def generate_self_signed_admin_tls(
         "(not a trust anchor): cert_file=%s key_file=%s cn=%s. "
         "Prefer a CA-signed pair via the Makefile, e.g. "
         "`make ssl-cert CNAME=%s` (writes keys/foghorn_%s.crt + .key) or "
-        "`make ssl-cert-pem CNAME=%s` (combined .pem); then set "
+        "`make ssl-cert-pem CNAME=%s` (combined .pem plus separate "
+        ".cert.pem/.key.pem for cert_file/key_file); then set "
         "server.http.cert_file / key_file (and generate: no). See docs/open-ssl-make-easy.md.",
         cert_path,
         key_path,
@@ -616,9 +615,7 @@ def warn_if_default_admin_tls_unused(
         on disk but server.http has no cert_file/key_file (TLS not enabled).
     """
 
-    default_cert, default_key = default_admin_tls_paths(
-        config_path=config_path, keys_dir=keys_dir
-    )
+    default_cert, default_key = default_admin_tls_paths(config_path=config_path, keys_dir=keys_dir)
     cert_exists = os.path.isfile(default_cert)
     key_exists = os.path.isfile(default_key)
     if not (cert_exists or key_exists):
@@ -737,9 +734,7 @@ def ensure_admin_tls_files(
 
     # Fill default paths when auto-generation is requested and none configured.
     if cert_file is None and key_file is None:
-        cert_file, key_file = default_admin_tls_paths(
-            config_path=config_path, keys_dir=keys_dir
-        )
+        cert_file, key_file = default_admin_tls_paths(config_path=config_path, keys_dir=keys_dir)
         enforce_admin_tls_path_allowlist(cert_file, key_file, config_path=config_path)
         web_cfg["cert_file"] = cert_file
         web_cfg["key_file"] = key_file

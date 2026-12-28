@@ -303,10 +303,10 @@ These targets help you create a simple CA and server certificate for local use.
   - Depends on: `ssl-key-dir`, `${SERVER}.crt`
   - Creates a key and certificate for the server (CN=`${CNAME}`, plus SAN=`${SAN}` built from `CNAME` + `SAN_EXTRA` — DNS names and `IP:` addresses).
 - `ssl-cert-pem`
-  - Depends on: `ssl-cert`, `$(SERVER_PEM)`
-  - Produces a combined server PEM containing both certificate and key.
+  - Depends on: `ssl-cert`, `$(SERVER_PEM)`, `$(SERVER_CERT_PEM)`, `$(SERVER_KEY_PEM)`
+  - Produces a combined server PEM containing both certificate and key, plus separate `${SERVER}.cert.pem` / `${SERVER}.key.pem` files for `cert_file` / `key_file` consumers.
 - `ssl-clean-keys`
-  - Deletes generated keys, CSRs, certs, and serial files from `KEYDIR`.
+  - Deletes generated keys, CSRs, certs, serial files, and PEM files from `KEYDIR`.
 
 ### Git / GitHub helpers
 

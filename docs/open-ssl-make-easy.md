@@ -51,6 +51,12 @@ The Makefile defines a few key variables that control where things are written:
 - `SERVER_PEM` (default: `${KEYDIR}/${SERVER}.pem`)
   Combined server file containing both the certificate and private key.
 
+- `SERVER_CERT_PEM` (default: `${SERVER}.cert.pem`)
+  Server certificate alone in PEM format — point `cert_file` at this.
+
+- `SERVER_KEY_PEM` (default: `${SERVER}.key.pem`)
+  Server private key alone in PEM format — point `key_file` at this.
+
 These variables are wired into the targets described below.
 
 ---
@@ -150,16 +156,23 @@ Concretely, the steps are:
 **Target:** `ssl-cert-pem`
 
 **What it does:**
-- Depends on `ssl-cert` and `${SERVER_PEM}`.
-- After `${SERVER}.crt` and `${SERVER}.key` exist, it concatenates them into a single `.pem` file:
-  - `cat ${SERVER}.crt ${SERVER}.key > ${SERVER}.pem`
+- Depends on `ssl-cert`, `${SERVER_PEM}`, `${SERVER_CERT_PEM}` and `${SERVER_KEY_PEM}`.
+- After `${SERVER}.crt` and `${SERVER}.key` exist, it:
+  - concatenates them into a single `.pem` file:
+    - `cat ${SERVER}.crt ${SERVER}.key > ${SERVER}.pem`
+  - writes the certificate as a standalone PEM file:
+    - `openssl x509 -in ${SERVER}.crt -out ${SERVER_CERT_PEM} -outform PEM`
+  - writes the private key as a standalone PEM file:
+    - `openssl pkey -in ${SERVER}.key -out ${SERVER_KEY_PEM}`
 
 **Why this matters:**
 - Many TLS servers (or libraries) accept a single PEM file containing both the certificate and private key.
-- `${SERVER}.pem` is the file you typically configure in your service.
+- Services that configure the certificate and key separately — Foghorn's `server.http.cert_file` / `key_file` included — can point at `${SERVER_CERT_PEM}` / `${SERVER_KEY_PEM}` directly.
 
 **Resulting files:**
 - `${KEYDIR}/foghorn_${CNAME}.pem`  (combined server certificate + key)
+- `${KEYDIR}/foghorn_${CNAME}.cert.pem`  (server certificate only, PEM)
+- `${KEYDIR}/foghorn_${CNAME}.key.pem`  (server private key only, PEM)
 
 ---
 
@@ -195,8 +208,8 @@ Change `CNAME=server` to any hostname you want to embed in the certificate, e.g.
 **Target:** `ssl-clean-keys`
 
 **What it does:**
-- Removes all generated keys, CSRs, certificates, and serial files in the key directory:
-  - `rm -f ${KEYDIR}/*.key ${KEYDIR}/*.csr ${KEYDIR}/*.crt ${KEYDIR}/*.srl`
+- Removes all generated keys, CSRs, certificates, serial files, and PEM files in the key directory:
+  - `rm -f ${KEYDIR}/*.key ${KEYDIR}/*.csr ${KEYDIR}/*.crt ${KEYDIR}/*.srl ${KEYDIR}/*.pem`
 
 **When to use it:**
 - When you want to start fresh, e.g. to:
@@ -239,7 +252,8 @@ If you want more control or to run the steps individually:
 
 3. Use the resulting files:
    - Trust: `${KEYDIR}/foghorn_ca.pem`
-   - Server: `${KEYDIR}/foghorn_myservice.local.pem`
+   - Server (combined): `${KEYDIR}/foghorn_myservice.local.pem`
+   - Server (separate cert/key, for `cert_file` / `key_file`): `${KEYDIR}/foghorn_myservice.local.cert.pem` and `${KEYDIR}/foghorn_myservice.local.key.pem`
 
 If you ever need to reset everything, run:
 
