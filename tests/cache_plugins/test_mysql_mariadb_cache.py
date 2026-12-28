@@ -225,6 +225,40 @@ def test_mysql_cache_plugin_initialization_custom_config() -> None:
         assert call_kwargs["connect_kwargs"] == {"autocommit": True}
 
 
+def test_mysql_cache_plugin_tls_config_passthrough() -> None:
+    """Brief: MySqlCache forwards the tls block verbatim to MySQLTTLCache.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts the tls mapping reaches the backend unchanged and that
+        the default (no tls key) is None. Validation happens in MySQLTTLCache.
+    """
+
+    from unittest.mock import MagicMock, patch
+
+    from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
+
+    with patch(
+        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
+    ) as mock_backend:
+        mock_instance = MagicMock()
+        mock_backend.return_value = mock_instance
+
+        MySqlCache()
+        assert mock_backend.call_args[1]["tls"] is None
+
+        tls = {
+            "ca_file": "~/.foghorn/keys/foghorn_ca.pem",
+            "cert_file": "~/.foghorn/keys/docker_client.pem",
+            "key_file": "~/.foghorn/keys/docker_client-key.pem",
+            "verify": True,
+        }
+        MySqlCache(tls=tls)
+        assert mock_backend.call_args[1]["tls"] == tls
+
+
 def test_mysql_cache_plugin_fallback_namespace_to_table() -> None:
     """Brief: namespace falls back to table config key.
 

@@ -27,6 +27,15 @@ server:
       # Optional: control which Python DB driver is used.
       driver: auto                 # auto | mariadb | mysql-connector-python | mysql
       driver_fallback: auto        # auto | none | <driver> | [<driver>, ...]
+      # Optional: encrypt connections with TLS. Paths accept ~ and are
+      # resolved to absolute paths and validated at load time.
+      tls:
+        ca_file: ~/.foghorn/keys/foghorn_ca.pem
+        # Optional client certificate pair (both or neither).
+        cert_file: ~/.foghorn/keys/docker_client.pem
+        key_file: ~/.foghorn/keys/docker_client-key.pem
+        # Verify the server certificate against ca_file (default: true).
+        verify: true
       min_cache_ttl: 60
   dnssec:
     mode: passthrough

@@ -18,6 +18,8 @@ Notes:
   - Config may specify:
       - driver: auto|mariadb|mysql-connector-python (or mysql)
       - driver_fallback: auto|none|<driver>|[<driver>, ...]
+      - tls: nested TLS block (ca_file, cert_file, key_file, verify); see
+        foghorn.plugins.mysql_tls for the options and driver mapping.
 """
 
 from __future__ import annotations
@@ -30,6 +32,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from foghorn.plugins.db_drivers import (
     import_mysql_driver,
+)
+from foghorn.plugins.mysql_tls import (
+    build_tls_connect_kwargs,
+    log_connection_tls_status,
+    parse_tls_block,
 )
 from foghorn.plugins.querylog.common import (
     BLOCKED_QUERY_STATUSES,
@@ -240,6 +247,9 @@ class MySqlStatsStore(SqlStatsStoreBase):
         connect_kwargs: Optional mapping of additional keyword arguments passed
             through to the underlying driver's ``connect`` function
             (for example, ssl, unix_socket).
+        tls: Optional nested TLS configuration block with keys ca_file,
+            cert_file, key_file, and verify (see foghorn.plugins.mysql_tls).
+            Explicit tls fields take precedence over connect_kwargs.
         driver: Preferred DB driver (auto|mariadb|mysql-connector-python or mysql).
         driver_fallback: Fallback policy for driver import:
             - auto (default): try the other driver as a fallback.
@@ -262,6 +272,7 @@ class MySqlStatsStore(SqlStatsStoreBase):
         database: str = "foghorn_stats",
         server_id: Optional[str] = None,
         connect_kwargs: Optional[Dict[str, Any]] = None,
+        tls: Optional[Dict[str, Any]] = None,
         async_logging: bool = True,
         max_logging_queue: int = 16384,
         batch_writes: bool = False,
@@ -289,6 +300,9 @@ class MySqlStatsStore(SqlStatsStoreBase):
             server_id: Stable identifier of the answering Foghorn instance,
                 stamped on every query-log row (defaults to the host name).
             connect_kwargs: Optional extra driver ``connect`` kwargs.
+            tls: Optional nested TLS configuration block (ca_file, cert_file,
+                key_file, verify); explicit tls fields take precedence over
+                connect_kwargs. See foghorn.plugins.mysql_tls.
             async_logging: Whether to route writes through BaseStatsStore queue.
             max_logging_queue: Maximum queued async operations.
             batch_writes: Whether SQL writes are buffered before flush.
@@ -307,6 +321,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
         Outputs:
             None.
         """
+        tls_cfg = parse_tls_block(tls, location="logging.backends[].config.tls")
+
         driver_mod, param_style = import_mysql_driver(
             driver=driver,
             driver_fallback=driver_fallback,
@@ -324,6 +340,8 @@ class MySqlStatsStore(SqlStatsStoreBase):
             kwargs["password"] = password
         if connect_kwargs:
             kwargs.update(dict(connect_kwargs))
+        # Explicit tls fields take precedence over connect_kwargs.
+        kwargs.update(build_tls_connect_kwargs(tls_cfg))
 
         self._driver = driver_mod
         self._connect_kwargs = dict(kwargs)
@@ -334,6 +352,7 @@ class MySqlStatsStore(SqlStatsStoreBase):
         )
         self._server_id = BaseStatsStore._resolve_server_id(server_id)
         self._conn = driver_mod.connect(**kwargs)
+        log_connection_tls_status(logger, "MySQL/MariaDB stats backend", tls_cfg)
 
         # Use async logging by default for SQL stats backends.
         self._async_logging = bool(async_logging)
