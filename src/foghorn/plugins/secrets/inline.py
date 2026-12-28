@@ -99,6 +99,19 @@ class InlineSecrets(SecretsStore):
       - InlineSecrets instance.
     """
 
+    @classmethod
+    def connection_security(cls, config: dict[str, Any]) -> str:
+        """Brief: The inline backend holds config material only (no network).
+
+        Inputs:
+          - config: Backend config mapping (unused).
+
+        Outputs:
+          - "local".
+        """
+
+        return "local"
+
     def __init__(self, **config: object) -> None:
         """Brief: Build in-memory catalog from inline entries.
 

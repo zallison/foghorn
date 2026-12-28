@@ -5,7 +5,7 @@ Brief:
   db_drivers import helpers and sql_safety identifier validation.
 
 Inputs:
-  - host/port/user/password/database/table (+ driver options)
+  - host/port/user/password/database/table (+ driver and tls options)
 
 Outputs:
   - MySqlSecrets instance implementing SecretsStore.
@@ -19,6 +19,11 @@ import threading
 from typing import Any
 
 from foghorn.plugins.db_drivers import import_mysql_driver
+from foghorn.plugins.mysql_tls import (
+    build_tls_connect_kwargs,
+    log_connection_tls_status,
+    parse_tls_block,
+)
 from foghorn.plugins.sql_safety import validate_sql_identifier, validate_sql_placeholder
 from foghorn.utils.type_coercion import as_int
 
@@ -36,10 +41,36 @@ class MySqlSecrets(SecretsStore):
     Inputs (**config):
       - host, port, user, password, database, table
       - driver / driver_fallback / connect_kwargs
+      - tls: required nested TLS block (ca_file/cert_file/key_file/verify/
+        verify_identity/allow_insecure); see foghorn.plugins.mysql_tls.
+        allow_insecure: true permits plaintext. Explicit tls fields take
+        precedence over connect_kwargs.
 
     Outputs:
       - MySqlSecrets instance.
     """
+
+    @classmethod
+    def connection_security(cls, config: dict[str, object]) -> str:
+        """Brief: Classify transport security from the tls block.
+
+        Inputs:
+          - config: Backend config mapping with the required tls block.
+
+        Outputs:
+          - "encrypted" when TLS kwargs will be applied; "plaintext" when tls is
+            missing or tls.allow_insecure is true without CA/cert material.
+            Malformed tls still classifies as encrypted so __init__ surfaces
+            the parse error (except bare allow_insecure plaintext).
+        """
+
+        tls = config.get("tls")
+        if not isinstance(tls, dict):
+            return "plaintext"
+        has_material = any(tls.get(k) for k in ("ca_file", "cert_file", "key_file"))
+        if bool(tls.get("allow_insecure")) and not has_material:
+            return "plaintext"
+        return "encrypted"
 
     def __init__(self, **config: object) -> None:
         """Brief: Connect and ensure secrets schema exists.
@@ -90,8 +121,15 @@ class MySqlSecrets(SecretsStore):
         if isinstance(connect_kwargs, dict):
             kwargs.update(dict(connect_kwargs))
 
+        # TLS is required unless tls.allow_insecure: true (fail closed).
+        tls_cfg = parse_tls_block(
+            config.get("tls"), location="secrets.backends[].config.tls"
+        )
+        kwargs.update(build_tls_connect_kwargs(tls_cfg))
+
         self._lock = threading.RLock()
         self._conn = driver.connect(**kwargs)
+        log_connection_tls_status(logger, tls_cfg)
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:

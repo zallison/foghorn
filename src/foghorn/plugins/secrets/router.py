@@ -527,10 +527,20 @@ def load_secrets_router(secrets_cfg: object | None) -> SecretsRouter | None:
           - id: local-files
             module: file
             config: { entries: [...] }
+
+    Notes:
+      - Transport security policy: a backend classified "plaintext" by
+        connection_security() raises unless secrets.allow_insecure is true
+        (then it is loaded with a warning). The check ignores
+        abort_on_failure and runs before instantiation so no plaintext
+        connection is made. Custom dotted-path backends default to
+        "plaintext" (fail closed).
     """
 
     if not isinstance(secrets_cfg, dict):
         return None
+
+    allow_insecure = bool(secrets_cfg.get("allow_insecure", False))
 
     backends_cfg = secrets_cfg.get("backends")
     if not isinstance(backends_cfg, list) or not backends_cfg:
@@ -554,6 +564,13 @@ def load_secrets_router(secrets_cfg: object | None) -> SecretsRouter | None:
     router = SecretsRouter()
     for index, entry in enumerate(backends_cfg):
         if not isinstance(entry, dict):
+            continue
+        # Mirror plugin removal semantics: enabled:false skips the backend.
+        if entry.get("enabled") is False:
+            logger.info(
+                "secrets.backends[%d] enabled=false; skipping",
+                index,
+            )
             continue
         module = entry.get("module") or entry.get("backend") or entry.get("type")
         if not module:
@@ -588,6 +605,48 @@ def load_secrets_router(secrets_cfg: object | None) -> SecretsRouter | None:
         abort = entry.get("abort_on_failure", entry.get("abort_on_fail", True))
         try:
             cls = get_secrets_backend_class(module_s)
+        except Exception as exc:
+            if abort:
+                raise RuntimeError(
+                    f"secrets backend {bid!r} (module={module_s}) failed to initialize: {exc}"
+                ) from exc
+            logger.warning(
+                "secrets backend %s failed to initialize; continuing: %s",
+                bid,
+                exc,
+                exc_info=True,
+            )
+            continue
+
+        # Transport security policy: plaintext backends are rejected unless
+        # secrets.allow_insecure is true. This check ignores abort_on_failure
+        # (it is a configuration policy rejection, not a connectivity failure)
+        # and runs before instantiation so no plaintext connection is made.
+        try:
+            security = cls.connection_security(dict(conf))
+        except Exception:
+            security = "plaintext"  # Fail closed on a broken classifier.
+            logger.debug(
+                "secrets backend %s connection_security failed; treating as plaintext",
+                bid,
+                exc_info=True,
+            )
+        if security == "plaintext":
+            if not allow_insecure:
+                raise ValueError(
+                    f"secrets backend {bid!r} (module={module_s}) connects without "
+                    "TLS or other encryption; configure encryption for the backend "
+                    "(e.g. a tls block or an https:// url) or set "
+                    "secrets.allow_insecure: true to allow plaintext connections"
+                )
+            logger.warning(
+                "secrets backend %s (module=%s) connects without encryption; "
+                "allowed because secrets.allow_insecure is true",
+                bid,
+                module_s,
+            )
+
+        try:
             store = cls(**dict(conf))
             router.add_backend(bid, store)
         except Exception as exc:

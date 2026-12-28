@@ -230,6 +230,23 @@ class KeycloakSecretsStore(SecretsStore):
         validate_connection() (token fetch + entity fetch).
     """
 
+    @classmethod
+    def connection_security(cls, config: dict[str, Any]) -> str:
+        """Brief: An https:// url is encrypted; anything else is plaintext.
+
+        Inputs:
+          - config: Backend config mapping with the url.
+
+        Outputs:
+          - "encrypted" for an https:// url, "plaintext" otherwise (including
+            a missing url, which __init__ rejects with a clearer error).
+        """
+
+        url = str(config.get("url") or "").strip().lower()
+        if url.startswith("https://"):
+            return "encrypted"
+        return "plaintext"
+
     def __init__(self, **config: object) -> None:
         """Brief: Validate config and prepare the HTTP session (no network).
 

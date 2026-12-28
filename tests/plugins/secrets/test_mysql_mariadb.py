@@ -72,6 +72,7 @@ def mysql_secrets(mock_driver_info, mock_conn):
             "password": "testpassword",
             "database": "testdb",
             "table": "test_secrets",
+            "tls": {"allow_insecure": True},
         }
         secrets = MySqlSecrets(**config)
         # Reset call history from __init__/_ensure_schema so per-test asserts are clean.
@@ -148,6 +149,7 @@ def _make_secrets(mock_driver_info, mock_conn, **overrides):
         "password": "testpassword",
         "database": "testdb",
         "table": "test_secrets",
+        "tls": {"allow_insecure": True},
     }
     config.update(overrides)
     with patch(
@@ -181,6 +183,7 @@ def test_mysql_secrets_init_creates_schema(mock_driver_info, mock_conn):
             password="p",
             database="db",
             table="test_secrets",
+            tls={"allow_insecure": True},
         )
 
     assert secrets._table == "test_secrets"
@@ -283,6 +286,7 @@ def test_mysql_secrets_init_legacy_kind_column_raises(mock_driver_info, mock_con
                 password="p",
                 database="db",
                 table="test_secrets",
+                tls={"allow_insecure": True},
             )
 
 
@@ -312,6 +316,7 @@ def test_mysql_secrets_init_both_kind_and_type_warns(
                 password="p",
                 database="db",
                 table="test_secrets",
+                tls={"allow_insecure": True},
             )
 
     assert secrets._table == "test_secrets"
@@ -344,6 +349,7 @@ def test_mysql_secrets_init_migrated_schema_is_quiet(
                 password="p",
                 database="db",
                 table="test_secrets",
+                tls={"allow_insecure": True},
             )
 
     assert secrets._table == "test_secrets"
@@ -689,3 +695,277 @@ def test_mysql_secrets_ph_helper(mysql_secrets):
     assert secrets._ph(0) == "%s"
     assert secrets._ph(1) == "%s"
     assert secrets._ph(3) == "%s, %s, %s"
+
+
+# --- TLS block tests (foghorn.plugins.mysql_tls integration) ---
+
+
+def _init_with_tls_config(monkeypatch, *, tls=None, connect_kwargs=None):
+    """Brief: Build MySqlSecrets against a fake driver, capturing connect kwargs.
+
+    Inputs:
+      - monkeypatch: pytest fixture used to patch the driver import.
+      - tls: Optional tls config block passed through to the backend.
+      - connect_kwargs: Optional additional connect kwargs.
+
+    Outputs:
+      - (secrets, driver, conn): store instance and fake driver/connection.
+    """
+
+    conn = MagicMock()
+    cursor = MagicMock()
+    conn.cursor.return_value = cursor
+    driver = MagicMock()
+    driver.connect.return_value = conn
+    monkeypatch.setattr(
+        "foghorn.plugins.secrets.mysql_mariadb.import_mysql_driver",
+        lambda **_kwargs: (driver, "format"),
+    )
+    config: dict = {
+        "host": "localhost",
+        "user": "testuser",
+        "password": "testpassword",
+        "database": "testdb",
+        "table": "test_secrets",
+        # Default to explicit plaintext opt-out for unit tests without PEM fixtures.
+        "tls": {"allow_insecure": True},
+    }
+    if connect_kwargs is not None:
+        config["connect_kwargs"] = connect_kwargs
+    if tls is not None:
+        config["tls"] = tls
+    secrets = MySqlSecrets(**config)
+    return secrets, driver, conn
+
+
+def _tls_files(tmp_path) -> dict:
+    """Brief: Create dummy TLS files and return them as a tls config block.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - dict: tls block with ca_file/cert_file/key_file paths (inert content;
+        the backend only checks existence/readability).
+    """
+
+    ca = tmp_path / "ca.pem"
+    ca.write_text("dummy CA bundle\n")
+    cert = tmp_path / "client.pem"
+    cert.write_text("dummy client certificate\n")
+    key = tmp_path / "client-key.pem"
+    key.write_text("dummy client key\n")
+    return {"ca_file": str(ca), "cert_file": str(cert), "key_file": str(key)}
+
+
+def test_mysql_secrets_tls_passes_driver_kwargs(monkeypatch, tmp_path) -> None:
+    """Brief: A tls block translates to ssl_* driver connect kwargs.
+
+    Inputs:
+      - tls block with ca_file/cert_file/key_file.
+
+    Outputs:
+      - None; asserts driver.connect received ssl_ca/ssl_cert/ssl_key and
+        ssl_verify_cert=True.
+    """
+
+    files = _tls_files(tmp_path)
+    _secrets, driver, _conn = _init_with_tls_config(monkeypatch, tls=files)
+    kwargs = driver.connect.call_args.kwargs
+    assert kwargs["ssl_ca"] == files["ca_file"]
+    assert kwargs["ssl_cert"] == files["cert_file"]
+    assert kwargs["ssl_key"] == files["key_file"]
+    assert kwargs["ssl_verify_cert"] is True
+
+
+def test_mysql_secrets_tls_verify_false(monkeypatch, tmp_path) -> None:
+    """Brief: tls.verify=false disables certificate verification.
+
+    Inputs:
+      - tls block with verify=False.
+
+    Outputs:
+      - None; asserts ssl_verify_cert=False reached the driver.
+    """
+
+    files = _tls_files(tmp_path)
+    files["verify"] = False
+    _secrets, driver, _conn = _init_with_tls_config(monkeypatch, tls=files)
+    assert driver.connect.call_args.kwargs["ssl_verify_cert"] is False
+
+
+def test_mysql_secrets_warn_without_tls(monkeypatch, caplog) -> None:
+    """Brief: WARN is logged when tls.allow_insecure permits plaintext.
+
+    Inputs:
+      - tls.allow_insecure true (default helper path).
+
+    Outputs:
+      - None; asserts a WARNING record mentioning 'without TLS'.
+    """
+
+    with caplog.at_level(
+        logging.WARNING, logger="foghorn.plugins.secrets.mysql_mariadb"
+    ):
+        _init_with_tls_config(monkeypatch, tls={"allow_insecure": True})
+
+    assert any(
+        r.levelno == logging.WARNING
+        and "without TLS" in r.getMessage()
+        and "allow_insecure" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_mysql_secrets_missing_tls_raises(monkeypatch) -> None:
+    """Brief: Missing tls block fails closed.
+
+    Inputs:
+      - Explicit tls=None after helper default removed.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+
+    with pytest.raises(ValueError, match="tls is required"):
+        # Bypass helper default by constructing config without tls.
+        conn = MagicMock()
+        cursor = MagicMock()
+        conn.cursor.return_value = cursor
+        driver = MagicMock()
+        driver.connect.return_value = conn
+        monkeypatch.setattr(
+            "foghorn.plugins.secrets.mysql_mariadb.import_mysql_driver",
+            lambda **_kwargs: (driver, "format"),
+        )
+        MySqlSecrets(
+            host="localhost",
+            user="u",
+            password="p",
+            database="db",
+            table="t",
+        )
+
+
+def test_mysql_secrets_info_with_tls(monkeypatch, tmp_path, caplog) -> None:
+    """Brief: INFO is logged after connect when TLS is enabled; no WARN.
+
+    Inputs:
+      - tls block with CA and client cert/key.
+
+    Outputs:
+      - None; asserts an INFO 'TLS enabled' record and no 'without TLS' WARN.
+    """
+
+    files = _tls_files(tmp_path)
+    with caplog.at_level(
+        logging.INFO, logger="foghorn.plugins.secrets.mysql_mariadb"
+    ):
+        _init_with_tls_config(monkeypatch, tls=files)
+
+    assert any(
+        r.levelno == logging.INFO and "TLS enabled" in r.getMessage()
+        for r in caplog.records
+    )
+    assert not any(
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_mysql_secrets_tls_cert_without_key_raises(monkeypatch, tmp_path) -> None:
+    """Brief: cert_file without key_file raises with both names in the error.
+
+    Inputs:
+      - tls block missing key_file.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+
+    files = _tls_files(tmp_path)
+    files.pop("key_file")
+    with pytest.raises(ValueError, match=r"cert_file.*key_file"):
+        _init_with_tls_config(monkeypatch, tls=files)
+
+
+def test_mysql_secrets_tls_unknown_option_raises(monkeypatch, tmp_path) -> None:
+    """Brief: Unknown tls keys raise instead of being silently dropped.
+
+    Inputs:
+      - tls block with an extra key.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+
+    files = _tls_files(tmp_path)
+    files["server_name"] = "db.example"
+    with pytest.raises(ValueError, match="unknown tls option"):
+        _init_with_tls_config(monkeypatch, tls=files)
+
+
+def test_mysql_secrets_tls_empty_block_raises(monkeypatch) -> None:
+    """Brief: An empty tls block is a config mistake and raises.
+
+    Inputs:
+      - Empty tls mapping.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+
+    with pytest.raises(ValueError, match="tls block is empty"):
+        _init_with_tls_config(monkeypatch, tls={})
+
+
+def test_mysql_secrets_tls_non_mapping_raises(monkeypatch) -> None:
+    """Brief: A non-mapping tls value raises with the allowed keys named.
+
+    Inputs:
+      - tls set to a string.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+
+    with pytest.raises(ValueError, match="tls must be a mapping"):
+        _init_with_tls_config(monkeypatch, tls="yes")
+
+
+def test_mysql_secrets_tls_precedence_over_connect_kwargs(
+    monkeypatch, tmp_path
+) -> None:
+    """Brief: Explicit tls fields win over conflicting connect_kwargs entries.
+
+    Inputs:
+      - connect_kwargs with ssl_ca plus a tls block with its own ca_file.
+
+    Outputs:
+      - None; asserts the tls ca_file overrode connect_kwargs and unrelated
+        connect_kwargs survive.
+    """
+
+    files = _tls_files(tmp_path)
+    _secrets, driver, _conn = _init_with_tls_config(
+        monkeypatch,
+        connect_kwargs={"ssl_ca": "ignored.pem", "autocommit": True},
+        tls=files,
+    )
+    kwargs = driver.connect.call_args.kwargs
+    assert kwargs["ssl_ca"] == files["ca_file"]
+    assert kwargs["autocommit"] is True
+
+
+def test_mysql_secrets_connection_security():
+    """Brief: connection_security reflects the configured tls block.
+
+    Inputs:
+      - Config with and without a tls block.
+
+    Outputs:
+      - None; asserts "encrypted" with a tls block, "plaintext" without.
+    """
+
+    assert MySqlSecrets.connection_security({"tls": {"verify": True}}) == "encrypted"
+    assert MySqlSecrets.connection_security({}) == "plaintext"

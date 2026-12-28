@@ -260,6 +260,28 @@ class SecretsStore:
 
     aliases: tuple[str, ...] = ()
 
+    @classmethod
+    def connection_security(cls, config: dict[str, Any]) -> str:
+        """Brief: Classify this backend's transport security for a config.
+
+        Inputs:
+          - config: Backend config mapping (secrets.backends[].config).
+
+        Outputs:
+          - str: "local" (no network transport), "encrypted" (TLS or other
+            encryption), or "plaintext" (unencrypted network transport).
+
+        Notes:
+          - The default is "plaintext" so custom/dotted-path backends fail
+            closed: the router rejects plaintext backends unless
+            secrets.allow_insecure is true. Local backends override to
+            "local"; remote backends override with their own check.
+          - Classification must not connect or raise for ordinary configs;
+            malformed config is reported by __init__.
+        """
+
+        return "plaintext"
+
     def __init__(self, **config: object) -> None:
         """Brief: Initialize with backend-specific configuration.
 

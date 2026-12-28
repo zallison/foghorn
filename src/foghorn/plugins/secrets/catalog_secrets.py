@@ -636,6 +636,19 @@ class CatalogSecrets(SecretsStore):
         the file backend's *_file path fields.
     """
 
+    @classmethod
+    def connection_security(cls, config: dict[str, Any]) -> str:
+        """Brief: The catalog backend reads local files only (no network).
+
+        Inputs:
+          - config: Backend config mapping (unused).
+
+        Outputs:
+          - "local".
+        """
+
+        return "local"
+
     def __init__(self, **config: object) -> None:
         """Brief: Resolve file specs and load the catalog.
 

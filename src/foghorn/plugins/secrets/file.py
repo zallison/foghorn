@@ -263,6 +263,19 @@ class FileSecrets(SecretsStore):
         a directory to index DNSSEC keys.
     """
 
+    @classmethod
+    def connection_security(cls, config: dict[str, Any]) -> str:
+        """Brief: The file backend reads local paths only (no network).
+
+        Inputs:
+          - config: Backend config mapping (unused).
+
+        Outputs:
+          - "local".
+        """
+
+        return "local"
+
     def __init__(self, **config: object) -> None:
         """Brief: Build in-memory catalog from path-backed entries.
 

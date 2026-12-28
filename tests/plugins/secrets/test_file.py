@@ -1034,3 +1034,16 @@ def test_file_data_root_blocks_dir_path_escape(
             )
     finally:
         set_data_root(None)
+
+
+def test_file_connection_security_is_local():
+    """Brief: The file backend classifies as local (no network transport).
+
+    Inputs:
+      - Empty config.
+
+    Outputs:
+      - None; asserts "local".
+    """
+
+    assert FileSecrets.connection_security({}) == "local"

@@ -100,5 +100,13 @@ class SecretsConfig(StrictModel):
         default=True,
         description="Default abort policy for single-backend shorthand.",
     )
+    allow_insecure: bool = Field(
+        default=False,
+        description=(
+            "When true, secrets backends that connect without TLS or other "
+            "encryption log a warning instead of aborting startup. When false "
+            "(default), a plaintext backend raises and aborts startup."
+        ),
+    )
 
     model_config = ConfigDict(extra="forbid")

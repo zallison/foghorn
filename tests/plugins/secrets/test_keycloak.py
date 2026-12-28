@@ -1095,3 +1095,20 @@ def test_registry_resolves_keycloak_alias():
     """
 
     assert get_secrets_backend_class("keycloak") is KeycloakSecretsStore
+
+
+def test_keycloak_connection_security_by_url_scheme():
+    """Brief: connection_security depends on the url scheme.
+
+    Inputs:
+      - https://, http:// and missing urls.
+
+    Outputs:
+      - None; asserts "encrypted" for https and "plaintext" otherwise.
+    """
+
+    assert (
+        KeycloakSecretsStore.connection_security({"url": "https://kc.example.org"}) == "encrypted"
+    )
+    assert KeycloakSecretsStore.connection_security({"url": "http://kc.example.org"}) == "plaintext"
+    assert KeycloakSecretsStore.connection_security({}) == "plaintext"

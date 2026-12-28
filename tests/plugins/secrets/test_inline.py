@@ -550,3 +550,16 @@ def test_inline_rejects_username_user_password_file_fields():
         ]
     )
     assert store.list()[0].id == "f2"
+
+
+def test_inline_connection_security_is_local():
+    """Brief: The inline backend classifies as local (no network transport).
+
+    Inputs:
+      - Empty config.
+
+    Outputs:
+      - None; asserts "local".
+    """
+
+    assert InlineSecrets.connection_security({}) == "local"

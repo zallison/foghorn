@@ -1535,3 +1535,16 @@ def test_router_integration_module_json(tmp_path: Path) -> None:
     assert shorthand is not None
     rec2 = shorthand.resolve_ref({"id": "json_files", "key": "admin-token"})
     assert rec2 is not None and rec2.token == "foo"
+
+
+def test_catalog_connection_security_is_local():
+    """Brief: The catalog backend classifies as local (no network transport).
+
+    Inputs:
+      - Empty config.
+
+    Outputs:
+      - None; asserts "local".
+    """
+
+    assert CatalogSecrets.connection_security({}) == "local"

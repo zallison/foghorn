@@ -995,6 +995,20 @@ def fake_backend_class(monkeypatch):
 
     def install(factory):
         class _FakeBackend(FakeStore):
+            @classmethod
+            def connection_security(cls, config: dict[str, Any]) -> str:
+                """Brief: Mechanics fixtures declare a local transport.
+
+                Inputs:
+                  - config: Backend config (unused).
+
+                Outputs:
+                  - "local" so the transport policy check does not interfere
+                    with router mechanics under test.
+                """
+
+                return "local"
+
             def __init__(self, **config: Any) -> None:
                 super().__init__()
                 store = factory(config)
@@ -1345,3 +1359,235 @@ def test_load_router_returns_none_when_all_backends_skipped(fake_backend_class):
 
     fake_backend_class(lambda config: FakeStore(probe_ok=True))
     assert load_secrets_router({"backends": ["junk"]}) is None
+
+
+# ---------------------------------------------------------------------------
+# load_secrets_router: transport security policy
+# ---------------------------------------------------------------------------
+
+
+def _install_security_backend(monkeypatch, security):
+    """Brief: Install a fake backend class with a fixed security classification.
+
+    Inputs:
+      - monkeypatch: pytest fixture used to patch registry lookup.
+      - security: Value returned by connection_security ("local"/"encrypted"/
+        "plaintext").
+
+    Outputs:
+      - The fake class installed as get_secrets_backend_class.
+    """
+
+    class _SecurityBackend(SecretsStore):
+        @classmethod
+        def connection_security(cls, config: dict[str, Any]) -> str:
+            """Brief: Return the fixed security classification.
+
+            Inputs:
+              - config: Backend config (unused).
+
+            Outputs:
+              - security.
+            """
+
+            return security
+
+        def __init__(self, **config: Any) -> None:
+            """Brief: Accept any config.
+
+            Inputs:
+              - **config: Backend config.
+
+            Outputs:
+              - None.
+            """
+
+            super().__init__(**config)
+
+        def validate_connection(self) -> bool:
+            """Brief: Probe always succeeds.
+
+            Inputs:
+              - None.
+
+            Outputs:
+              - True.
+            """
+
+            return True
+
+    monkeypatch.setattr(
+        router_mod, "get_secrets_backend_class", lambda _ident: _SecurityBackend
+    )
+    return _SecurityBackend
+
+
+def test_load_router_plaintext_backend_raises(monkeypatch):
+    """Brief: A plaintext backend aborts startup unless allow_insecure is set.
+
+    Inputs:
+      - A backend classified "plaintext"; no allow_insecure.
+
+    Outputs:
+      - Asserts ValueError naming the backend, module and allow_insecure.
+    """
+
+    _install_security_backend(monkeypatch, "plaintext")
+    with pytest.raises(ValueError, match="allow_insecure"):
+        load_secrets_router(
+            {"backends": [{"id": "db", "module": "mysql", "config": {}}]}
+        )
+
+
+def test_load_router_plaintext_backend_allowed_with_allow_insecure(
+    monkeypatch, caplog
+):
+    """Brief: allow_insecure downgrades the plaintext rejection to a warning.
+
+    Inputs:
+      - A backend classified "plaintext"; secrets.allow_insecure: true.
+
+    Outputs:
+      - Asserts the backend loads and a warning mentioning allow_insecure logs.
+    """
+
+    _install_security_backend(monkeypatch, "plaintext")
+    with caplog.at_level(logging.WARNING, logger=router_mod.logger.name):
+        rt = load_secrets_router(
+            {
+                "allow_insecure": True,
+                "backends": [{"id": "db", "module": "mysql", "config": {}}],
+            }
+        )
+    assert rt is not None and rt.backend_ids == ["db"]
+    assert any(
+        r.levelno == logging.WARNING and "allow_insecure" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_load_router_policy_error_ignores_abort_on_failure(monkeypatch):
+    """Brief: The plaintext policy check ignores abort_on_failure=false.
+
+    Inputs:
+      - A plaintext backend with abort_on_failure: false.
+
+    Outputs:
+      - Asserts ValueError still raises (policy is absolute).
+    """
+
+    _install_security_backend(monkeypatch, "plaintext")
+    with pytest.raises(ValueError, match="allow_insecure"):
+        load_secrets_router(
+            {
+                "backends": [
+                    {
+                        "id": "db",
+                        "module": "mysql",
+                        "config": {},
+                        "abort_on_failure": False,
+                    }
+                ]
+            }
+        )
+
+
+def test_load_router_encrypted_backend_loads_silently(monkeypatch, caplog):
+    """Brief: An encrypted backend loads without a plaintext warning.
+
+    Inputs:
+      - A backend classified "encrypted".
+
+    Outputs:
+      - Asserts the backend loads and no 'without encryption' warning logs.
+    """
+
+    _install_security_backend(monkeypatch, "encrypted")
+    with caplog.at_level(logging.WARNING, logger=router_mod.logger.name):
+        rt = load_secrets_router(
+            {
+                "backends": [
+                    {
+                        "id": "kc",
+                        "module": "keycloak",
+                        "config": {"url": "https://kc.example.org"},
+                    }
+                ]
+            }
+        )
+    assert rt is not None and rt.backend_ids == ["kc"]
+    assert not any(
+        "without encryption" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_load_router_shorthand_plaintext_raises(monkeypatch):
+    """Brief: The single-backend shorthand honors the policy too.
+
+    Inputs:
+      - module+config shorthand with a plaintext backend.
+
+    Outputs:
+      - Asserts ValueError naming allow_insecure.
+    """
+
+    _install_security_backend(monkeypatch, "plaintext")
+    with pytest.raises(ValueError, match="allow_insecure"):
+        load_secrets_router({"module": "mysql", "config": {}})
+
+
+def test_load_router_classification_failure_fails_closed(monkeypatch):
+    """Brief: A raising connection_security is treated as plaintext.
+
+    Inputs:
+      - A backend whose connection_security raises.
+
+    Outputs:
+      - Asserts ValueError (fail closed) unless allow_insecure is set.
+    """
+
+    class _BrokenClassifier(SecretsStore):
+        @classmethod
+        def connection_security(cls, config: dict[str, Any]) -> str:
+            """Brief: Raise to simulate a broken custom classifier.
+
+            Inputs:
+              - config: Backend config (unused).
+
+            Outputs:
+              - Never returns; raises RuntimeError.
+            """
+
+            raise RuntimeError("boom")
+
+        def __init__(self, **config: Any) -> None:
+            """Brief: Accept any config.
+
+            Inputs:
+              - **config: Backend config.
+
+            Outputs:
+              - None.
+            """
+
+            super().__init__(**config)
+
+        def validate_connection(self) -> bool:
+            """Brief: Probe always succeeds.
+
+            Inputs:
+              - None.
+
+            Outputs:
+              - True.
+            """
+
+            return True
+
+    monkeypatch.setattr(
+        router_mod, "get_secrets_backend_class", lambda _ident: _BrokenClassifier
+    )
+    with pytest.raises(ValueError, match="allow_insecure"):
+        load_secrets_router(
+            {"backends": [{"id": "x", "module": "custom.x", "config": {}}]}
+        )
