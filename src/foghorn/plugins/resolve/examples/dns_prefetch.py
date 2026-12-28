@@ -62,7 +62,7 @@ class DnsPrefetch(BasePlugin):
     Example use in YAML config:
 
         plugins:
-          - module: dns_prefetch
+          - type: dns_prefetch
             config:
               interval_seconds: 60
               prefetch_top_n: 100
@@ -329,7 +329,8 @@ class DnsPrefetch(BasePlugin):
 
         try:
             qtype_num = QTYPE.get(qtype_name, None)
-        except Exception:
+        except Exception as exc:
+            logger.debug("DnsPrefetch: bad qtype %r (%s)", qtype_name, exc)
             qtype_num = None
         if qtype_num is None:
             return

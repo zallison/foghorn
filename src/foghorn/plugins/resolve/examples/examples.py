@@ -60,7 +60,7 @@ class Examples(BasePlugin):
 
     Example usage (YAML):
         plugins:
-          - module: examples | foghorn.plugins.examples.Examples
+          - type: examples
             config:
               max_subdomains: 5
               max_length_no_dots: 50
@@ -114,13 +114,9 @@ class Examples(BasePlugin):
         if isinstance(rewrite_config, list):
             for rule in rewrite_config:
                 if isinstance(rule, dict):
-                    qtypes = [
-                        str(s).upper() for s in rule.get("apply_to_qtypes", ["*"])
-                    ]
+                    qtypes = [str(s).upper() for s in rule.get("apply_to_qtypes", ["*"])]
                     ip = str(rule.get("ip_override", "127.0.0.1"))
-                    self.rewrite_rules.append(
-                        {"apply_to_qtypes": qtypes, "ip_override": ip}
-                    )
+                    self.rewrite_rules.append({"apply_to_qtypes": qtypes, "ip_override": ip})
 
     def _qtype_name(self, qtype: Union[int, str]) -> str:
         """
@@ -192,9 +188,8 @@ class Examples(BasePlugin):
 
         try:
             name = str(qname).rstrip(".")
-        except (
-            Exception
-        ):  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
+        except Exception as exc:  # pragma: no cover - defensive conversion
+            logger.debug("Examples: bad qname %r (%s)", qname, exc)
             name = str(qname)
 
         if not self._applies(qtype):

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, List, Optional, Tuple
 
 from dnslib import QTYPE, RR, TXT, DNSHeader, DNSRecord
-from pydantic import BaseModel, ConfigDict, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from foghorn.plugins.resolve.base import (
     BasePlugin,
@@ -77,8 +77,9 @@ class FingerConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    @validator("domain", pre=True)
-    def _normalize_domain(cls, v: object) -> str:  # type: ignore[override]
+    @field_validator("domain", mode="before")
+    @classmethod
+    def _normalize_domain(cls, v: object) -> str:
         """Brief: Normalize the configured domain suffix.
 
         Inputs:
@@ -93,8 +94,9 @@ class FingerConfig(BaseModel):
             raise ValueError("FingerConfig.domain must be a non-empty string")
         return text.rstrip(".").lower()
 
-    @validator("policy", pre=True)
-    def _normalize_policy(cls, v: object) -> str:  # type: ignore[override]
+    @field_validator("policy", mode="before")
+    @classmethod
+    def _normalize_policy(cls, v: object) -> str:
         """Brief: Normalize policy to either "allow" or "deny".
 
         Inputs:
@@ -221,9 +223,7 @@ def _resolve_user_finger_path(username: str) -> Optional[str]:
         # let the caller decide whether the file exists.
         return fallback
     except Exception as exc:  # pragma: no cover - defensive: OS-specific errors
-        logger.warning(
-            "Finger: failed to resolve passwd entry for %s: %s", username, exc
-        )
+        logger.warning("Finger: failed to resolve passwd entry for %s: %s", username, exc)
         return fallback
 
     home = getattr(pw_entry, "pw_dir", None) or ""
@@ -327,7 +327,8 @@ class Finger(BasePlugin):
         raw_ttl = self.config.get("ttl", getattr(self.__class__, "ttl", 300))
         try:
             self._ttl = int(raw_ttl)  # type: ignore[call-overload]
-        except Exception:
+        except Exception as exc:
+            logger.debug("Finger: bad ttl %r (%s); using 300", raw_ttl, exc)
             self._ttl = 300
 
     def pre_resolve(
@@ -435,9 +436,7 @@ class Finger(BasePlugin):
 
         if not text:
             # Empty content: fall back to normal resolution.
-            logger.debug(
-                "Finger: empty .finger content for user %s at %s", username, path
-            )
+            logger.debug("Finger: empty .finger content for user %s at %s", username, path)
             return None
 
         try:
@@ -446,9 +445,7 @@ class Finger(BasePlugin):
             logger.warning("Finger: failed to parse request for %s: %s", qname, exc)
             return None
 
-        reply = DNSRecord(
-            DNSHeader(id=request.header.id, qr=1, aa=1, ra=1), q=request.q
-        )
+        reply = DNSRecord(DNSHeader(id=request.header.id, qr=1, aa=1, ra=1), q=request.q)
         reply.add_answer(
             RR(
                 rname=request.q.qname,

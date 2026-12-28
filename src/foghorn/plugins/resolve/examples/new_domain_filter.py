@@ -65,7 +65,7 @@ class NewDomainFilterExample(BasePlugin):
     Example use in YAML config:
 
         plugins:
-          - module: foghorn.plugins.new_domain_filter.NewDomainFilterExample
+          - type: new_domain
             config:
               threshold_days: 30
     """
@@ -105,15 +105,9 @@ class NewDomainFilterExample(BasePlugin):
         self.threshold_days: int = int(self.config.get("threshold_days", 7))
 
         # Caching configuration
-        self.whois_db_path: str = self.config.get(
-            "whois_db_path", "./config/var/whois_cache.db"
-        )
-        self.whois_cache_ttl_seconds: int = int(
-            self.config.get("whois_cache_ttl_seconds", 3600)
-        )
-        self.whois_refresh_seconds: int = int(
-            self.config.get("whois_refresh_seconds", 86400)
-        )
+        self.whois_db_path: str = self.config.get("whois_db_path", "./config/var/whois_cache.db")
+        self.whois_cache_ttl_seconds: int = int(self.config.get("whois_cache_ttl_seconds", 3600))
+        self.whois_refresh_seconds: int = int(self.config.get("whois_refresh_seconds", 86400))
 
         # In-memory cache and persistent DB for WHOIS results
         self._whois_cache = get_current_namespaced_cache(
@@ -222,10 +216,8 @@ class NewDomainFilterExample(BasePlugin):
             try:
                 ts = int(cached.decode())
                 return dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc)
-            except (
-                Exception
-            ):  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
-                pass  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
+            except Exception as exc:  # pragma: no cover - defensive cache decode
+                logger.debug("NewDomainFilter: bad cached age for %s (%s)", domain, exc)
 
         # 2) Persistent DB cache
         rec = self._db_get_creation_record(domain)
@@ -252,9 +244,7 @@ class NewDomainFilterExample(BasePlugin):
 
         # Persist and cache
         self._db_upsert_creation_record(domain, creation_ts, now_ts)
-        self._whois_cache.set(
-            (domain, 1), self.whois_cache_ttl_seconds, str(creation_ts).encode()
-        )
+        self._whois_cache.set((domain, 1), self.whois_cache_ttl_seconds, str(creation_ts).encode())
         return creation_date
 
     def _whois_lookup_creation_date(self, domain: str) -> Optional[dt.datetime]:
@@ -293,9 +283,7 @@ class NewDomainFilterExample(BasePlugin):
         if _pythonwhois_mod is not None:
             try:
                 data = _pythonwhois_mod.get_whois(domain)
-                creation_date = (
-                    data.get("creation_date") if isinstance(data, dict) else None
-                )
+                creation_date = data.get("creation_date") if isinstance(data, dict) else None
                 if creation_date:
                     if isinstance(creation_date, list):
                         creation_date = min(creation_date)
@@ -351,17 +339,13 @@ class NewDomainFilterExample(BasePlugin):
             Optional[tuple[int,int]] - (creation_ts, fetched_at) or None.
         """
         cur = self._conn.cursor()
-        cur.execute(
-            "SELECT creation_ts, fetched_at FROM domain_whois WHERE domain=?", (domain,)
-        )
+        cur.execute("SELECT creation_ts, fetched_at FROM domain_whois WHERE domain=?", (domain,))
         row = cur.fetchone()
         if not row:
             return None
         return int(row[0]), int(row[1])
 
-    def _db_upsert_creation_record(
-        self, domain: str, creation_ts: int, now_ts: int
-    ) -> None:
+    def _db_upsert_creation_record(self, domain: str, creation_ts: int, now_ts: int) -> None:
         """
         Inserts or updates WHOIS record for domain.
 

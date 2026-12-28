@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from dnslib import QTYPE, RR, TXT, DNSHeader, DNSRecord
 
 from foghorn.plugins.resolve.base import BasePlugin, PluginContext, PluginDecision
+
+logger = logging.getLogger(__name__)
 
 
 class Echo(BasePlugin):
@@ -37,7 +40,8 @@ class Echo(BasePlugin):
 
         try:
             request = DNSRecord.parse(req)
-        except Exception:
+        except Exception as exc:
+            logger.debug("Echo: failed to parse request (%s)", exc)
             return None
 
         name = BasePlugin.normalize_qname(qname, lower=False, strip_trailing_dot=True)
