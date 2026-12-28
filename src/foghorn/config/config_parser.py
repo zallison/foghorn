@@ -44,6 +44,32 @@ _UPSTREAM_URL_SCHEME_TO_TRANSPORT = {
 }
 
 
+def _reject_excessive_yaml_aliases(text: str, *, max_aliases: int = 100) -> None:
+    """Brief: Reject YAML with too many anchor/alias markers (billion-laughs).
+
+    Inputs:
+      - text: Raw YAML text.
+      - max_aliases: Maximum allowed combined '&' anchors and '*' aliases.
+
+    Outputs:
+      - None.
+
+    Raises:
+      - ValueError when the threshold is exceeded.
+    """
+
+    # Cheap pre-scan before safe_load. Exact parse still validates structure;
+    # this only blocks pathological expansion inputs.
+    anchors = text.count("\n&") + text.count(" &") + (1 if text.startswith("&") else 0)
+    anchors += text.count(": &")
+    aliases = text.count("*")
+    if anchors + aliases > int(max_aliases):
+        raise ValueError(
+            f"YAML anchor/alias count exceeds safety limit ({max_aliases}); "
+            "refusing to parse (possible billion-laughs expansion)"
+        )
+
+
 def _is_var_key(key: str) -> bool:
     """Brief: Validate whether a string is a supported variable key name.
 
@@ -94,8 +120,11 @@ def _parse_yaml_value(text: str, *, name: str | None = None) -> Any:
     """
 
     try:
+        _reject_excessive_yaml_aliases(text)
         return yaml.safe_load(text)
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, ValueError) and "YAML anchor" in str(exc):
+            raise
         if name:
             logging.getLogger("foghorn.config.variables").warning(
                 "Config variable %s is not valid YAML; using the raw string value",
@@ -447,7 +476,9 @@ def parse_config_file(
 
     try:
         with open(config_path, "r", encoding="utf-8") as f:
-            cfg: dict[str, Any] = yaml.safe_load(f) or {}
+            raw_text = f.read()
+        _reject_excessive_yaml_aliases(raw_text)
+        cfg: dict[str, Any] = yaml.safe_load(raw_text) or {}
     except FileNotFoundError as exc:
         raise ValueError(f"Configuration file not found: {config_path}") from exc
     except OSError as exc:

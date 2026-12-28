@@ -118,9 +118,9 @@ class ListenerConnLimits(StrictModel):
       - Fields mixed into tcp/dot listener models.
     """
 
-    max_connections: int = Field(default=1024, ge=1)
-    max_connections_per_ip: int = Field(default=64, ge=1)
-    max_queries_per_connection: int = Field(default=100, ge=1)
+    max_connections: int = Field(default=1024, ge=1, le=1_000_000)
+    max_connections_per_ip: int = Field(default=64, ge=1, le=1_000_000)
+    max_queries_per_connection: int = Field(default=100, ge=1, le=1_000_000)
     idle_timeout_seconds: SecondsFloat = Field(default=15.0, ge=0)
     overload_response: OverloadResponse | None = Field(
         default=None,
@@ -141,9 +141,9 @@ class ListenerUdp(StrictModel):
     enabled: bool | None = None
     host: str | None = None
     port: PortInt | None = None
-    max_inflight: int = Field(default=1024, ge=1)
-    max_inflight_per_ip: int = Field(default=64, ge=1)
-    max_query_bytes: BytesInt = Field(default=4096, ge=12)
+    max_inflight: int = Field(default=1024, ge=1, le=1_000_000)
+    max_inflight_per_ip: int = Field(default=64, ge=1, le=1_000_000)
+    max_query_bytes: BytesInt = Field(default=4096, ge=12, le=65535)
     max_response_bytes: BytesInt | None = Field(default=None, ge=0)
     overload_response: OverloadResponse | None = None
     max_inflight_by_cidr: list[UdpCidrInflightLimit] | None = Field(
@@ -449,7 +449,8 @@ class ServerDnssecConfig(StrictModel):
     validation: Literal["upstream_ad", "local", "local_extended"] | None = Field(
         default="upstream_ad",
         description=(
-            "When mode=validate: upstream_ad trusts upstream AD bit; "
+            "When mode=validate: upstream_ad trusts the upstream AD bit (cannot "
+            "distinguish bogus from unsigned; prefer local/local_extended); "
             "local/local_extended perform local chain validation."
         ),
     )
