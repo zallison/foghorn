@@ -124,6 +124,7 @@ def build_query_log_payload(
     ede_code: str | None = None,
     listener_id: str | None = None,
     protocol: str | None = None,
+    upstream: str | None = None,
     min_latency_ms: float | None = None,
     max_latency_ms: float | None = None,
 ) -> Dict[str, Any]:
@@ -135,7 +136,11 @@ def build_query_log_payload(
       - status/source: Optional filters for query status and result source.
       - ede_code: Optional filter for result.ede_code in query-log rows.
       - listener_id: Optional exact listener bind address ("host:port") filter.
-      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
+      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter;
+        the "secure" (dot+doh) and "insecure" (udp+tcp) aliases expand to
+        their transport groups.
+      - upstream: Optional upstream identifier filter, matched
+        case-insensitively against the stored upstream_id.
       - min_latency_ms/max_latency_ms: Optional inclusive per-query latency
         bounds in milliseconds; rows without recorded latency are excluded
         when either bound is set.
@@ -160,6 +165,7 @@ def build_query_log_payload(
         ede_code=ede_code,
         listener_id=listener_id,
         protocol=protocol,
+        upstream=upstream,
         min_latency_ms=min_latency_ms,
         max_latency_ms=max_latency_ms,
         start_ts=start_ts,
@@ -211,7 +217,9 @@ def build_query_log_aggregate_payload(
       - interval_seconds: Bucket size in seconds.
       - client_ip/qtype/qname/rcode/group_by: Optional aggregation filters.
       - listener_id: Optional exact listener bind address ("host:port") filter.
-      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter.
+      - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter;
+        the "secure" (dot+doh) and "insecure" (udp+tcp) aliases expand to
+        their transport groups.
 
     Outputs:
       - Dict with keys: start, end, interval_seconds, items.
@@ -3221,53 +3229,200 @@ def execute_records_list(
     include_expired: bool = True,
     limit: int = 500,
 ) -> Dict[str, Any]:
-    """Brief: List tracked temporary records for one plugin/target.
+    """Brief: List temporary and permanent records for one plugin/target.
 
     Inputs:
       - plugins: Loaded plugin instances.
       - runtime_state: Optional admin runtime state.
-      - target: Record target namespace.
+      - target: Record target namespace ('etc_hosts' or 'zone_records').
       - plugin_name: Plugin instance name.
-      - include_expired: Whether expired items are included.
+      - include_expired: Whether expired temporary items are included.
       - limit: Maximum rows.
 
     Outputs:
-      - Dict with temporary-record rows; each row's stored payload
-        fields (owner/qtype/value/ttl/name) are flattened onto the row.
+      - Dict with merged rows. Every row is tagged with ``record_kind``
+        ("temporary"/"permanent") and a human-readable ``source``. Temporary
+        rows carry expiry metadata (``expires_at``/``created_at``/``expired``);
+        permanent rows carry ``file_path`` when the record is file-backed so a
+        persisted delete can target it. The plugin snapshot is the source of
+        in-memory records (permanent file/inline plus runtime-applied); tracked
+        temporary records enrich expiry metadata and are appended when a tracked
+        record is missing from the snapshot (e.g. after a plugin reload).
     """
 
     plugin = find_plugin_instance_by_name(plugins, plugin_name)
     if plugin is None:
         raise AdminLogicHttpError(status_code=404, detail="plugin not found")
 
-    if runtime_state is None:
-        return {"status": "ok", "items": [], "count": 0}
-    list_fn = getattr(runtime_state, "list_temporary_records", None)
-    if not callable(list_fn):
-        return {"status": "ok", "items": [], "count": 0}
-    try:
-        raw = list_fn(
-            target=str(target),
-            plugin=str(plugin_name),
-            include_expired=bool(include_expired),
-            limit=int(limit),
-        )
-    except Exception as exc:
-        raise AdminLogicHttpError(
-            status_code=500, detail=f"failed to list temporary records: {exc}"
-        ) from exc
-    items = [dict(it) for it in raw if isinstance(it, dict)] if isinstance(raw, list) else []
-    for item in items:
-        row_payload = item.get("payload")
-        if isinstance(row_payload, dict):
-            for key, value in row_payload.items():
-                item.setdefault(str(key), value)
+    limit_i = max(1, min(int(limit or 500), 5000))
+    target_text = str(target)
+
+    def _temp_meta(item: Dict[str, Any]) -> Dict[str, Any]:
         expires_at_ts = float(item.get("expires_at_ts", 0.0) or 0.0)
         created_at_ts = float(item.get("created_at_ts", 0.0) or 0.0)
         updated_at_ts = float(item.get("updated_at_ts", 0.0) or 0.0)
-        item["expires_at"] = _ts_to_utc_iso(expires_at_ts) if expires_at_ts > 0.0 else None
-        item["created_at"] = _ts_to_utc_iso(created_at_ts) if created_at_ts > 0.0 else None
-        item["updated_at"] = _ts_to_utc_iso(updated_at_ts) if updated_at_ts > 0.0 else None
+        return {
+            "expires_at": _ts_to_utc_iso(expires_at_ts) if expires_at_ts > 0.0 else None,
+            "created_at": _ts_to_utc_iso(created_at_ts) if created_at_ts > 0.0 else None,
+            "updated_at": _ts_to_utc_iso(updated_at_ts) if updated_at_ts > 0.0 else None,
+            "expired": bool(item.get("expired", False)),
+        }
+
+    # 1. Tracked temporary records (runtime_state) — expiry metadata source.
+    # Fetch with include_expired=True so expired rows still carry metadata; the
+    # caller's include_expired flag is applied when assembling the final list.
+    temp_by_key: Dict[str, Dict[str, Any]] = {}
+    temp_order: List[str] = []
+    list_fn = (
+        getattr(runtime_state, "list_temporary_records", None)
+        if runtime_state is not None
+        else None
+    )
+    if callable(list_fn):
+        try:
+            raw = list_fn(
+                target=target_text,
+                plugin=str(plugin_name),
+                include_expired=True,
+                limit=int(limit),
+            )
+        except Exception as exc:
+            raise AdminLogicHttpError(
+                status_code=500, detail=f"failed to list temporary records: {exc}"
+            ) from exc
+        for item in raw if isinstance(raw, list) else []:
+            if not isinstance(item, dict):
+                continue
+            payload = item.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            key_text = _build_temporary_record_tracking_key(
+                target=target_text, plugin_name=str(plugin_name), payload=payload
+            )
+            if key_text not in temp_by_key:
+                temp_order.append(key_text)
+            temp_by_key[key_text] = item
+
+    items: List[Dict[str, Any]] = []
+    seen_keys: set = set()
+
+    # 2. Plugin snapshot — in-memory records (permanent file/inline plus any
+    #    runtime-applied records the plugin currently holds).
+    snapshot_fn = getattr(plugin, "get_http_snapshot", None)
+    snap: Dict[str, object] = {}
+    if callable(snapshot_fn):
+        try:
+            raw_snap = snapshot_fn()
+        except Exception:
+            raw_snap = {}
+        if isinstance(raw_snap, dict):
+            snap = raw_snap
+
+    if target_text == "etc_hosts":
+        for entry in snap.get("entries", []) or []:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name", ""))
+            value = str(entry.get("value", ""))
+            src_raw = entry.get("source")
+            src_text = str(src_raw) if src_raw is not None else ""
+            is_temp = src_text == "admin-temporary"
+            key_text = _build_temporary_record_tracking_key(
+                target=target_text,
+                plugin_name=str(plugin_name),
+                payload={"name": name, "value": value},
+            )
+            seen_keys.add(key_text)
+            row: Dict[str, Any] = {
+                "name": name,
+                "value": value,
+                "is_reverse": bool(entry.get("is_reverse", False)),
+                "family": entry.get("family"),
+                "record_kind": "temporary" if is_temp else "permanent",
+                "source": "temporary" if is_temp else (src_text or "config"),
+                "file_path": src_text if (not is_temp and src_text) else None,
+                "expires_at": None,
+                "created_at": None,
+                "updated_at": None,
+                "expired": False,
+            }
+            if is_temp and key_text in temp_by_key:
+                row.update(_temp_meta(temp_by_key[key_text]))
+            items.append(row)
+    elif target_text == "zone_records":
+        for rec in snap.get("records", []) or []:
+            if not isinstance(rec, dict):
+                continue
+            owner = str(rec.get("owner", ""))
+            qtype = rec.get("qtype")
+            value = str(rec.get("value", ""))
+            raw_sources = rec.get("sources")
+            sources_text = (
+                [str(s) for s in raw_sources if str(s).strip()]
+                if isinstance(raw_sources, list)
+                else []
+            )
+            is_temp = len(sources_text) == 0
+            key_text = _build_temporary_record_tracking_key(
+                target=target_text,
+                plugin_name=str(plugin_name),
+                payload={"owner": owner, "qtype": qtype, "value": value},
+            )
+            seen_keys.add(key_text)
+            file_source = next(
+                (s for s in sources_text if s != "inline-config-records"), None
+            )
+            row = {
+                "owner": owner,
+                "qtype": qtype,
+                "value": value,
+                "ttl": rec.get("ttl"),
+                "zone": rec.get("zone"),
+                "record_kind": "temporary" if is_temp else "permanent",
+                "source": "temporary" if is_temp else (", ".join(sources_text) or "config"),
+                "file_path": file_source,
+                "expires_at": None,
+                "created_at": None,
+                "updated_at": None,
+                "expired": False,
+            }
+            if is_temp and key_text in temp_by_key:
+                row.update(_temp_meta(temp_by_key[key_text]))
+            items.append(row)
+
+    # 3. Tracked temporary records missing from the snapshot (e.g. a plugin
+    #    reload dropped the in-memory copy but tracking remains until purge).
+    for key_text in temp_order:
+        if key_text in seen_keys:
+            continue
+        item = temp_by_key[key_text]
+        payload = item.get("payload")
+        payload = payload if isinstance(payload, dict) else {}
+        row = dict(item)
+        for key, value in payload.items():
+            row.setdefault(str(key), value)
+        row["record_kind"] = "temporary"
+        row.setdefault("source", "temporary")
+        row.setdefault("file_path", None)
+        row.update(_temp_meta(item))
+        items.append(row)
+
+    if not include_expired:
+        items = [
+            it
+            for it in items
+            if not (it.get("record_kind") == "temporary" and it.get("expired"))
+        ]
+
+    # Deterministic order: temporary records first (time-sensitive), then by
+    # owner/name so the table reads predictably.
+    items.sort(
+        key=lambda r: (
+            0 if r.get("record_kind") == "temporary" else 1,
+            str(r.get("owner") or r.get("name") or ""),
+        )
+    )
+    items = items[:limit_i]
+
     return {"status": "ok", "items": items, "count": len(items)}
 
 

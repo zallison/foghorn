@@ -658,7 +658,8 @@ class PostgresStatsStore(SqlStatsStoreBase):
 
         Inputs:
             filters: Optional filter mapping supporting before_ts, client_ip,
-                qname, qtype, rcode, and status.
+                qname, qtype, rcode, status, listener_id, and protocol (the
+                "secure"/"insecure" aliases expand to their transport groups).
             dry_run: When True, only return match counts.
 
         Outputs:
@@ -717,6 +718,7 @@ class PostgresStatsStore(SqlStatsStoreBase):
         ede_code: Optional[str] = None,
         listener_id: Optional[str] = None,
         protocol: Optional[str] = None,
+        upstream: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -736,7 +738,10 @@ class PostgresStatsStore(SqlStatsStoreBase):
             ede_code: Optional result.ede_code filter.
             listener_id: Optional exact listener bind address ("host:port") filter.
             protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-                matched case-insensitively.
+                matched case-insensitively; the "secure" (dot+doh) and
+                "insecure" (udp+tcp) aliases expand to their transport groups.
+            upstream: Optional upstream identifier filter, matched
+                case-insensitively against the stored upstream_id.
             min_latency_ms: Optional inclusive lower bound for per-query
                 latency (milliseconds); rows without recorded latency (NULL)
                 never match when a bound is set.
@@ -761,6 +766,7 @@ class PostgresStatsStore(SqlStatsStoreBase):
             ede_code=ede_code,
             listener_id=listener_id,
             protocol=protocol,
+            upstream=upstream,
             min_latency_ms=min_latency_ms,
             max_latency_ms=max_latency_ms,
             start_ts=start_ts,
@@ -788,6 +794,7 @@ class PostgresStatsStore(SqlStatsStoreBase):
             has_ede_code_filter=bool(normalized_args["has_ede_code_filter"]),
             listener_id=normalized_args["listener_id"],
             protocol=normalized_args["protocol"],
+            upstream=normalized_args["upstream"],
             min_latency_ms=normalized_args["min_latency_ms"],
             max_latency_ms=normalized_args["max_latency_ms"],
             start_ts=normalized_args["start_ts"],
@@ -904,7 +911,8 @@ class PostgresStatsStore(SqlStatsStoreBase):
             rcode: Optional rcode filter.
             listener_id: Optional exact listener bind address ("host:port") filter.
             protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-                matched case-insensitively.
+                matched case-insensitively; the "secure" (dot+doh) and
+                "insecure" (udp+tcp) aliases expand to their transport groups.
             group_by: Optional grouping dimension (client_ip/qtype/qname/rcode/
                 listener_id/protocol).
 

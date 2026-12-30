@@ -75,6 +75,8 @@ _QUERY_LOG_PREDICATES: dict[str, tuple[str, int]] = {
     "status_eq_lower": ("LOWER(COALESCE(status, '')) = {ph}", 1),
     "listener_id_eq": ("listener_id = {ph}", 1),
     "protocol_eq_lower": ("LOWER(COALESCE(protocol, '')) = {ph}", 1),
+    "protocol_in_lower": ("LOWER(COALESCE(protocol, '')) IN ({ph}, {ph})", 2),
+    "upstream_id_eq_lower": ("LOWER(COALESCE(upstream_id, '')) = {ph}", 1),
     "source_in_result_json": (
         "(LOWER(result_json) LIKE {ph}{esc} OR " "LOWER(result_json) LIKE {ph}{esc})",
         2,
@@ -96,6 +98,15 @@ _QUERY_LOG_PREDICATES: dict[str, tuple[str, int]] = {
     "latency_ms_not_null": ("latency_ms IS NOT NULL", 0),
     "ts_ge": ("ts >= {ph}", 1),
     "ts_lt": ("ts < {ph}", 1),
+}
+
+# Protocol filter aliases shared by every query-log backend (SQL builders and
+# the Mongo filter construction): "secure" covers the encrypted transports,
+# "insecure" the plaintext ones. A protocol value outside this map matches a
+# single stored protocol name case-insensitively. Lowercase keys only.
+PROTOCOL_FILTER_GROUPS: dict[str, tuple[str, str]] = {
+    "secure": ("dot", "doh"),
+    "insecure": ("udp", "tcp"),
 }
 
 # Maximum length of a filter string accepted by the query-log WHERE builders
@@ -548,6 +559,7 @@ def build_query_log_select_where(
     has_ede_code_filter: bool = False,
     listener_id: str | None = None,
     protocol: str | None = None,
+    upstream: str | None = None,
     min_latency_ms: float | None = None,
     max_latency_ms: float | None = None,
     start_ts: float | None = None,
@@ -565,7 +577,10 @@ def build_query_log_select_where(
       - ede_code/ede_code_invalid/has_ede_code_filter: EDE filter state.
       - listener_id: Optional exact listener bind address ("host:port") filter.
       - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-        matched case-insensitively.
+        matched case-insensitively. The aliases "secure" (dot+doh) and
+        "insecure" (udp+tcp) expand to the PROTOCOL_FILTER_GROUPS members.
+      - upstream: Optional upstream identifier filter, matched
+        case-insensitively against the stored upstream_id.
       - min_latency_ms/max_latency_ms/start_ts/end_ts: Optional bounds.
       - like_escape_sql: ESCAPE literal from ALLOWED_LIKE_ESCAPE_SQL, or None
         to omit the ESCAPE clause (MySQL/MariaDB backends pass None).
@@ -600,9 +615,18 @@ def build_query_log_select_where(
     if listener_id:
         b.add("listener_id_eq", _validated_filter(listener_id, "listener_id"))
     if protocol:
-        # protocol_eq_lower compares against LOWER(column); lowercase the bound
-        # value so mixed-case input cannot silently miss.
-        b.add("protocol_eq_lower", _validated_filter(protocol, "protocol").lower())
+        # Lowercase the bound value so mixed-case input cannot silently miss;
+        # "secure"/"insecure" expand to their transport groups.
+        proto = _validated_filter(protocol, "protocol").lower()
+        group = PROTOCOL_FILTER_GROUPS.get(proto)
+        if group is not None:
+            b.add("protocol_in_lower", *group)
+        else:
+            b.add("protocol_eq_lower", proto)
+    if upstream:
+        # upstream_id_eq_lower compares against LOWER(column); lowercase the
+        # bound value so mixed-case input cannot silently miss.
+        b.add("upstream_id_eq_lower", _validated_filter(upstream, "upstream").lower())
     if min_latency_ms is not None:
         b.add("latency_ms_ge", min_latency_ms)
     if max_latency_ms is not None:
@@ -625,8 +649,10 @@ def build_query_log_clear_where(
 
     Inputs:
       - normalized_filters: Mapping possibly containing before_ts, client_ip,
-        qname, qtype, rcode, status (text filters <= MAX_QUERY_LOG_FILTER_LENGTH
-        characters; ValueError beyond, audit #26).
+        qname, qtype, rcode, status, listener_id, protocol (text filters <=
+        MAX_QUERY_LOG_FILTER_LENGTH characters; ValueError beyond, audit #26).
+        protocol expands the "secure"/"insecure" aliases to their
+        PROTOCOL_FILTER_GROUPS members.
       - placeholder: '?' or '%s'.
       - qname_mode: Required (audit #24): how qname filters match; every clear
         path passes "subdomain_escaped" (audit #17).
@@ -668,6 +694,20 @@ def build_query_log_clear_where(
             "status_eq_lower",
             _validated_filter(normalized_filters["status"], "status").lower(),
         )
+    if "listener_id" in normalized_filters:
+        b.add(
+            "listener_id_eq",
+            _validated_filter(normalized_filters["listener_id"], "listener_id"),
+        )
+    if "protocol" in normalized_filters:
+        # Lowercase the bound value; "secure"/"insecure" expand to their
+        # transport groups so clear matches exactly the filtered view.
+        proto = _validated_filter(normalized_filters["protocol"], "protocol").lower()
+        group = PROTOCOL_FILTER_GROUPS.get(proto)
+        if group is not None:
+            b.add("protocol_in_lower", *group)
+        else:
+            b.add("protocol_eq_lower", proto)
     return b.as_pair()
 
 
@@ -694,7 +734,9 @@ def build_query_log_aggregate_where(
       - start_ts/end_ts: Inclusive/exclusive window bounds (always applied).
       - client_ip/qtype/qname/rcode: Optional filters.
       - listener_id: Optional exact listener bind address ("host:port") filter.
-      - protocol: Optional transport name filter, matched case-insensitively.
+      - protocol: Optional transport name filter, matched case-insensitively;
+        the aliases "secure" (dot+doh) and "insecure" (udp+tcp) expand to the
+        PROTOCOL_FILTER_GROUPS members.
       - like_escape_sql: ESCAPE literal from ALLOWED_LIKE_ESCAPE_SQL, or None
         to omit the ESCAPE clause (MySQL/MariaDB backends pass None).
 
@@ -716,5 +758,10 @@ def build_query_log_aggregate_where(
     if listener_id:
         b.add("listener_id_eq", listener_id)
     if protocol:
-        b.add("protocol_eq_lower", protocol.lower())
+        proto = protocol.lower()
+        group = PROTOCOL_FILTER_GROUPS.get(proto)
+        if group is not None:
+            b.add("protocol_in_lower", *group)
+        else:
+            b.add("protocol_eq_lower", proto)
     return b.as_pair()

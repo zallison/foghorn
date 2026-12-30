@@ -2,8 +2,9 @@
  *   GET /api/v1/query_log            paginated entries, server-side filters
  *   GET /api/v1/query_log/aggregate  volume chart buckets (group_by dimension)
  * Filtering and pagination are server-side; the chart reflects the subset of
- * filters the aggregate endpoint accepts (qname, client_ip, qtype, rcode —
- * status/source/latency bounds only apply to the entries table and export).
+ * filters the aggregate endpoint accepts (qname, client_ip, qtype, rcode,
+ * listener_id, protocol — status/source/latency bounds only apply to the
+ * entries table and export).
  * The page owns its own loading/error/empty state; topbar refresh invalidates
  * the caches. */
 (function () {
@@ -23,7 +24,7 @@
     { id: "all", label: "All", seconds: 90 * 86400, interval: 1, units: "days" },
   ];
   // Filters the aggregate endpoint accepts; anything else is table-only.
-  const CHART_FILTERS = ["qname", "client_ip", "qtype", "rcode"];
+  const CHART_FILTERS = ["qname", "client_ip", "qtype", "rcode", "listener_id", "protocol"];
   const GROUP_FIELDS = [
     { field: "rcode", label: "Rcode" },
     { field: "client_ip", label: "Client" },
@@ -42,6 +43,25 @@
     { field: "rcode", label: "Rcode", placeholder: "NOERROR…" },
     { field: "status", label: "Status", placeholder: "ok, cache_hit…" },
     { field: "source", label: "Source", placeholder: "result source" },
+    {
+      field: "upstream",
+      label: "Upstream",
+      placeholder: "host:port or URL",
+      ariaHint: "upstream identifier",
+    },
+    {
+      field: "listener_id",
+      label: "Listener",
+      placeholder: "host:port",
+      ariaHint: "listener bind address",
+    },
+    {
+      field: "protocol",
+      label: "Protocol",
+      inputType: "select",
+      options: ["udp", "tcp", "dot", "doh", "secure", "insecure"],
+      ariaHint: "transport; secure = dot/doh, insecure = udp/tcp",
+    },
     {
       field: "ede_code",
       label: "EDE",
@@ -202,6 +222,7 @@
     const active = [];
     if (filters.some(function (f) { return !!f.value && f.field === "status"; })) active.push("status");
     if (filters.some(function (f) { return !!f.value && f.field === "source"; })) active.push("source");
+    if (filters.some(function (f) { return !!f.value && f.field === "upstream"; })) active.push("upstream");
     if (filters.some(function (f) { return !!f.value && LATENCY_FIELDS.indexOf(f.field) !== -1; })) active.push("latency");
     return active;
   }
@@ -305,11 +326,11 @@
   }
 
   // Pivot sparse group rows into per-bucket counts, top N groups + Other.
-  // Filters the clear endpoint accepts (sqlite backend allowlist); `source`
-  // and the latency bounds are table/export-only. Range maps to export's
+  // Filters the clear endpoint accepts (backend allowlist); `source` and the
+  // latency bounds are table/export-only. Range maps to export's
   // start_ts/end_ts (epoch s); clear has no lower time bound, so the
   // maintenance UI says so.
-  const CLEAR_FIELDS = ["qname", "client_ip", "qtype", "rcode", "status"];
+  const CLEAR_FIELDS = ["qname", "client_ip", "qtype", "rcode", "status", "listener_id", "protocol"];
   function clearFilterMap() {
     const out = {};
     filters.forEach(function (f) {
@@ -626,17 +647,37 @@
     return filters
       .map(function (f, i) {
         const meta = FIELDS.find(function (x) { return x.field === f.field; }) || {};
+        const aria =
+          "Filter by " + FH.esc(fieldLabel(f.field)) +
+          " (" + FH.esc(meta.ariaHint || "exact match") + ")";
+        let control;
+        if (meta.inputType === "select") {
+          // Fixed-enum fields pick from a dropdown; the empty option keeps the
+          // chip alive without an active filter value.
+          const opts = ['<option value=""' + (f.value ? "" : " selected") + ">Any</option>"];
+          (meta.options || []).forEach(function (o) {
+            opts.push(
+              '<option value="' + FH.esc(o) + '"' + (o === f.value ? " selected" : "") +
+              ">" + FH.esc(o) + "</option>"
+            );
+          });
+          control =
+            '<select class="chip__select" data-chip="' + i + '" aria-label="' + aria + '">' +
+            opts.join("") + "</select>";
+        } else {
+          control =
+            '<input class="chip__input" type="' + (meta.inputType || "text") + '"' +
+            (f.field === "ede_code" ? ' id="query-log-filter-ede-code"' : "") +
+            (meta.min !== undefined ? ' min="' + FH.esc(meta.min) + '"' : "") +
+            ' data-chip="' + i +
+            '" value="' + FH.esc(f.value) +
+            '" placeholder="' + FH.esc(meta.placeholder || "") +
+            '" aria-label="' + aria + '">';
+        }
         return (
           '<span class="chip">' +
           '<span class="chip__key">' + FH.esc(fieldLabel(f.field)) + "</span>" +
-          '<input class="chip__input" type="' + (meta.inputType || "text") + '"' +
-          (f.field === "ede_code" ? ' id="query-log-filter-ede-code"' : "") +
-          (meta.min !== undefined ? ' min="' + FH.esc(meta.min) + '"' : "") +
-          ' data-chip="' + i +
-          '" value="' + FH.esc(f.value) +
-          '" placeholder="' + FH.esc(meta.placeholder || "") +
-          '" aria-label="Filter by ' + FH.esc(fieldLabel(f.field)) +
-          " (" + FH.esc(meta.ariaHint || "exact match") + ')">' +
+          control +
           '<button class="chip__remove" type="button" data-chip-remove="' + i +
           '" aria-label="Remove ' + FH.esc(fieldLabel(f.field)) + ' filter">' +
           '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>' +
@@ -857,12 +898,45 @@
       },
     },
     {
+      key: "listener_id",
+      label: "Listener",
+      mono: true,
+      render: function (r) {
+        // The listener socket that received the query; null on rows recorded
+        // before listener stamping existed.
+        if (!r.listener_id) return '<span class="muted">—</span>';
+        return cellFilter(
+          "listener_id",
+          r.listener_id,
+          '<span class="mono">' + FH.esc(r.listener_id) + "</span>"
+        );
+      },
+    },
+    {
+      key: "protocol",
+      label: "Protocol",
+      mono: true,
+      render: function (r) {
+        // Transport the query arrived on (the listener's name): dot/doh are
+        // encrypted, udp/tcp plaintext.
+        if (!r.protocol) return '<span class="muted">—</span>';
+        return cellFilter(
+          "protocol",
+          r.protocol,
+          '<span class="mono">' + FH.esc(r.protocol) + "</span>"
+        );
+      },
+    },
+    {
       key: "upstream_id",
       label: "Upstream",
       render: function (r) {
-        return r.upstream_id
-          ? '<span class="mono">' + FH.esc(r.upstream_id) + "</span>"
-          : '<span class="muted">—</span>';
+        if (!r.upstream_id) return '<span class="muted">—</span>';
+        return cellFilter(
+          "upstream",
+          r.upstream_id,
+          '<span class="mono">' + FH.esc(r.upstream_id) + "</span>"
+        );
       },
     },
     {
@@ -993,7 +1067,7 @@
   function buildHtml() {
     return (
       '<section class="panel"><div class="panel__body">' +
-      '<p class="page-intro">Every query foghorn has answered — filters and pagination run server-side. Click a Client, QName, Type, Rcode or Status value to filter by it; Alt-click replaces all filters with just that value.</p>' +
+      '<p class="page-intro">Every query foghorn has answered — filters and pagination run server-side. Click a Client, Listener, Protocol, QName, Type, Rcode or Status value to filter by it; Alt-click replaces all filters with just that value.</p>' +
       "</div></section>" +
       '<section class="panel" aria-label="Query filters"><div class="panel__body">' + toolbarHtml() + "</div></section>" +
       '<section class="panel" aria-label="Query volume">' +
@@ -1108,6 +1182,11 @@
     }
     scope.querySelectorAll("[data-chip]").forEach(function (inp) {
       const idx = Number(inp.dataset.chip);
+      if (inp.tagName === "SELECT") {
+        // Dropdowns commit on change immediately — no debounce needed.
+        inp.addEventListener("change", function () { commitFilter(idx, inp.value); });
+        return;
+      }
       inp.addEventListener("input", function () {
         if (commitTimer) clearTimeout(commitTimer);
         const value = inp.value;

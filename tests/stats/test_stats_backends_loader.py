@@ -105,6 +105,7 @@ class DummyBackend(BaseStatsStore):
         ede_code: Optional[str] = None,
         listener_id: Optional[str] = None,
         protocol: Optional[str] = None,
+        upstream: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,

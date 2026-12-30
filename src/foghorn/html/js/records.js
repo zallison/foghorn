@@ -1,37 +1,28 @@
-/* records.js — live record-management ops (etc_hosts / zone_records).
- * GET  /api/v1/admin/capabilities            gates targets, plugins, validate/apply/delete
- * POST /api/v1/admin/records/{target}/list   tracked temporary records
+/* records.js — record management for writable record backends.
+ * GET  /api/v1/admin/capabilities            gates plugins, validate/apply/delete, file_paths
+ * POST /api/v1/admin/records/{target}/list   temporary + permanent records
  * POST /api/v1/admin/records/{target}/validate | apply | delete | purge_expired
- * Destructive actions use a two-step armed confirm (like the config save guard).
+ * A single backend selector picks the plugin instance (etc_hosts or zone_records);
+ * the table below shows both temporary (runtime) and permanent (file/inline)
+ * records for it. Destructive actions use a two-step armed confirm.
  */
 (function () {
   "use strict";
   const FH = window.FH;
   const content = FH.boot();
 
-  const TARGETS = [
-    { id: "etc_hosts", label: "etc_hosts" },
-    { id: "zone_records", label: "zone_records" },
-  ];
   const QTYPES = ["A", "AAAA", "CNAME", "TXT", "MX", "PTR"];
-  const COLS = {
-    etc_hosts: [
-      { key: "plugin", label: "Backend" },
-      { key: "name", label: "Name" },
-      { key: "value", label: "Value", mono: true },
-      { key: "expires_at", label: "Expires" },
-      { key: "created_at", label: "Created" },
-    ],
-    zone_records: [
-      { key: "plugin", label: "Backend" },
-      { key: "owner", label: "Owner" },
-      { key: "qtype", label: "Type" },
-      { key: "value", label: "Value", mono: true },
-      { key: "ttl", label: "TTL", num: true },
-      { key: "expires_at", label: "Expires" },
-      { key: "created_at", label: "Created" },
-    ],
-  };
+  const COLS = [
+    { key: "__backend", label: "Backend" },
+    { key: "record_kind", label: "Kind" },
+    { key: "__name", label: "Name" },
+    { key: "qtype", label: "Type" },
+    { key: "value", label: "Value", mono: true },
+    { key: "ttl", label: "TTL", num: true },
+    { key: "source", label: "Source" },
+    { key: "expires_at", label: "Expires" },
+    { key: "created_at", label: "Created" },
+  ];
 
   // ---------- live state ----------
   let caps = null;
@@ -39,14 +30,12 @@
   let capsPromise = null;
   const listCache = Object.create(null); // "target|plugin" -> Promise
   const st = {
-    target: "etc_hosts",
-    curTarget: null,
-    plugin: Object.create(null), // target -> plugin name
-    form: Object.create(null), // target -> {field: value}
-    msg: Object.create(null), // target -> {kind, title, body}
+    backend: null, // selected "target|plugin" key
+    form: Object.create(null), // backendKey -> {field: value}
+    msg: Object.create(null), // backendKey -> {kind, title, body}
     armed: Object.create(null), // "apply" | "del:<idx>" | "purge" -> true
     listSeq: 0,
-    rowsCache: Object.create(null),
+    rowsCache: Object.create(null), // backendKey -> items
     seq: 0,
   };
 
@@ -77,18 +66,34 @@
     st.armed = Object.create(null);
   }
 
-  function pluginsFor(target) {
+  // Every writable record backend is a plugin instance; etc_hosts and
+  // zone_records plugins are both selectable here.
+  function backends() {
     const rec = (caps && caps.records) || {};
-    const list =
-      target === "etc_hosts"
-        ? rec.etc_hosts_plugins
-        : target === "zone_records"
-          ? rec.zone_records_plugins
-          : [];
-    return Array.isArray(list) ? list.filter(Boolean).map(String) : [];
+    const out = [];
+    const eh = Array.isArray(rec.etc_hosts_plugins) ? rec.etc_hosts_plugins : [];
+    const zr = Array.isArray(rec.zone_records_plugins) ? rec.zone_records_plugins : [];
+    eh.forEach(function (p) {
+      out.push({ target: "etc_hosts", plugin: String(p) });
+    });
+    zr.forEach(function (p) {
+      out.push({ target: "zone_records", plugin: String(p) });
+    });
+    return out.filter(function (b) {
+      return b.plugin;
+    });
   }
-  function activeTargets() {
-    return TARGETS.filter(function (t) { return pluginsFor(t.id).length > 0; });
+  function backendKey(b) {
+    return b.target + "|" + b.plugin;
+  }
+  function curBackend() {
+    const bs = backends();
+    if (!bs.length) return null;
+    return (
+      bs.find(function (b) {
+        return backendKey(b) === st.backend;
+      }) || bs[0]
+    );
   }
   function capsGate() {
     const rec = (caps && caps.records) || {};
@@ -97,6 +102,14 @@
       apply: rec.apply_supported !== false,
       delete: rec.delete_supported !== false,
     };
+  }
+  function filePathsFor(plugin) {
+    const rec = (caps && caps.records) || {};
+    const fp = rec.file_paths ? rec.file_paths[plugin] : null;
+    return Array.isArray(fp) ? fp.filter(Boolean) : [];
+  }
+  function canPersistDelete(plugin) {
+    return filePathsFor(plugin).length > 0;
   }
 
   function listKey(target, plugin) {
@@ -122,8 +135,11 @@
     return FH.api.post("/api/v1/admin/records/" + target + "/" + op, body);
   }
 
+  function dash() {
+    return '<span style="color:var(--meta)">–</span>';
+  }
   function fmtTs(v) {
-    if (!v) return '<span style="color:var(--meta)">–</span>';
+    if (!v) return dash();
     const raw = String(v);
     let ts = Date.parse(raw);
     if (isNaN(ts)) ts = Date.parse(raw + "Z");
@@ -134,7 +150,7 @@
     );
   }
   function fmtCell(v) {
-    if (v == null || v === "") return '<span style="color:var(--meta)">–</span>';
+    if (v == null || v === "") return dash();
     return FH.esc(v);
   }
 
@@ -158,8 +174,8 @@
     return '<span class="mono">' + FH.esc(res) + "</span>";
   }
 
-  function msgHtml(target) {
-    const m = st.msg[target];
+  function msgHtml(bk) {
+    const m = st.msg[bk];
     if (!m) return "";
     return (
       '<div class="state-block' + (m.kind === "err" ? " state-block--error" : "") + '" data-rmsg ' +
@@ -171,12 +187,40 @@
   }
 
   // ---------- sections ----------
-  function formHtml(target, plugins, plugin) {
+  function backendBar(backend, allBackends) {
+    const opts = allBackends
+      .map(function (b) {
+        return (
+          '<option value="' + FH.esc(backendKey(b)) + '"' +
+          (backendKey(b) === backendKey(backend) ? " selected" : "") +
+          ">" + FH.esc(b.plugin) + "</option>"
+        );
+      })
+      .join("");
+    const kindLabel =
+      backend.target === "zone_records" ? "zone records" : "hosts records";
+    return (
+      '<div class="toolbar" style="margin-bottom:16px;align-items:center;flex-wrap:wrap;gap:12px">' +
+      '<span class="field__label" style="margin:0">Backend</span>' +
+      '<select class="select" data-rbackend style="width:auto">' + opts + "</select>" +
+      '<span style="color:var(--muted);font-size:var(--text-xs)">' + FH.esc(kindLabel) + "</span>" +
+      "</div>"
+    );
+  }
+
+  function formHtml(backend) {
     const gate = capsGate();
-    const zone = target === "zone_records";
+    const zone = backend.target === "zone_records";
     const field = function (label, input) {
       return '<label class="field"><span class="field__label">' + label + "</span>" + input + "</label>";
     };
+    const persistField =
+      '<div class="field">' +
+      '<span class="field__label">Persist</span>' +
+      '<label class="check-label" title="Write the record into the plugin\u2019s first editable file (admin_editable_file_paths). Persisted records are committed to disk and appear below as permanent; unchecked records are runtime-only and tracked until they expire.">' +
+      '<input type="checkbox" data-rf="persist" class="check-input">to file' +
+      "</label>" +
+      "</div>";
     const inputs = zone
       ? field(
           "Owner",
@@ -193,15 +237,10 @@
             "TTL (s)",
             '<input class="input" data-rf="ttl" type="number" value="300" min="1" style="width:100px">'
           ) +
-          '<div class="field">' +
-          '<span class="field__label">Persist</span>' +
-          '<label class="check-label" title="Write the record into the plugin first editable zone file (admin_editable_file_paths). Persisted records are committed to the zone but are not tracked in the list below.">' +
-          '<input type="checkbox" data-rf="persist" class="check-input">to file' +
-          "</label>" +
-          '<span style="color:var(--muted);font-size:var(--text-xs)">not tracked below</span>' +
-          "</div>"
+          persistField
       : field("Name", '<input class="input" data-rf="name" placeholder="host.example.com." required>') +
-          field("Value", '<input class="input" data-rf="value" placeholder="10.0.0.1" required>');
+          field("Value", '<input class="input" data-rf="value" placeholder="10.0.0.1" required>') +
+          persistField;
     const actions =
       (gate.validate
         ? '<button class="btn btn--ghost" type="button" data-ract="validate">Validate</button>'
@@ -214,19 +253,59 @@
     return (
       '<section class="panel" style="margin-bottom:16px">' +
       '<div class="panel__head"><span class="panel__title">Add record</span>' +
-      '<span class="panel__sub">' + FH.esc(plugin || plugins[0] || target) + "</span></div>" +
+      '<span class="panel__sub">' + FH.esc(backend.plugin) + "</span></div>" +
       '<div class="panel__body"><form data-rform>' +
       '<div class="toolbar" style="align-items:flex-end;flex-wrap:wrap;gap:12px">' + inputs +
       '<div style="margin-left:auto;display:inline-flex;gap:8px">' + actions + "</div>" +
-      "</div></form>" + msgHtml(target) + "</div></section>"
+      "</div></form>" + msgHtml(backendKey(backend)) + "</div></section>"
     );
   }
 
-  function rowsHtml(target, plugin, items) {
+  function sourceHtml(item) {
+    const s = item.source;
+    if (!s) return dash();
+    const text = String(s);
+    if (text.indexOf("/") !== -1)
+      return '<span class="mono" style="font-size:var(--text-xs)">' + FH.esc(text) + "</span>";
+    return FH.esc(text);
+  }
+
+  function kindHtml(item) {
+    const k = item.record_kind === "permanent" ? "permanent" : "temporary";
+    return FH.badge(k, k === "temporary" ? "warn" : "info");
+  }
+
+  function cellHtml(col, item, plugin) {
+    switch (col.key) {
+      case "__backend":
+        return '<span class="mono">' + FH.esc(plugin) + "</span>";
+      case "record_kind":
+        return kindHtml(item);
+      case "__name": {
+        const n = item.name || item.owner;
+        return n ? FH.esc(n) : dash();
+      }
+      case "qtype":
+        return item.qtype ? FH.esc(item.qtype) : dash();
+      case "ttl":
+        return typeof item.ttl === "number" ? String(item.ttl) : dash();
+      case "value":
+        return item.value ? '<span class="mono">' + FH.esc(item.value) + "</span>" : dash();
+      case "source":
+        return sourceHtml(item);
+      case "expires_at":
+        return fmtTs(item.expires_at);
+      case "created_at":
+        return fmtTs(item.created_at);
+      default:
+        return fmtCell(item[col.key]);
+    }
+  }
+
+  function rowsHtml(plugin, items) {
     const gate = capsGate();
-    const cols = COLS[target] || [];
     let head = "<tr>";
-    cols.forEach(function (c) {
+    COLS.forEach(function (c) {
       head += "<th" + (c.num ? ' class="is-num"' : "") + ">" + FH.esc(c.label) + "</th>";
     });
     if (gate.delete) head += "<th></th>";
@@ -234,10 +313,8 @@
     let rows = "";
     items.forEach(function (item, idx) {
       rows += "<tr>";
-      cols.forEach(function (c) {
-        const v = item[c.key];
-        const cell = c.key === "expires_at" || c.key === "created_at" ? fmtTs(v) : fmtCell(v);
-        rows += "<td" + (c.num ? ' class="is-num"' : "") + (c.mono ? ' class="mono"' : "") + ">" + cell + "</td>";
+      COLS.forEach(function (c) {
+        rows += "<td" + (c.num ? ' class="is-num"' : "") + ">" + cellHtml(c, item, plugin) + "</td>";
       });
       if (gate.delete) {
         const armed = st.armed["del:" + idx] === true;
@@ -253,22 +330,11 @@
     );
   }
 
-  function listPanel(target, plugins) {
-    const plugin = st.plugin[target] || plugins[0];
-    const sel =
-      plugins.length > 1
-        ? '<select class="select" data-rplugin style="width:auto;margin-left:8px">' +
-          plugins
-            .map(function (p) {
-              return '<option value="' + FH.esc(p) + '"' + (p === plugin ? " selected" : "") + ">" + FH.esc(p) + "</option>";
-            })
-            .join("") +
-          "</select>"
-        : "";
+  function listPanel(backend) {
     return (
       '<section class="panel" data-rlist style="margin-bottom:16px">' +
-      '<div class="panel__head"><span class="panel__title">Tracked records</span>' +
-      '<span class="panel__sub" data-rlistcount></span>' + sel +
+      '<div class="panel__head"><span class="panel__title">Records</span>' +
+      '<span class="panel__sub" data-rlistcount></span>' +
       '<span style="margin-left:auto;display:inline-flex;gap:8px">' +
       '<button class="btn btn--ghost btn--sm" type="button" data-ract="reload">Reload</button>' +
       '<button class="btn' + (st.armed["purge"] ? " btn--danger" : "") + ' btn--sm" type="button" data-ract="purge">' +
@@ -278,20 +344,22 @@
   }
 
   // ---------- actions ----------
-  function formValues(target) {
-    return st.form[target] || Object.create(null);
+  function formValues(bk) {
+    return st.form[bk] || Object.create(null);
   }
 
-  function setMsg(target, kind, title, body) {
-    st.msg[target] = { kind: kind, title: title, body: body || "" };
+  function setMsg(bk, kind, title, body) {
+    st.msg[bk] = { kind: kind, title: title, body: body || "" };
   }
 
-  function runAction(target, plugin, act) {
-    const values = formValues(target);
-    const body = { plugin: plugin };
-    if (target === "etc_hosts") {
+  function runAction(backend, act) {
+    const bk = backendKey(backend);
+    const values = formValues(bk);
+    const body = { plugin: backend.plugin };
+    if (backend.target === "etc_hosts") {
       body.name = values.name || "";
       body.value = values.value || "";
+      body.persist = !!values.persist;
     } else {
       body.owner = values.owner || "";
       body.qtype = values.qtype || "";
@@ -301,13 +369,17 @@
     }
 
     if (act === "validate") {
-      if (!body.name && !body.owner) return setMsg(target, "err", "Fill in the record fields first.");
-      postOp("validate", target, body).then(function (r) {
-        if (!r.ok) return setMsg(target, "err", "Validate failed (HTTP " + r.status + ")", detailBody(r.body));
-        const res = r.body && r.body.result;
-        setMsg(target, "ok", "Validation result", resultHtml(res));
+      if (!body.name && !body.owner) {
+        setMsg(bk, "err", "Fill in the record fields first.");
         render();
-      }).catch(function (e) { setMsg(target, "err", "Validate failed", '<span class="mono">' + FH.esc(errorText(e)) + "</span>"); render(); });
+        return;
+      }
+      postOp("validate", backend.target, body).then(function (r) {
+        if (!r.ok) return setMsg(bk, "err", "Validate failed (HTTP " + r.status + ")", detailBody(r.body));
+        const res = r.body && r.body.result;
+        setMsg(bk, "ok", "Validation result", resultHtml(res));
+        render();
+      }).catch(function (e) { setMsg(bk, "err", "Validate failed", '<span class="mono">' + FH.esc(errorText(e)) + "</span>"); render(); });
       return;
     }
 
@@ -318,12 +390,12 @@
         return;
       }
       st.armed["apply"] = false;
-      postOp("apply", target, body).then(function (r) {
-        if (!r.ok) return setMsg(target, "err", "Apply failed (HTTP " + r.status + ")", detailBody(r.body));
-        setMsg(target, "ok", "Record applied", resultHtml(r.body && r.body.result));
-        refreshList(target, plugin);
+      postOp("apply", backend.target, body).then(function (r) {
+        if (!r.ok) return setMsg(bk, "err", "Apply failed (HTTP " + r.status + ")", detailBody(r.body));
+        setMsg(bk, "ok", "Record applied", resultHtml(r.body && r.body.result));
+        refreshList(backend);
         render();
-      }).catch(function (e) { setMsg(target, "err", "Apply failed", '<span class="mono">' + FH.esc(errorText(e)) + "</span>"); render(); });
+      }).catch(function (e) { setMsg(bk, "err", "Apply failed", '<span class="mono">' + FH.esc(errorText(e)) + "</span>"); render(); });
       return;
     }
   }
@@ -333,7 +405,8 @@
     return d ? '<span class="mono">' + FH.esc(String(d)) + "</span>" : "";
   }
 
-  function deleteRow(target, plugin, idx, el) {
+  function deleteRow(backend, idx) {
+    const bk = backendKey(backend);
     const key = "del:" + idx;
     if (!st.armed[key]) {
       st.armed[key] = true;
@@ -341,47 +414,58 @@
       return;
     }
     st.armed[key] = false;
-    const items = st.rowsCache && st.rowsCache[target] ? st.rowsCache[target] : [];
+    const items = st.rowsCache[bk] ? st.rowsCache[bk] : [];
     const item = items[idx] || {};
-    const body = { plugin: plugin, persist: false };
-    if (target === "etc_hosts") body.name = item.name;
-    else { body.owner = item.owner; body.qtype = item.qtype; body.value = item.value; }
-    postOp("delete", target, body).then(function (r) {
-      if (!r.ok) return setMsg(target, "err", "Delete failed (HTTP " + r.status + ")", detailBody(r.body));
-      setMsg(target, "ok", "Record deleted", resultHtml(r.body && r.body.result));
-      refreshList(target, plugin);
+    const body = { plugin: backend.plugin, persist: false };
+    // Permanent records are removed from their source file when the plugin has
+    // an editable file path; otherwise the delete is runtime-only.
+    if (item.record_kind === "permanent" && item.file_path && canPersistDelete(backend.plugin)) {
+      body.persist = true;
+      body.file_path = item.file_path;
+    }
+    if (backend.target === "etc_hosts") {
+      body.name = item.name || item.owner || "";
+    } else {
+      body.owner = item.owner || item.name || "";
+      body.qtype = item.qtype;
+      body.value = item.value;
+    }
+    postOp("delete", backend.target, body).then(function (r) {
+      if (!r.ok) return setMsg(bk, "err", "Delete failed (HTTP " + r.status + ")", detailBody(r.body));
+      setMsg(bk, "ok", "Record deleted", resultHtml(r.body && r.body.result));
+      refreshList(backend);
       render();
-    }).catch(function (e) { setMsg(target, "err", "Delete failed", '<span class="mono">' + FH.esc(errorText(e)) + "</span>"); render(); });
+    }).catch(function (e) { setMsg(bk, "err", "Delete failed", '<span class="mono">' + FH.esc(errorText(e)) + "</span>"); render(); });
   }
 
-  function purge(target, plugin) {
+  function purge(backend) {
+    const bk = backendKey(backend);
     if (!st.armed["purge"]) {
       st.armed["purge"] = true;
       render();
       return;
     }
     st.armed["purge"] = false;
-    postOp("purge_expired", target, { plugin: plugin }).then(function (r) {
-      if (!r.ok) return setMsg(target, "err", "Purge failed (HTTP " + r.status + ")", detailBody(r.body));
+    postOp("purge_expired", backend.target, { plugin: backend.plugin }).then(function (r) {
+      if (!r.ok) return setMsg(bk, "err", "Purge failed (HTTP " + r.status + ")", detailBody(r.body));
       const b = r.body || {};
       setMsg(
-        target,
+        bk,
         "ok",
         "Purge complete",
         '<span class="mono">' + FH.fmt(Number(b.removed || 0)) + " expired removed" +
           (Number(b.failed || 0) ? " · " + FH.fmt(Number(b.failed)) + " failed" : "") + "</span>"
       );
-      refreshList(target, plugin);
+      refreshList(backend);
       render();
-    }).catch(function (e) { setMsg(target, "err", "Purge failed", '<span class="mono">' + FH.esc(errorText(e)) + "</span>"); render(); });
+    }).catch(function (e) { setMsg(bk, "err", "Purge failed", '<span class="mono">' + FH.esc(errorText(e)) + "</span>"); render(); });
   }
 
-  function refreshList(target, plugin) {
-    delete listCache[listKey(target, plugin)];
+  function refreshList(backend) {
+    delete listCache[listKey(backend.target, backend.plugin)];
   }
 
   // ---------- render ----------
-  let seq = 0;
   function render() {
     st.rowsCache = st.rowsCache || Object.create(null);
     if (!caps) {
@@ -404,8 +488,8 @@
       return;
     }
 
-    const targets = activeTargets();
-    if (!targets.length) {
+    const allBackends = backends();
+    if (!allBackends.length) {
       content.innerHTML =
         '<section class="panel"><div class="panel__body">' +
         FH.stateBlock("empty", {
@@ -416,34 +500,22 @@
       return;
     }
 
-    let target = targets.find(function (t) { return t.id === st.target; });
-    if (!target) target = targets[0];
-    const plugins = pluginsFor(target.id);
-    const plugin = st.plugin[target.id] || plugins[0];
-    st.plugin[target.id] = plugin;
+    const backend =
+      allBackends.find(function (b) { return backendKey(b) === st.backend; }) || allBackends[0];
+    st.backend = backendKey(backend);
+    const bk = st.backend;
 
     let html =
       '<section class="panel"><div class="panel__body">' +
-      '<div class="page-intro">Temporary and persisted DNS records managed through plugin admin endpoints. ' +
-      "Apply and delete are runtime changes unless persisted by the plugin.</div>" +
+      '<div class="page-intro">Temporary and permanent DNS records for the selected backend, managed through plugin admin endpoints. ' +
+      "Apply and delete are runtime changes unless persisted to a file.</div>" +
       "</div></section>" +
-      '<div class="tabs" role="tablist" style="margin-bottom:16px">' +
-      targets
-        .map(function (t) {
-          return (
-            '<button class="tab" type="button" role="tab" data-rtab="' + t.id + '"' +
-            (t.id === target.id ? ' aria-selected="true"' : " aria-selected=\"false\"") +
-            ">" + t.label + "</button>"
-          );
-        })
-        .join("") +
-      "</div>" +
-      formHtml(target.id, plugins, plugin) +
-      listPanel(target.id, plugins);
+      backendBar(backend, allBackends) +
+      formHtml(backend) +
+      listPanel(backend);
     content.innerHTML = html;
 
-    st.curTarget = target.id;
-    const fstate = st.form[target.id] || (st.form[target.id] = Object.create(null));
+    const fstate = st.form[bk] || (st.form[bk] = Object.create(null));
     content.querySelectorAll("[data-rf]").forEach(function (el) {
       const k = el.getAttribute("data-rf");
       if (el.type === "checkbox") {
@@ -461,22 +533,15 @@
       }
     });
 
-    bind(target.id, plugins, plugin);
-    loadList(target.id, plugin);
+    bind(backend, allBackends);
+    loadList(backend);
   }
 
-  function bind(target, plugins, plugin) {
-    content.querySelectorAll("[data-rtab]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        st.target = btn.getAttribute("data-rtab");
-        st.armed = Object.create(null);
-        render();
-      });
-    });
-    const sel = content.querySelector("[data-rplugin]");
+  function bind(backend, allBackends) {
+    const sel = content.querySelector("[data-rbackend]");
     if (sel)
       sel.addEventListener("change", function () {
-        st.plugin[target] = sel.value;
+        st.backend = sel.value;
         st.armed = Object.create(null);
         render();
       });
@@ -485,45 +550,45 @@
       btn.addEventListener("click", function () {
         const act = btn.getAttribute("data-ract");
         if (act === "reload") {
-          refreshList(target, plugin);
-          loadList(target, plugin);
+          refreshList(backend);
+          loadList(backend);
           return;
         }
-        if (act === "purge") return purge(target, plugin);
-        return runAction(target, plugin, act);
+        if (act === "purge") return purge(backend);
+        return runAction(backend, act);
       });
     });
   }
 
-  function loadList(target, plugin) {
+  function loadList(backend) {
+    const bk = backendKey(backend);
     const mySeq = ++st.listSeq;
     const bodyEl = content.querySelector("[data-rlist] [data-rlistbody]");
     const countEl = content.querySelector("[data-rlist] [data-rlistcount]");
     if (!bodyEl) return;
-    getRows(target, plugin).then(function (items) {
+    getRows(backend.target, backend.plugin).then(function (items) {
       if (mySeq !== st.listSeq) return;
-      st.rowsCache[target] = items;
+      st.rowsCache[bk] = items;
       if (countEl) countEl.textContent = items.length + (items.length === 1 ? " record" : " records");
       bodyEl.removeAttribute("aria-busy");
       if (!items.length) {
         bodyEl.innerHTML =
-          '<p class="state-block__text">No tracked records for this plugin. Applied records appear here until they expire or are deleted.</p>';
+          '<p class="state-block__text">No records for this backend. Permanent records come from its files or inline config; applied records appear here until they expire or are deleted.</p>';
         return;
       }
-      bodyEl.innerHTML = rowsHtml(target, plugin, items);
+      bodyEl.innerHTML = rowsHtml(backend.plugin, items);
       bodyEl.querySelectorAll("[data-rdel]").forEach(function (btn) {
         btn.addEventListener("click", function () {
-          deleteRow(target, plugin, parseInt(btn.getAttribute("data-rdel"), 10), btn);
+          deleteRow(backend, parseInt(btn.getAttribute("data-rdel"), 10));
         });
       });
     }).catch(function (e) {
       if (mySeq !== st.listSeq) return;
       bodyEl.removeAttribute("aria-busy");
-      bodyEl.innerHTML =
-        FH.stateBlock("error", { title: "Could not load records", text: errorText(e) }) +
-        '<div style="margin-top:8px"><button class="btn btn--ghost btn--sm" type="button" data-retry>Retry</button></div>';
+      // stateBlock("error") ships its own Retry button (data-retry).
+      bodyEl.innerHTML = FH.stateBlock("error", { title: "Could not load records", text: errorText(e) });
       const retry = bodyEl.querySelector("[data-retry]");
-      if (retry) retry.addEventListener("click", function () { refreshList(target, plugin); loadList(target, plugin); });
+      if (retry) retry.addEventListener("click", function () { refreshList(backend); loadList(backend); });
     });
   }
 
@@ -535,8 +600,8 @@
     const el = ev.target;
     if (!el || !el.getAttribute) return;
     const k = el.getAttribute("data-rf");
-    if (!k || !st.curTarget) return;
-    const fstate = st.form[st.curTarget] || (st.form[st.curTarget] = Object.create(null));
+    if (!k || !st.backend) return;
+    const fstate = st.form[st.backend] || (st.form[st.backend] = Object.create(null));
     fstate[k] = el.type === "checkbox" ? !!el.checked : el.value.trim();
   });
 })();

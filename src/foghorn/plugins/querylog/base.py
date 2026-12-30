@@ -1119,6 +1119,7 @@ class BaseStatsStore:
         ede_code: Optional[str] = None,
         listener_id: Optional[str] = None,
         protocol: Optional[str] = None,
+        upstream: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float] = None,
@@ -1138,7 +1139,10 @@ class BaseStatsStore:
           - ede_code: Optional result.ede_code filter.
           - listener_id: Optional exact listener bind address ("host:port") filter.
           - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-            matched case-insensitively.
+            matched case-insensitively; the "secure" (dot+doh) and "insecure"
+            (udp+tcp) aliases expand to their transport groups.
+          - upstream: Optional upstream identifier filter, matched
+            case-insensitively against the stored upstream_id.
           - min_latency_ms: Optional inclusive lower bound for per-query latency
             (milliseconds); rows without recorded latency never match when set.
           - max_latency_ms: Optional inclusive upper bound for per-query latency
@@ -1185,7 +1189,8 @@ class BaseStatsStore:
           - rcode: Optional rcode filter (case-insensitive).
           - listener_id: Optional exact listener bind address ("host:port") filter.
           - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-            matched case-insensitively.
+            matched case-insensitively; the "secure" (dot+doh) and "insecure"
+            (udp+tcp) aliases expand to their transport groups.
           - group_by: Optional grouping dimension (for example,
             "client_ip", "qtype", "qname", "rcode", "listener_id", "protocol").
 
@@ -1363,7 +1368,8 @@ class BaseStatsStore:
 
         Outputs:
           - Dict[str, Any]: Normalized subset with optional keys:
-              before_ts, client_ip, qname, qtype, rcode, status.
+              before_ts, client_ip, qname, qtype, rcode, status, listener_id,
+              protocol.
 
         Raises:
           - ValueError: When before_ts is provided but not float-coercible.
@@ -1407,6 +1413,18 @@ class BaseStatsStore:
             status = str(status_raw).strip().lower()
             if status:
                 normalized["status"] = status
+
+        listener_id_raw = raw_filters.get("listener_id")
+        if listener_id_raw is not None:
+            listener_id = str(listener_id_raw).strip()
+            if listener_id:
+                normalized["listener_id"] = listener_id
+
+        protocol_raw = raw_filters.get("protocol")
+        if protocol_raw is not None:
+            protocol = str(protocol_raw).strip().lower()
+            if protocol:
+                normalized["protocol"] = protocol
 
         return normalized
 
@@ -1461,6 +1479,7 @@ class BaseStatsStore:
         ede_code: Optional[str],
         listener_id: Optional[str] = None,
         protocol: Optional[str] = None,
+        upstream: Optional[str] = None,
         min_latency_ms: Optional[float] = None,
         max_latency_ms: Optional[float] = None,
         start_ts: Optional[float],
@@ -1476,7 +1495,11 @@ class BaseStatsStore:
           - client_ip/qtype/qname/rcode/status/source/ede_code: Raw filter values.
           - listener_id: Optional exact listener bind address ("host:port") filter.
           - protocol: Optional transport name ("udp"/"tcp"/"dot"/"doh") filter,
-            lowercased for case-insensitive matching.
+            lowercased for case-insensitive matching; the "secure"/"insecure"
+            aliases expand to their transport groups downstream in the WHERE
+            builders.
+          - upstream: Optional upstream identifier filter (stripped; matched
+            case-insensitively against the stored upstream_id by callers).
           - min_latency_ms/max_latency_ms: Optional inclusive per-query latency
             bounds in milliseconds (float-like or numeric strings).
           - start_ts/end_ts: Optional float-like time bounds.
@@ -1488,8 +1511,8 @@ class BaseStatsStore:
         Outputs:
           - Dict[str, Any]: Normalized values and pagination metadata with keys:
               page, page_size, client_ip, qtype, qname, rcode, status, source,
-              listener_id, protocol, min_latency_ms, max_latency_ms, start_ts,
-              end_ts, has_ede_code_filter, ede_code, ede_code_invalid.
+              listener_id, protocol, upstream, min_latency_ms, max_latency_ms,
+              start_ts, end_ts, has_ede_code_filter, ede_code, ede_code_invalid.
         """
 
         page_i, page_size_i = BaseStatsStore._normalize_page_args(page, page_size)
@@ -1530,6 +1553,10 @@ class BaseStatsStore:
         if protocol_s == "":
             protocol_s = None
 
+        upstream_s = str(upstream).strip() if upstream is not None else None
+        if upstream_s == "":
+            upstream_s = None
+
         start_ts_f = float(start_ts) if isinstance(start_ts, (int, float)) else None
         end_ts_f = float(end_ts) if isinstance(end_ts, (int, float)) else None
 
@@ -1558,6 +1585,7 @@ class BaseStatsStore:
             "source": source_s,
             "listener_id": listener_id_s,
             "protocol": protocol_s,
+            "upstream": upstream_s,
             "min_latency_ms": min_latency_f,
             "max_latency_ms": max_latency_f,
             "start_ts": start_ts_f,

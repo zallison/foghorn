@@ -850,6 +850,7 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
         ede_code: str | None = None,
         listener_id: str | None = None,
         protocol: str | None = None,
+        upstream: str | None = None,
         min_latency_ms: float | None = None,
         max_latency_ms: float | None = None,
         start: str | None = None,
@@ -869,6 +870,7 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
                 "ede_code": ede_code,
                 "listener_id": listener_id,
                 "protocol": protocol,
+                "upstream": upstream,
                 "min_latency_ms": min_latency_ms,
                 "max_latency_ms": max_latency_ms,
                 "start": start,
@@ -905,6 +907,7 @@ def _register_query_log_routes(app: FastAPI, auth_dep: Any) -> None:
             ede_code=params.ede_code,
             listener_id=params.listener_id,
             protocol=params.protocol,
+            upstream=params.upstream,
             min_latency_ms=params.min_latency_ms,
             max_latency_ms=params.max_latency_ms,
             start_ts=start_ts,
@@ -1598,12 +1601,20 @@ def _register_admin_routes(app: FastAPI, auth_dep: Any) -> None:
         body = await _read_admin_json_body(request)
         plugin_name = _required_plugin_name(body)
         target_norm = str(target or "").strip().lower()
+        include_expired = bool(body.get("include_expired", True)) if isinstance(body, dict) else True
+        limit_raw = body.get("limit") if isinstance(body, dict) else None
+        try:
+            limit_i = int(limit_raw) if limit_raw is not None else 500
+        except (TypeError, ValueError):
+            limit_i = 500
         try:
             payload = _admin_logic.execute_records_list(
                 plugins=_get_plugins(),
                 runtime_state=_runtime_state(),
                 target=target_norm,
                 plugin_name=plugin_name,
+                include_expired=include_expired,
+                limit=limit_i,
             )
         except _admin_logic.AdminLogicHttpError as exc:
             _raise_from_admin_error(
