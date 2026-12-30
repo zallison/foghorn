@@ -31,13 +31,10 @@ class Echo(BasePlugin):
 
         Outputs:
           - PluginDecision(action="override", response=wire) with a packed DNS
-            response containing a single TXT answer when the plugin targets the
-            request and the request bytes can be parsed.
-          - None when ctx is not targeted, or when req cannot be parsed.
+            response containing a single TXT answer when the request bytes can
+            be parsed.
+          - None when req cannot be parsed.
         """
-        if not self.targets(ctx):
-            return None
-
         try:
             request = DNSRecord.parse(req)
         except Exception as exc:

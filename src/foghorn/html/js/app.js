@@ -30,6 +30,7 @@
     );
   }
   FH.icons = {
+    menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
     dashboard: svg('<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>'),
     log: svg('<path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="1.6" fill="currentColor" stroke="none"/>'),
     config: svg('<path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2.2"/><circle cx="10" cy="16" r="2.2"/>'),
@@ -676,7 +677,7 @@
 
     const m = FH.meta;
     const sidebar =
-      '<aside class="sidebar">' +
+      '<aside class="sidebar" id="app-sidebar">' +
       '<a class="brand" href="index.html" aria-label="foghorn home">' +
       '<img class="brand__mark" src="./assets/foghorn-mark.png" alt="" width="34" height="24" aria-hidden="true">' +
       '<span class="brand__name">foghorn</span>' +
@@ -691,6 +692,9 @@
     // topbar
     const topbar =
       '<header class="topbar">' +
+      '<button class="btn btn--ghost topbar__menu" type="button" id="fh-menu" aria-label="Navigation menu" aria-controls="app-sidebar" aria-expanded="false">' +
+      FH.icons.menu +
+      "</button>" +
       '<h1 class="topbar__title">' + FH.esc(title) + "</h1>" +
       (crumbs ? '<nav class="crumbs" aria-label="Breadcrumb">' + crumbs + "</nav>" : "") +
       (meta ? '<span class="topbar__meta num">' + FH.esc(meta) + "</span>" : "") +
@@ -711,6 +715,14 @@
     app.innerHTML = sidebar + '<div class="main">' + topbar + '<main class="content" id="content"></main>' +
       '<footer class="site-footer">foghorn admin</footer></div>';
 
+    // Scrim between page and the open drawer (≤899px). The hidden attribute
+    // keeps it out of the layout until the drawer opens.
+    const scrim = document.createElement("div");
+    scrim.className = "scrim";
+    scrim.id = "fh-scrim";
+    scrim.hidden = true;
+    document.body.appendChild(scrim);
+
     // Data-driven styling pass: pages assign innerHTML inside their render(),
     // so re-apply data-* styles after every content mutation. The observer
     // fires as a microtask — before the next paint — so nothing flashes.
@@ -720,6 +732,49 @@
         FH.applyDynamic(content);
       }).observe(content, { childList: true, subtree: true });
     }
+
+    // ---------- off-canvas nav drawer (≤899px) ----------
+    // The sidebar is a fixed sheet below 899px (styles.css); the topbar
+    // hamburger toggles it. It closes on pick, Escape or scrim tap; focus
+    // travels into the sheet on open and back to the trigger on close;
+    // crossing the breakpoint always closes it so state cannot leak.
+    const drawer = document.querySelector(".sidebar");
+    const menuBtn = document.getElementById("fh-menu");
+    const scrimEl = document.getElementById("fh-scrim");
+
+    function setDrawer(open) {
+      drawer.classList.toggle("sidebar--open", open);
+      scrimEl.hidden = !open;
+      menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      document.body.classList.toggle("drawer-open", open);
+      if (open) {
+        const first = drawer.querySelector(".nav-item") || drawer.querySelector(".brand");
+        if (first) first.focus();
+      } else if (drawer.contains(document.activeElement)) {
+        menuBtn.focus();
+      }
+    }
+
+    menuBtn.addEventListener("click", function () {
+      setDrawer(!drawer.classList.contains("sidebar--open"));
+    });
+    scrimEl.addEventListener("click", function () {
+      setDrawer(false);
+    });
+    drawer.addEventListener("click", function (ev) {
+      if (ev.target.closest("a")) setDrawer(false);
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && drawer.classList.contains("sidebar--open")) {
+        setDrawer(false);
+      }
+    });
+    const narrowMq = window.matchMedia("(max-width: 899px)");
+    const onNarrowChange = function () {
+      if (!narrowMq.matches) setDrawer(false);
+    };
+    if (narrowMq.addEventListener) narrowMq.addEventListener("change", onNarrowChange);
+    else narrowMq.addListener(onNarrowChange);
 
     // Auto-refresh controls: the interval select is revealed when a page
     // registers a poller (FH.autoRefresh.register); the badge tracks freshness.

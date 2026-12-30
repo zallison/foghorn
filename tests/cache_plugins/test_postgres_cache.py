@@ -441,3 +441,55 @@ def test_postgres_cache_plugin_backend_initialization_error() -> None:
 
         with pytest.raises(RuntimeError, match="Failed to initialize PostgreSQL"):
             PostgresCache()
+
+
+def test_postgres_cache_plugin_tls_config_passthrough() -> None:
+    """Brief: PostgresCache forwards the tls block verbatim to PostgresTTLCache.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts the tls mapping reaches the backend unchanged and that
+        the default (no tls key) is None. Validation happens in PostgresTTLCache.
+    """
+
+    from unittest.mock import MagicMock, patch
+
+    from foghorn.plugins.cache.postgres_cache import PostgresCache
+
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend:
+        mock_instance = MagicMock()
+        mock_backend.return_value = mock_instance
+
+        PostgresCache()
+        assert mock_backend.call_args[1]["tls"] is None
+
+        tls = {
+            "ca_file": "~/.foghorn/keys/foghorn_ca.pem",
+            "cert_file": "~/.foghorn/keys/docker_client.pem",
+            "key_file": "~/.foghorn/keys/docker_client-key.pem",
+            "verify": True,
+        }
+        PostgresCache(tls=tls)
+        assert mock_backend.call_args[1]["tls"] == tls
+
+
+def test_postgres_cache_plugin_tls_non_mapping_raises() -> None:
+    """Brief: A non-mapping tls value raises with a clear location.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts ValueError before the backend is constructed.
+    """
+
+    from unittest.mock import patch
+
+    from foghorn.plugins.cache.postgres_cache import PostgresCache
+
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend:
+        with pytest.raises(ValueError, match="server.cache.config.tls"):
+            PostgresCache(tls="yes")
+        mock_backend.assert_not_called()

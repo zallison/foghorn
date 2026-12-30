@@ -24,6 +24,13 @@ server:
       password: secret
       database: foghorn_cache
       namespace: dns_cache
+      tls:
+        ca_file: ~/.foghorn/keys/foghorn_ca.pem
+        # Optional client certificate pair (both or neither).
+        cert_file: ~/.foghorn/keys/foghorn_client.pem
+        key_file: ~/.foghorn/keys/foghorn_client-key.pem
+        # Verify the server certificate against ca_file (default: true).
+        verify: true
       min_cache_ttl: 60
   dnssec:
     mode: passthrough

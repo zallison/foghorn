@@ -446,7 +446,7 @@ def test_mdns_bridge_falls_through_when_unknown() -> None:
     plugin = MdnsBridge(
         network_enabled=False,
         domain=".local",
-        yes_i_really_mean_local=True,
+
     )
     plugin.setup()
 
@@ -594,7 +594,7 @@ def test_mdns_bridge_ingest_service_info_populates_caches(
         include_ipv4=include_ipv4,
         include_ipv6=include_ipv6,
         domain=".local",
-        yes_i_really_mean_local=True,
+
     )
     plugin.setup()
 
@@ -621,14 +621,17 @@ def test_mdns_bridge_ingest_service_info_populates_caches(
         assert "myhost.local" not in plugin._aaaa
 
 
-def test_mdns_bridge_pre_resolve_returns_none_for_untargeted_client() -> None:
-    """Brief: pre_resolve respects BasePlugin targets() filtering.
+def test_mdns_bridge_targets_exclude_non_targeted_client() -> None:
+    """Brief: MdnsBridge's targets config marks non-targeted clients as not targeted.
+
+    Targeting is enforced at dispatch (BasePlugin.targets is checked before the
+    plugin is invoked), so the plugin itself no longer gates on targets.
 
     Inputs:
       - None.
 
     Outputs:
-      - None; asserts untargeted clients do not receive overrides.
+      - None; asserts targets() is False for a non-targeted client, True inside.
     """
 
     from foghorn.plugins.resolve.mdns import MdnsBridge
@@ -636,11 +639,8 @@ def test_mdns_bridge_pre_resolve_returns_none_for_untargeted_client() -> None:
     plugin = MdnsBridge(network_enabled=False, targets=["10.0.0.0/8"], domain=".mdns")
     plugin.setup()
 
-    plugin._test_seed_records(a={"myhost.mdns": ["192.0.2.10"]})
-
-    ctx = PluginContext(client_ip="192.0.2.1")
-    req = _make_query("myhost.mdns", int(QTYPE.A))
-    assert plugin.pre_resolve("myhost.mdns", int(QTYPE.A), req, ctx) is None
+    assert plugin.targets(PluginContext(client_ip="192.0.2.1")) is False
+    assert plugin.targets(PluginContext(client_ip="10.0.0.5")) is True
 
 
 def test_mdns_bridge_pre_resolve_returns_none_for_invalid_dns_request() -> None:
@@ -773,7 +773,7 @@ def test_mdns_bridge_get_http_snapshot_summarizes_services_and_hosts() -> None:
     plugin = MdnsBridge(
         network_enabled=False,
         domain=".local",
-        yes_i_really_mean_local=True,
+
     )
     plugin.setup()
 
@@ -827,7 +827,7 @@ def test_mdns_bridge_update_service_state_preserves_host_and_up_since() -> None:
     plugin = MdnsBridge(
         network_enabled=False,
         domain=".local",
-        yes_i_really_mean_local=True,
+
     )
     plugin.setup()
 
@@ -892,7 +892,7 @@ def test_mdns_bridge_get_http_snapshot_uses_state_for_host_last_seen_and_uptime(
     plugin = MdnsBridge(
         network_enabled=False,
         domain=".local",
-        yes_i_really_mean_local=True,
+
     )
     plugin.setup()
 

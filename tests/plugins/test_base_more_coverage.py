@@ -47,7 +47,7 @@ def test_normalize_qtype_list_handles_none_and_invalid_types(caplog) -> None:
 
     caplog.set_level(logging.WARNING, logger=base_logger.name)
     assert BasePlugin._normalize_qtype_list(123) == ["*"]
-    assert "invalid target_qtypes" in caplog.text.lower()
+    assert "invalid targets.qtypes" in caplog.text.lower()
 
     # String input path + blank entry skip.
     assert BasePlugin._normalize_qtype_list(" ") == ["*"]
@@ -79,14 +79,14 @@ def test_normalize_domain_targets_parses_domains_and_modes(caplog) -> None:
     domains3, mode3 = BasePlugin._normalize_domain_targets(123, mode="any")
     assert domains3 == []
     assert mode3 == "any"
-    assert "invalid targets_domains" in caplog.text.lower()
+    assert "invalid targets.domains" in caplog.text.lower()
 
     domains4, mode4 = BasePlugin._normalize_domain_targets(
         ["example.com"], mode="weird"
     )
     assert domains4 == ["example.com"]
     assert mode4 == "any"
-    assert "unknown targets_domains_mode" in caplog.text.lower()
+    assert "unknown targets.domains_mode" in caplog.text.lower()
 
 
 def test_normalize_domain_targets_mode_str_failure_falls_back_to_any() -> None:
@@ -130,17 +130,17 @@ def test_normalize_listener_target_covers_tokens_and_warnings(caplog) -> None:
     assert BasePlugin._normalize_listener_target(["udp", "any"]) == set()
 
     assert BasePlugin._normalize_listener_target("wat") == set()
-    assert "unknown targets_listener" in caplog.text.lower()
+    assert "unknown targets.listeners" in caplog.text.lower()
 
     class BadStr:
         def __str__(self) -> str:
             raise RuntimeError("boom")
 
     assert BasePlugin._normalize_listener_target([BadStr()]) == set()
-    assert "ignoring non-string targets_listener entry" in caplog.text.lower()
+    assert "ignoring non-string targets.listeners entry" in caplog.text.lower()
 
     assert BasePlugin._normalize_listener_target(123) == set()
-    assert "invalid targets_listener" in caplog.text.lower()
+    assert "invalid targets.listeners" in caplog.text.lower()
 
 
 def test_targets_domain_filter_requires_qname_and_matches_modes() -> None:
@@ -255,7 +255,7 @@ def test_qtype_name_normalizes_str() -> None:
 
 
 def test_normalize_opcode_list_and_targets_opcode(caplog, monkeypatch) -> None:
-    """Brief: target_opcodes normalization and targets_opcode() matching.
+    """Brief: targets.opcodes normalization and targets_opcode() matching.
 
     Inputs:
       - caplog: captures warnings for invalid normalization input.
@@ -272,9 +272,9 @@ def test_normalize_opcode_list_and_targets_opcode(caplog, monkeypatch) -> None:
     assert BasePlugin._normalize_opcode_list([4, "status", " "]) == [4, "STATUS"]
 
     assert BasePlugin._normalize_opcode_list({"bad": "type"}) == ["QUERY"]
-    assert "invalid target_opcodes" in caplog.text.lower()
+    assert "invalid targets.opcodes" in caplog.text.lower()
 
-    p = BasePlugin(target_opcodes=[4, "STATUS"])
+    p = BasePlugin(targets={"opcodes": [4, "STATUS"]})
     p.setup()
 
     assert p.targets_opcode(4) is True
@@ -310,7 +310,7 @@ def test_targets_rcode_matches_int_input_against_string_config() -> None:
     Outputs:
       - None.
     """
-    p = BasePlugin(target_rcodes=["NXDOMAIN"])
+    p = BasePlugin(targets={"rcodes": ["NXDOMAIN"]})
     p.setup()
 
     assert p.targets_rcode(3) is True
@@ -326,7 +326,7 @@ def test_targets_rcode_matches_string_input_against_int_config() -> None:
     Outputs:
       - None.
     """
-    p = BasePlugin(target_rcodes=[3])
+    p = BasePlugin(targets={"rcodes": [3]})
     p.setup()
 
     assert p.targets_rcode("NXDOMAIN") is True
@@ -342,7 +342,7 @@ def test_targets_rcode_wildcard_matches_all() -> None:
     Outputs:
       - None.
     """
-    p = BasePlugin(target_rcodes=["*"])
+    p = BasePlugin(targets={"rcodes": ["*"]})
     p.setup()
 
     assert p.targets_rcode(3) is True

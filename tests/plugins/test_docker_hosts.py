@@ -2919,3 +2919,98 @@ def test_docker_hosts_dns_name_label_override(monkeypatch):
     assert "naughty-euler.docker.example" in plugin._forward_v4  # type: ignore[attr-defined]
     ptr = ipaddress.ip_address(v4).reverse_pointer
     assert plugin._reverse[ptr] == "api.docker.example"  # type: ignore[attr-defined,index]
+
+
+def test_docker_hosts_config_model_accepts_suffix_and_txt_fields():
+    """Brief: DockerHostsConfig accepts the suffix and txt_fields knobs.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts the four discovery knobs validate and default correctly.
+    """
+
+    mod = importlib.import_module("foghorn.plugins.resolve.docker_hosts")
+    DockerHostsConfig = mod.DockerHostsConfig
+
+    cfg = DockerHostsConfig(
+        suffix="docker.mycorp",
+        txt_fields=[{"name": "image", "path": "Config.Image"}],
+        txt_fields_replace=True,
+        txt_fields_keep=["ans4"],
+    )
+    assert cfg.suffix == "docker.mycorp"
+    assert cfg.txt_fields == [{"name": "image", "path": "Config.Image"}]
+    assert cfg.txt_fields_replace is True
+    assert cfg.txt_fields_keep == ["ans4"]
+
+    defaults = DockerHostsConfig()
+    assert defaults.suffix is None
+    assert defaults.txt_fields == []
+    assert defaults.txt_fields_replace is False
+    assert defaults.txt_fields_keep == []
+
+
+def test_docker_hosts_validate_plugin_config_passes_suffix_and_txt_fields():
+    """Brief: The config loader accepts suffix/txt_fields for DockerHosts.
+
+    Inputs:
+      - cfg: Plugin config mapping with the four discovery knobs.
+
+    Outputs:
+      - None; asserts validation succeeds and the keys survive into the
+        validated mapping passed to the plugin.
+    """
+
+    from foghorn.config import config_parser as cp
+
+    mod = importlib.import_module("foghorn.plugins.resolve.docker_hosts")
+    DockerHosts = mod.DockerHosts
+
+    cfg = {
+        "endpoints": [{"url": "unix:///var/run/docker.sock"}],
+        "suffix": "docker.mycorp",
+        "txt_fields": [{"name": "image", "path": "Config.Image"}],
+        "txt_fields_replace": True,
+        "txt_fields_keep": ["ans4"],
+    }
+    validated = cp._validate_plugin_config(DockerHosts, dict(cfg))
+    assert validated["suffix"] == "docker.mycorp"
+    assert validated["txt_fields"] == [{"name": "image", "path": "Config.Image"}]
+    assert validated["txt_fields_replace"] is True
+    assert validated["txt_fields_keep"] == ["ans4"]
+
+
+def test_docker_hosts_setup_consumes_suffix_and_txt_fields(monkeypatch):
+    """Brief: setup() applies suffix and txt_fields config to plugin state.
+
+    Inputs:
+      - monkeypatch: pytest fixture stubbing container iteration.
+
+    Outputs:
+      - None; asserts _suffix, _txt_fields, _txt_fields_replace and
+        _txt_fields_keep reflect the config.
+    """
+
+    mod = importlib.import_module("foghorn.plugins.resolve.docker_hosts")
+    DockerHosts = mod.DockerHosts
+
+    plugin = DockerHosts(  # type: ignore[arg-type]
+        endpoints=[{"url": "unix:///var/run/docker.sock"}],
+        suffix="docker.mycorp",
+        txt_fields=[{"name": "image", "path": "Config.Image"}],
+        txt_fields_replace=True,
+        txt_fields_keep=["ans4"],
+    )
+
+    def fake_iter(endpoint):  # noqa: ARG001
+        return _make_example_containers()
+
+    monkeypatch.setattr(plugin, "_iter_containers_for_endpoint", fake_iter)
+    plugin.setup()
+
+    assert plugin._suffix == "docker.mycorp"  # type: ignore[attr-defined]
+    assert plugin._txt_fields == [("image", "Config.Image")]  # type: ignore[attr-defined]
+    assert plugin._txt_fields_replace is True  # type: ignore[attr-defined]
+    assert plugin._txt_fields_keep == ["ans4"]  # type: ignore[attr-defined]

@@ -846,36 +846,6 @@ class EtcHosts(BasePlugin):
             "file_path": target_path,
         }
 
-    def _targets_ptr_hostname(self, ctx: PluginContext, hostname: str) -> bool:
-        """Brief: Re-evaluate domain targets for PTR answers using PTR target name.
-
-        Inputs:
-          - ctx: PluginContext for the current query.
-          - hostname: PTR target hostname from hosts mapping.
-
-        Outputs:
-          - bool: True when client/listener/domain targeting passes for the
-            PTR target hostname; False otherwise.
-        """
-        domains_cfg = list(getattr(self, "_targets_domains", []) or [])
-        domains_mode = str(getattr(self, "_targets_domains_mode", "any") or "any")
-        if not domains_cfg or domains_mode == "any":
-            return False
-
-        target_name = dns_names.normalize_name(hostname)
-        if not target_name:
-            return False
-
-        original_qname = getattr(ctx, "qname", None)
-        try:
-            setattr(ctx, "qname", target_name)
-            return bool(self.targets(ctx))
-        finally:
-            try:
-                setattr(ctx, "qname", original_qname)
-            except Exception:  # pragma: no cover - defensive
-                pass
-
     def client_host_for_ip(self, client_ip: str) -> str | None:
         """Brief: Return the hosts-file hostname for a client IP.
 
@@ -928,11 +898,6 @@ class EtcHosts(BasePlugin):
 
         if not value:
             return None
-        if not self.targets(ctx):
-            if not (
-                qtype == QTYPE.PTR and reverse_qname and self._targets_ptr_hostname(ctx, str(value))
-            ):
-                return None
 
         # Handle reverse lookups using the precomputed reverse entries.
         if qtype == QTYPE.PTR:

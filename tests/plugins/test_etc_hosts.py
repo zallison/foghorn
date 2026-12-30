@@ -205,16 +205,18 @@ def test_etc_hosts_pre_resolve_ignores_non_a_aaaa(tmp_path):
     assert decision is None
 
 
-def test_etc_hosts_respects_baseplugin_targets(tmp_path):
-    """Brief: EtcHosts pre_resolve returns None when client not targeted.
+def test_etc_hosts_targets_exclude_non_targeted_client(tmp_path):
+    """Brief: EtcHosts' targets config marks non-targeted clients as not targeted.
+
+    Targeting is enforced at dispatch (BasePlugin.targets is checked before the
+    plugin is invoked), so the plugin itself no longer gates on targets.
 
     Inputs:
       - targets: ["10.0.0.0/8"]
       - client_ip: 192.0.2.1 (outside targets)
 
     Outputs:
-      - None; asserts pre_resolve returns None even when qname matches hosts
-        entry.
+      - None; asserts targets() is False for the outside client, True inside.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.etc_hosts")
     EtcHosts = mod.EtcHosts
@@ -224,11 +226,9 @@ def test_etc_hosts_respects_baseplugin_targets(tmp_path):
 
     plugin = EtcHosts(file_paths=[str(hosts_file)], targets=["10.0.0.0/8"])
     plugin.setup()
-    ctx = PluginContext(client_ip="192.0.2.1")
 
-    query = DNSRecord.question("localhost", "A")
-    decision = plugin.pre_resolve("localhost", QTYPE.A, query.pack(), ctx)
-    assert decision is None
+    assert plugin.targets(PluginContext(client_ip="192.0.2.1")) is False
+    assert plugin.targets(PluginContext(client_ip="10.0.0.5")) is True
 
 
 def test_etc_hosts_pre_resolve_strips_trailing_dot(tmp_path):

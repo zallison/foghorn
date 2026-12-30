@@ -265,25 +265,52 @@ def fake_postgres_driver(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setitem(sys.modules, "psycopg", driver_mod)
 
 
-def _make_backend(fake_postgres_driver) -> PostgresStatsStore:  # type: ignore[no-untyped-def]
+def _make_backend(fake_postgres_driver, **kwargs: Any) -> PostgresStatsStore:  # type: ignore[no-untyped-def]
     """Brief: Helper to construct a backend using the fake PostgreSQL driver.
 
     Inputs:
       - fake_postgres_driver: fixture ensuring the fake driver is installed.
+      - **kwargs: Extra constructor kwargs forwarded to PostgresStatsStore.
 
     Outputs:
       - PostgresStatsStore instance with an in-memory _FakeConn.
     """
 
-    return PostgresStatsStore(
-        host="127.0.0.42",
-        port=55432,
-        user="user",
-        password="pw",
-        database="db",
-        connect_kwargs={"sslmode": "require"},
-        async_logging=False,
-    )
+    base: Dict[str, Any] = {
+        "host": "127.0.0.42",
+        "port": 55432,
+        "user": "user",
+        "password": "pw",
+        "database": "db",
+        "connect_kwargs": {"sslmode": "require"},
+        "tls": {"allow_insecure": True},
+        "async_logging": False,
+    }
+    base.update(kwargs)
+    return PostgresStatsStore(**base)
+
+
+def _tls_files(tmp_path) -> dict:
+    """Brief: Create dummy TLS files and return them as a tls config block.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - dict: tls block with ca_file/cert_file/key_file paths. Contents are
+        intentionally inert; the helper only checks existence/readability.
+    """
+    ca = tmp_path / "ca.pem"
+    ca.write_text("dummy CA bundle\n")
+    cert = tmp_path / "client.pem"
+    cert.write_text("dummy client certificate\n")
+    key = tmp_path / "client-key.pem"
+    key.write_text("dummy client key\n")
+    return {
+        "ca_file": str(ca),
+        "cert_file": str(cert),
+        "key_file": str(key),
+    }
 
 
 def test_constructor_builds_connection_kwargs(fake_postgres_driver) -> None:  # type: ignore[no-untyped-def]
@@ -326,6 +353,7 @@ def test_constructor_defaults_to_async_logging(
         password="pw",
         database="db",
         connect_kwargs={"sslmode": "require"},
+        tls={"allow_insecure": True},
     )
     assert backend._async_logging is True
 
@@ -375,6 +403,7 @@ def test_retention_default_prune_cadence_is_consistent(
         password="pw",
         database="db",
         connect_kwargs={"sslmode": "require"},
+        tls={"allow_insecure": True},
         retention_max_records=10,
     )
     assert backend._query_log_retention_prune_interval_seconds is None  # type: ignore[attr-defined]
@@ -741,6 +770,7 @@ def test_constructor_without_optional_auth_and_bad_queue_uses_fallback(
         password=None,
         database="db2",
         connect_kwargs=None,
+        tls={"allow_insecure": True},
         max_logging_queue="bad-int",  # type: ignore[arg-type]
     )
     conn: _FakeConn = backend._conn  # type: ignore[assignment]
@@ -780,7 +810,7 @@ def test_increment_count_async_dispatches_to_base(
       - None; asserts BaseStatsStore.increment_count is invoked.
     """
 
-    backend = PostgresStatsStore(async_logging=True)
+    backend = PostgresStatsStore(async_logging=True, tls={"allow_insecure": True})
     calls: List[Tuple[str, str, int]] = []
 
     def fake_base_increment(self, scope: str, key: str, delta: int = 1) -> None:
@@ -810,7 +840,7 @@ def test_insert_query_log_async_dispatches_to_base(
       - None; asserts BaseStatsStore.insert_query_log is invoked.
     """
 
-    backend = PostgresStatsStore(async_logging=True)
+    backend = PostgresStatsStore(async_logging=True, tls={"allow_insecure": True})
     calls: List[Tuple[Any, ...]] = []
 
     def fake_base_insert(self, *args: Any) -> None:
@@ -1618,6 +1648,7 @@ def test_batch_writes_flush_on_read_paths(
         batch_writes=True,
         batch_max_size=100,
         batch_time_sec=9999.0,
+        tls={"allow_insecure": True},
         async_logging=False,
     )
     conn: _FakeConn = backend._conn  # type: ignore[assignment]
@@ -1648,6 +1679,7 @@ def test_batch_writes_defer_retention_until_flush(
         batch_writes=True,
         batch_max_size=100,
         batch_time_sec=9999.0,
+        tls={"allow_insecure": True},
         async_logging=False,
     )
     retention_calls: List[str] = []
@@ -1675,14 +1707,17 @@ def test_batch_writes_defer_retention_until_flush(
     assert retention_calls == ["called"]
 
 
-def test_init_warns_without_ssl_options(fake_postgres_driver, caplog) -> None:  # type: ignore[no-untyped-def]
-    """Brief: PostgresStatsStore warns when connect kwargs lack ssl options.
+def test_init_warns_when_allow_insecure_without_tls_material(
+    fake_postgres_driver, caplog
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: allow_insecure with no TLS material logs a plaintext warning.
 
     Inputs:
       - fake_postgres_driver: fixture installing the fake driver.
+      - caplog: pytest logging capture fixture.
 
     Outputs:
-      - None; asserts a 'without TLS' warning is logged.
+      - None; asserts a 'without TLS' warning naming allow_insecure is logged.
     """
 
     with caplog.at_level(logging.WARNING, logger=pg_mod.logger.name):
@@ -1692,58 +1727,224 @@ def test_init_warns_without_ssl_options(fake_postgres_driver, caplog) -> None:  
             user="user",
             password="pw",
             database="db",
+            tls={"allow_insecure": True},
             async_logging=False,
         )
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
+        r.levelno == logging.WARNING
+        and "without TLS" in r.getMessage()
+        and "allow_insecure" in r.getMessage()
+        for r in caplog.records
     )
 
 
-def test_init_warns_with_sslmode_disable(fake_postgres_driver, caplog) -> None:  # type: ignore[no-untyped-def]
-    """Brief: sslmode=disable counts as plaintext and warns.
+def test_init_requires_tls_block(fake_postgres_driver) -> None:  # type: ignore[no-untyped-def]
+    """Brief: A missing tls block fails closed with a clear ValueError.
 
     Inputs:
       - fake_postgres_driver: fixture installing the fake driver.
 
     Outputs:
-      - None; asserts a 'without TLS' warning is logged.
+      - None; asserts ValueError naming the required tls block.
     """
 
-    with caplog.at_level(logging.WARNING, logger=pg_mod.logger.name):
+    with pytest.raises(ValueError, match="tls is required"):
         PostgresStatsStore(
             host="127.0.0.42",
             port=55432,
             user="user",
             password="pw",
             database="db",
-            connect_kwargs={"sslmode": "disable"},
             async_logging=False,
         )
+
+
+def test_init_logs_tls_enabled_with_ca_file(
+    fake_postgres_driver, caplog, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: A tls block with CA material logs TLS-enabled and maps sslmode.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+      - caplog: pytest logging capture fixture.
+      - tmp_path: pytest temporary directory fixture (CA file location).
+
+    Outputs:
+      - None; asserts an INFO 'connected with TLS enabled' record, no 'without
+        TLS' warning, and sslmode=verify-full/sslrootcert wiring.
+    """
+
+    ca = tmp_path / "ca.pem"
+    ca.write_text("dummy CA bundle\n")
+
+    with caplog.at_level(logging.INFO, logger=pg_mod.logger.name):
+        backend = PostgresStatsStore(
+            host="127.0.0.42",
+            port=55432,
+            user="user",
+            password="pw",
+            database="db",
+            tls={"ca_file": str(ca), "verify_identity": True},
+            async_logging=False,
+        )
+
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert isinstance(conn, _FakeConn)
+    assert conn.kwargs["sslmode"] == "verify-full"
+    assert conn.kwargs["sslrootcert"] == str(ca)
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
+        r.levelno == logging.INFO and "connected with TLS enabled" in r.getMessage()
+        for r in caplog.records
     )
-
-
-def test_init_no_warning_with_ssl_options(fake_postgres_driver, caplog) -> None:  # type: ignore[no-untyped-def]
-    """Brief: sslmode=require (or any ssl* option) suppresses the warning.
-
-    Inputs:
-      - fake_postgres_driver: fixture installing the fake driver.
-
-    Outputs:
-      - None; asserts no 'without TLS' warning is logged.
-    """
-
-    with caplog.at_level(logging.WARNING, logger=pg_mod.logger.name):
-        PostgresStatsStore(
-            host="127.0.0.42",
-            port=55432,
-            user="user",
-            password="pw",
-            database="db",
-            connect_kwargs={"sslmode": "require"},
-            async_logging=False,
-        )
     assert not any(
         r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
+
+
+def test_constructor_tls_kwargs_map_sslmode(
+    fake_postgres_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: tls material maps to sslmode/sslrootcert/sslcert/sslkey kwargs.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts default verify maps to sslmode=verify-ca with the file
+        kwargs set.
+    """
+
+    files = _tls_files(tmp_path)
+    backend = _make_backend(fake_postgres_driver, tls=dict(files), connect_kwargs=None)
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert isinstance(conn, _FakeConn)
+    assert conn.kwargs["sslmode"] == "verify-ca"
+    assert conn.kwargs["sslrootcert"] == files["ca_file"]
+    assert conn.kwargs["sslcert"] == files["cert_file"]
+    assert conn.kwargs["sslkey"] == files["key_file"]
+
+
+def test_constructor_tls_verify_identity_maps_verify_full(
+    fake_postgres_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: verify_identity=true maps to sslmode=verify-full.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts hostname verification mode reaches the connect kwargs.
+    """
+
+    files = _tls_files(tmp_path)
+    files["verify_identity"] = True
+    backend = _make_backend(fake_postgres_driver, tls=files, connect_kwargs=None)
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert isinstance(conn, _FakeConn)
+    assert conn.kwargs["sslmode"] == "verify-full"
+
+
+def test_constructor_tls_verify_false_maps_require(
+    fake_postgres_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: verify=false maps to sslmode=require (encrypted, unverified).
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts the unverified mode still forces encryption.
+    """
+
+    files = _tls_files(tmp_path)
+    files["verify"] = False
+    backend = _make_backend(fake_postgres_driver, tls=files, connect_kwargs=None)
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert conn.kwargs["sslmode"] == "require"
+    assert conn.kwargs["sslrootcert"] == files["ca_file"]
+
+
+def test_constructor_tls_takes_precedence_over_connect_kwargs(
+    fake_postgres_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: explicit tls fields win over conflicting connect_kwargs.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts tls sslrootcert overrides a connect_kwargs value while
+        non-TLS connect kwargs survive.
+    """
+
+    files = _tls_files(tmp_path)
+    backend = _make_backend(
+        fake_postgres_driver,
+        tls=files,
+        connect_kwargs={"sslrootcert": "ignored.pem", "application_name": "foghorn"},
+    )
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert conn.kwargs["sslrootcert"] == files["ca_file"]
+    assert conn.kwargs["application_name"] == "foghorn"
+
+
+def test_constructor_tls_missing_file_raises(
+    fake_postgres_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: a missing ca_file raises ValueError naming the tls field.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts the load-time error mentions tls.ca_file.
+    """
+
+    missing = str(tmp_path / "nope.pem")
+    with pytest.raises(ValueError, match=r"tls\.ca_file"):
+        _make_backend(fake_postgres_driver, tls={"ca_file": missing}, connect_kwargs=None)
+
+
+def test_constructor_tls_cert_without_key_raises(
+    fake_postgres_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: cert_file without key_file raises a clear XOR error.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts the error requires cert_file and key_file together.
+    """
+
+    files = _tls_files(tmp_path)
+    del files["key_file"]
+    with pytest.raises(ValueError, match=r"cert_file.*key_file"):
+        _make_backend(fake_postgres_driver, tls=files, connect_kwargs=None)
+
+
+def test_constructor_tls_allow_insecure_with_material_keeps_ssl_kwargs(
+    fake_postgres_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: allow_insecure alongside TLS material still passes ssl kwargs.
+
+    Inputs:
+      - fake_postgres_driver: fixture installing the fake driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts the material wins over the plaintext opt-out.
+    """
+
+    files = _tls_files(tmp_path)
+    files["allow_insecure"] = True
+    backend = _make_backend(fake_postgres_driver, tls=files, connect_kwargs=None)
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert conn.kwargs["sslmode"] == "verify-ca"
+    assert conn.kwargs["sslrootcert"] == files["ca_file"]

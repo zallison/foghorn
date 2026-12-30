@@ -470,13 +470,12 @@ def test_nsec3_proves_nxdomain_and_nodata_additional_branches(monkeypatch) -> No
     empty = _RRset(dns.name.from_text("aaaa.example."), [])
     no_next = _RRset(dns.name.from_text("bbbb.example."), [_R(origin, nxt=None)])
     monkeypatch.setattr(dval, "_nsec3_common_params", lambda _rrs: (origin, 1, 0, b""))
+    # dnspython's nsec3_hash returns a base32hex label string; force it to
+    # 'mmmm' so we can deterministically hit ordering logic.
     monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", lambda *_a, **_k: b"x"
+        "foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", lambda *_a, **_k: "mmmm"
     )
     assert dval._nsec3_proves_nxdomain(qname, [empty, no_next]) is False
-
-    # Force hash_label to 'mmmm' so we can deterministically hit ordering logic.
-    monkeypatch.setattr(dval.base64, "b32encode", lambda _b: b"MMMM")
 
     class _NextName:
         def __init__(self, label: str):
@@ -878,10 +877,10 @@ def test_nsec3_proves_nxdomain_interval_and_fallthrough(monkeypatch) -> None:
     qname = dns.name.from_text("name.example.")
 
     monkeypatch.setattr(dval, "_nsec3_common_params", lambda _rrs: (origin, 1, 0, b""))
+    # nsec3_hash returns the base32hex label string directly.
     monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", lambda *_a, **_k: b"x"
+        "foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", lambda *_a, **_k: "mmmm"
     )
-    monkeypatch.setattr(dval.base64, "b32encode", lambda _b: b"MMMM")
 
     # Interval match: owner 'aaaa' < hashed 'mmmm' < next 'zzzz' -> True.
     rr_match = _RRset(dns.name.from_text("aaaa.example."), [_R(_Next("zzzz"))])
@@ -921,10 +920,10 @@ def test_nsec3_proves_nodata_no_matching_hashed_owner_returns_false(
     qname = dns.name.from_text("name.example.")
 
     monkeypatch.setattr(dval, "_nsec3_common_params", lambda _rrs: (origin, 1, 0, b""))
+    # nsec3_hash returns the base32hex label string directly.
     monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", lambda *_a, **_k: b"x"
+        "foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", lambda *_a, **_k: "mmmm"
     )
-    monkeypatch.setattr(dval.base64, "b32encode", lambda _b: b"MMMM")
 
     # rrset name != hashed owner -> continue -> final False.
     rr = _RRset(dns.name.from_text("aaaa.example."), [_R()])

@@ -238,11 +238,8 @@ class DnsRebinding(BasePlugin):
         Outputs:
           - PluginDecision(action='deny') when a rebinding-style answer is detected.
           - PluginDecision(action='skip') when no policy violation is detected.
-          - None when BasePlugin targeting excludes the request.
         """
 
-        if not self.targets(ctx):
-            return None
         if not self.targets_qtype(qtype):
             return None
         if self._is_allowlisted(qname):

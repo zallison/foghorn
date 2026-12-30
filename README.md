@@ -10,6 +10,8 @@ DNSSEC — and observe it through a built-in admin Web UI and API.
 
 <img src="assets/screenshot-dashboard.png" alt="Foghorn dashboard — dark and light themes, split diagonally" height="360" /> <img src="assets/screenshot-plugins.png" alt="Foghorn plugin overview — dark and light themes, split diagonally" height="360" />
 <img src="assets/screenshot-query-log.png" alt="Foghorn query log — dark and light themes, split diagonally" height="360" /> <img src="assets/screenshot-config.png" alt="Foghorn configuration and query pipeline — dark and light themes, split diagonally" height="360" />
+<img src="assets/screenshot-dashboard-phone.png" alt="Foghorn dashboard on a phone viewport — dark and light themes, split diagonally" height="360" /> <img src="assets/screenshot-plugins-phone.png" alt="Foghorn plugin overview on a phone viewport — dark and light themes, split diagonally" height="360" />
+<img src="assets/screenshot-query-log-phone.png" alt="Foghorn query log on a phone viewport — dark and light themes, split diagonally" height="360" /> <img src="assets/screenshot-config-phone.png" alt="Foghorn configuration and query pipeline on a phone viewport — dark and light themes, split diagonally" height="360" />
 
 ## Features
 

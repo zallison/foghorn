@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import ssl
 from typing import Any
 from urllib.parse import urlparse
@@ -44,6 +45,13 @@ _UPSTREAM_URL_SCHEME_TO_TRANSPORT = {
 }
 
 
+# A real YAML anchor/alias node marker: '&' or '*' followed by a word-like
+# name at a token boundary. Wildcard patterns ("*.example.com") and URL
+# query separators ("?a=1&b=2") never match: the '.' or '=' right after the
+# marker fails the name pattern or the trailing boundary.
+_YAML_ANCHOR_ALIAS_RE = re.compile(r"(?<![A-Za-z0-9_-])(?:&|\*)([A-Za-z0-9_-]+)(?![A-Za-z0-9_.=-])")
+
+
 def _reject_excessive_yaml_aliases(text: str, *, max_aliases: int = 100) -> None:
     """Brief: Reject YAML with too many anchor/alias markers (billion-laughs).
 
@@ -56,14 +64,16 @@ def _reject_excessive_yaml_aliases(text: str, *, max_aliases: int = 100) -> None
 
     Raises:
       - ValueError when the threshold is exceeded.
+
+    Notes:
+      - Only word-like marker tokens count (``&name`` / ``*name``); wildcard
+        domains and URL query strings must not trip the check.
     """
 
     # Cheap pre-scan before safe_load. Exact parse still validates structure;
     # this only blocks pathological expansion inputs.
-    anchors = text.count("\n&") + text.count(" &") + (1 if text.startswith("&") else 0)
-    anchors += text.count(": &")
-    aliases = text.count("*")
-    if anchors + aliases > int(max_aliases):
+    count = len(_YAML_ANCHOR_ALIAS_RE.findall(text))
+    if count > int(max_aliases):
         raise ValueError(
             f"YAML anchor/alias count exceeds safety limit ({max_aliases}); "
             "refusing to parse (possible billion-laughs expansion)"
@@ -796,6 +806,9 @@ def _validate_plugin_config(plugin_cls: type[BasePlugin], config: dict | None) -
       - The optional "logging" sub-config is treated as a BasePlugin-level option
         and preserved verbatim across validation so that per-plugin logging
         continues to work even when plugins use typed config models.
+      - Config keys listed in BasePlugin.BASE_CONFIG_KEYS that the plugin's model
+        does not declare are likewise passed through verbatim, so strict models
+        don't reject BasePlugin-level targeting config.
     """
 
     # Preserve a shallow copy so we can safely pop meta-keys like "logging"
@@ -815,6 +828,16 @@ def _validate_plugin_config(plugin_cls: type[BasePlugin], config: dict | None) -
         if model_cls is None:
             validated: dict = cfg
         else:
+            # BasePlugin consumes some config keys for every plugin (see
+            # BasePlugin.BASE_CONFIG_KEYS); strict typed models that don't
+            # declare them would reject BasePlugin-level config. Pop the
+            # undeclared base keys and re-attach them after validation,
+            # the same treatment "logging" gets above.
+            base_keys = frozenset(getattr(plugin_cls, "BASE_CONFIG_KEYS", frozenset()))
+            declared = set(getattr(model_cls, "model_fields", None) or {})
+            passthrough = {
+                k: cfg.pop(k) for k in base_keys if k in cfg and k not in declared
+            }
             try:
                 model_instance = model_cls(**cfg)
             except Exception as exc:  # pragma: no cover
@@ -836,6 +859,9 @@ def _validate_plugin_config(plugin_cls: type[BasePlugin], config: dict | None) -
                     validated = dict(model_instance)
                 except Exception:
                     validated = cfg
+
+            if passthrough:
+                validated.update(passthrough)
 
         if logging_cfg is not None and "logging" not in validated:
             validated["logging"] = logging_cfg

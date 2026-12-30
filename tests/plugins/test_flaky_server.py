@@ -46,9 +46,9 @@ def test_client_ip_targets_only_that_ip():
     assert dec is not None
     resp = DNSRecord.parse(dec.response)
     assert resp.header.rcode == RCODE.SERVFAIL
-    # Different IP should pass through
-    dec2 = p.pre_resolve("example.com", QTYPE.A, wire, PluginContext("192.0.2.56"))
-    assert dec2 is None
+    # Different IP is not targeted (enforced at dispatch via BasePlugin.targets)
+    assert p.targets(PluginContext("192.0.2.56")) is False
+    assert p.targets(PluginContext("192.0.2.55")) is True
 
 
 def test_allow_list_targets_cidr_and_single():
@@ -60,8 +60,10 @@ def test_allow_list_targets_cidr_and_single():
     assert (
         p.pre_resolve("ex", QTYPE.A, wire, PluginContext("198.51.100.10")) is not None
     )
-    # Non-matching address
-    assert p.pre_resolve("ex", QTYPE.A, wire, PluginContext("203.0.113.1")) is None
+    # Non-matching address is not targeted (enforced at dispatch)
+    assert p.targets(PluginContext("203.0.113.1")) is False
+    assert p.targets(PluginContext("192.0.2.99")) is True
+    assert p.targets(PluginContext("198.51.100.10")) is True
 
 
 def test_servfail_precedence_over_nxdomain():

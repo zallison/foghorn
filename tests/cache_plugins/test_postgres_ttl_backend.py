@@ -127,6 +127,7 @@ def _init_cache_with_fake_conn(
     user: Optional[str] = "u",
     password: Optional[str] = "p",
     connect_kwargs: Optional[dict] = None,
+    tls: Optional[dict] = None,  # defaulted below to allow_insecure
 ):
     """Helper to initialize cache with fake connection."""
     conn = FakeConn()
@@ -136,6 +137,8 @@ def _init_cache_with_fake_conn(
         "import_postgres_driver",
         lambda **_kwargs: driver,
     )
+    if tls is None:
+        tls = {"allow_insecure": True}
     cache = postgres_mod.PostgresTTLCache(
         namespace=namespace,
         host="h",
@@ -146,8 +149,32 @@ def _init_cache_with_fake_conn(
         connect_kwargs=(
             connect_kwargs if connect_kwargs is not None else {"sslmode": "require"}
         ),
+        tls=tls,
     )
     return cache, conn, driver
+
+
+def _tls_files(tmp_path) -> dict:
+    """Brief: Create dummy TLS files and return them as a tls config block.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - dict: tls block with ca_file/cert_file/key_file paths. Contents are
+        intentionally inert; the helper only checks existence/readability.
+    """
+    ca = tmp_path / "ca.pem"
+    ca.write_text("dummy CA bundle\n")
+    cert = tmp_path / "client.pem"
+    cert.write_text("dummy client certificate\n")
+    key = tmp_path / "client-key.pem"
+    key.write_text("dummy client key\n")
+    return {
+        "ca_file": str(ca),
+        "cert_file": str(cert),
+        "key_file": str(key),
+    }
 
 
 def test_init_builds_kwargs_and_creates_schema(monkeypatch) -> None:
@@ -361,37 +388,81 @@ def test_close_when_connection_attribute_missing(monkeypatch) -> None:
     cache.close()
 
 
-def test_init_warns_without_ssl_options(monkeypatch, caplog) -> None:
-    """Brief: A connection with no ssl* options logs a plaintext warning."""
+def test_init_warns_when_allow_insecure_without_tls_material(
+    monkeypatch, caplog
+) -> None:
+    """Brief: allow_insecure with no TLS material logs a plaintext warning."""
     with caplog.at_level(logging.WARNING, logger=postgres_mod.logger.name):
         _init_cache_with_fake_conn(monkeypatch, connect_kwargs={})
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        r.levelno == logging.WARNING
+        and "without TLS" in r.getMessage()
+        and "allow_insecure" in r.getMessage()
         for r in caplog.records
     )
 
 
-def test_init_warns_with_sslmode_disable(monkeypatch, caplog) -> None:
-    """Brief: sslmode=disable alone counts as plaintext and warns."""
-    with caplog.at_level(logging.WARNING, logger=postgres_mod.logger.name):
-        _init_cache_with_fake_conn(
-            monkeypatch, connect_kwargs={"sslmode": "disable"}
-        )
+def test_init_requires_tls_block(monkeypatch) -> None:
+    """Brief: A missing tls block fails closed with a clear ValueError."""
+    driver = FakeDriver(FakeConn())
+    monkeypatch.setattr(
+        postgres_mod,
+        "import_postgres_driver",
+        lambda **_kwargs: driver,
+    )
+    with pytest.raises(ValueError, match="tls is required"):
+        postgres_mod.PostgresTTLCache(namespace="cache", host="h", database="db")
+
+
+def test_init_logs_tls_enabled_with_ca_file(monkeypatch, caplog, tmp_path) -> None:
+    """Brief: A tls block with CA material logs TLS-enabled at connect time."""
+    files = _tls_files(tmp_path)
+    files["verify_identity"] = True
+    with caplog.at_level(logging.INFO, logger=postgres_mod.logger.name):
+        cache, _conn, driver = _init_cache_with_fake_conn(monkeypatch, tls=files)
+    assert cache is not None
+    assert driver.kwargs is not None
+    assert driver.kwargs["sslmode"] == "verify-full"
+    assert driver.kwargs["sslrootcert"] == files["ca_file"]
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        r.levelno == logging.INFO and "connected with TLS enabled" in r.getMessage()
         for r in caplog.records
     )
-
-
-@pytest.mark.parametrize(
-    "connect_kwargs",
-    [{"sslmode": "prefer"}, {"sslmode": "require"}, {"ssl_ca": "/tmp/ca.pem"}],
-)
-def test_init_no_warning_with_ssl_options(monkeypatch, caplog, connect_kwargs) -> None:
-    """Brief: ssl* encryption options suppress the plaintext warning."""
-    with caplog.at_level(logging.WARNING, logger=postgres_mod.logger.name):
-        _init_cache_with_fake_conn(monkeypatch, connect_kwargs=connect_kwargs)
     assert not any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
+
+
+def test_init_tls_kwargs_map_sslmode(monkeypatch, tmp_path) -> None:
+    """Brief: tls material maps to sslmode/sslrootcert/sslcert/sslkey kwargs."""
+    files = _tls_files(tmp_path)
+    _cache, _conn, driver = _init_cache_with_fake_conn(monkeypatch, tls=files)
+    assert driver.kwargs is not None
+    # Default verify=true, verify_identity=false maps to sslmode=verify-ca.
+    assert driver.kwargs["sslmode"] == "verify-ca"
+    assert driver.kwargs["sslrootcert"] == files["ca_file"]
+    assert driver.kwargs["sslcert"] == files["cert_file"]
+    assert driver.kwargs["sslkey"] == files["key_file"]
+
+
+def test_init_tls_verify_false_maps_require(monkeypatch, tmp_path) -> None:
+    """Brief: verify=false maps to sslmode=require (encrypted, unverified)."""
+    files = _tls_files(tmp_path)
+    files["verify"] = False
+    _cache, _conn, driver = _init_cache_with_fake_conn(monkeypatch, tls=files)
+    assert driver.kwargs is not None
+    assert driver.kwargs["sslmode"] == "require"
+    assert driver.kwargs["sslrootcert"] == files["ca_file"]
+
+
+def test_init_tls_takes_precedence_over_connect_kwargs(monkeypatch, tmp_path) -> None:
+    """Brief: explicit tls fields win over conflicting connect_kwargs."""
+    files = _tls_files(tmp_path)
+    _cache, _conn, driver = _init_cache_with_fake_conn(
+        monkeypatch,
+        tls=files,
+        connect_kwargs={"sslrootcert": "ignored.pem", "application_name": "foghorn"},
+    )
+    assert driver.kwargs is not None
+    assert driver.kwargs["sslrootcert"] == files["ca_file"]
+    assert driver.kwargs["application_name"] == "foghorn"

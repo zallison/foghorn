@@ -263,17 +263,13 @@ def test_finger_pre_resolve_respects_policy_and_targets(tmp_path, monkeypatch) -
         is None
     )
 
-    # Targets restriction: client outside configured CIDR should be ignored.
+    # Targets restriction: client outside configured CIDR is not targeted
+    # (enforcement happens at dispatch via BasePlugin.targets).
     plugin_targets = Finger(domain="example.test", targets=["10.0.0.0/8"])
     plugin_targets.setup()
 
-    ctx_not_targeted = PluginContext(client_ip="192.0.2.1")
-    assert (
-        plugin_targets.pre_resolve(
-            qname_bob, int(QTYPE.TXT), req_bytes_bob, ctx_not_targeted
-        )
-        is None
-    )
+    assert plugin_targets.targets(PluginContext(client_ip="192.0.2.1")) is False
+    assert plugin_targets.targets(PluginContext(client_ip="10.0.0.5")) is True
 
 
 def test_finger_pre_resolve_ignores_non_txt_qtypes(tmp_path, monkeypatch) -> None:

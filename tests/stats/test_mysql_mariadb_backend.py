@@ -1412,7 +1412,7 @@ def test_constructor_tls_kwargs_mariadb_driver(
     assert conn.kwargs["ssl_cert"] == files["cert_file"]
     assert conn.kwargs["ssl_key"] == files["key_file"]
     assert conn.kwargs["ssl_verify_cert"] is True
-    # ssl_verify_identity is never set automatically (mariadb lacks it).
+    # ssl_verify_identity is opt-in (verify_identity); never set automatically.
     assert "ssl_verify_identity" not in conn.kwargs
 
 
@@ -1441,6 +1441,52 @@ def test_constructor_tls_kwargs_mysql_connector_driver(
     assert conn.kwargs["ssl_key"] == files["key_file"]
     assert conn.kwargs["ssl_verify_cert"] is True
     assert "ssl_verify_identity" not in conn.kwargs
+
+
+def test_constructor_tls_verify_identity_opt_in_mariadb_driver(
+    fake_mysql_driver, fake_mariadb_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: verify_identity=true maps to ssl_verify_identity for mariadb.
+
+    Inputs:
+      - fake_mysql_driver: fixture installing fake connector driver.
+      - fake_mariadb_driver: fixture installing fake mariadb driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts ssl_verify_identity=True reaches the connect kwargs.
+    """
+    files = _tls_files(tmp_path)
+    files["verify_identity"] = True
+    backend = _make_backend(tls=files, connect_kwargs=None)
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert isinstance(conn, _FakeConn)
+    assert backend._driver is fake_mariadb_driver  # type: ignore[attr-defined]
+    assert conn.kwargs["ssl_verify_identity"] is True
+    assert conn.kwargs["ssl_verify_cert"] is True
+
+
+def test_constructor_tls_verify_identity_opt_in_mysql_connector_driver(
+    fake_mysql_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: verify_identity=true maps to ssl_verify_identity for the connector.
+
+    Inputs:
+      - fake_mysql_driver: fixture installing fake connector driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts ssl_verify_identity=True reaches the connect kwargs.
+    """
+    files = _tls_files(tmp_path)
+    files["verify_identity"] = True
+    backend = _make_backend(
+        tls=files, connect_kwargs=None, driver="mysql-connector-python"
+    )
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert isinstance(conn, _FakeConn)
+    assert backend._driver is fake_mysql_driver  # type: ignore[attr-defined]
+    assert conn.kwargs["ssl_verify_identity"] is True
 
 
 def test_constructor_tls_verify_false_maps_explicitly(
@@ -1516,6 +1562,91 @@ def test_constructor_tls_cert_without_key_raises(
     files = _tls_files(tmp_path)
     del files["key_file"]
     with pytest.raises(ValueError, match=r"cert_file.*key_file"):
+        _make_backend(tls=files, connect_kwargs=None)
+
+
+def test_constructor_tls_allow_insecure_with_material_keeps_ssl_kwargs(
+    fake_mysql_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: allow_insecure alongside TLS material still passes ssl kwargs.
+
+    Inputs:
+      - fake_mysql_driver: fixture installing fake connector driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts configured material wins over the plaintext opt-out.
+    """
+    files = _tls_files(tmp_path)
+    files["allow_insecure"] = True
+    backend = _make_backend(tls=files, connect_kwargs=None)
+    conn = backend._conn  # type: ignore[attr-defined]
+    assert isinstance(conn, _FakeConn)
+    assert conn.kwargs["ssl_ca"] == files["ca_file"]
+    assert conn.kwargs["ssl_cert"] == files["cert_file"]
+    assert conn.kwargs["ssl_key"] == files["key_file"]
+    assert conn.kwargs["ssl_verify_cert"] is True
+
+
+def test_constructor_tls_empty_block_raises(fake_mysql_driver) -> None:  # type: ignore[no-untyped-def]
+    """Brief: An empty tls block is a config mistake and raises.
+
+    Inputs:
+      - fake_mysql_driver: fixture installing fake connector driver.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+    with pytest.raises(ValueError, match="tls block is empty"):
+        _make_backend(tls={}, connect_kwargs=None)
+
+
+def test_constructor_tls_unknown_option_raises(
+    fake_mysql_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: Unknown tls keys raise instead of being silently dropped.
+
+    Inputs:
+      - fake_mysql_driver: fixture installing fake connector driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts ValueError naming the unknown option.
+    """
+    files = _tls_files(tmp_path)
+    files["server_name"] = "db.example"
+    with pytest.raises(ValueError, match="unknown tls option"):
+        _make_backend(tls=files, connect_kwargs=None)
+
+
+def test_constructor_tls_non_mapping_raises(fake_mysql_driver) -> None:  # type: ignore[no-untyped-def]
+    """Brief: A non-mapping tls value raises with the allowed keys named.
+
+    Inputs:
+      - fake_mysql_driver: fixture installing fake connector driver.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+    with pytest.raises(ValueError, match="tls must be a mapping"):
+        _make_backend(tls="yes", connect_kwargs=None)
+
+
+def test_constructor_tls_verify_non_bool_raises(
+    fake_mysql_driver, tmp_path
+) -> None:  # type: ignore[no-untyped-def]
+    """Brief: A non-boolean verify raises instead of coercing silently.
+
+    Inputs:
+      - fake_mysql_driver: fixture installing fake connector driver.
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+    files = _tls_files(tmp_path)
+    files["verify"] = "true"
+    with pytest.raises(ValueError, match=r"tls\.verify must be true or false"):
         _make_backend(tls=files, connect_kwargs=None)
 
 

@@ -282,9 +282,6 @@ class AccessControl(BasePlugin):
               * PluginDecision("allow") when the default policy is allow
         """
 
-        if not self.targets(ctx):
-            return None
-
         source_ip_text = str(getattr(ctx, "client_ip", "") or "")
         target_ip_text = source_ip_text
         if bool(getattr(self, "use_effective_target_ip", False)):

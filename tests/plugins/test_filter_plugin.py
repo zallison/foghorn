@@ -1082,26 +1082,25 @@ def test_inline_allowlist_inserted_via_setup(tmp_path):
         assert p.is_allowed("unknown-inline.com") is False
 
 
-def test_pre_and_post_resolve_skip_when_not_target(tmp_path, monkeypatch):
-    """Brief: pre_resolve and post_resolve short-circuit when targets() is False.
+def test_filter_targets_exclude_non_targeted_client(tmp_path):
+    """Brief: Filter's targets config marks non-targeted clients as not targeted.
+
+    Targeting is enforced at dispatch (BasePlugin.targets is checked before the
+    plugin is invoked), so the hooks no longer gate on targets themselves.
 
     Inputs:
-      - tmp_path/monkeypatch fixtures.
+      - tmp_path fixture.
 
     Outputs:
-      - None: Asserts both hooks return None when not targeting the client.
+      - None: Asserts targets() is False for a non-targeted client, True inside.
     """
     db = tmp_path / "bl_targets.db"
-    p = Filter(db_path=str(db), blocked_domains=["blocked.com"], blocked_ips=["1.2.3.4"])
+    p = Filter(db_path=str(db), blocked_domains=["blocked.com"], targets=["10.0.0.0/8"])
     p.setup()
-    ctx = PluginContext(client_ip="1.2.3.4")
-    monkeypatch.setattr(p, "targets", lambda _ctx: False)
-
-    resp = _mk_response_with_ips("ex.com", [("A", "1.2.3.4", 60)])
 
     with closing(p.conn):
-        assert p.pre_resolve("blocked.com", QTYPE.A, b"", ctx) is None
-        assert p.post_resolve("ex.com", QTYPE.A, resp, ctx) is None
+        assert p.targets(PluginContext(client_ip="1.2.3.4")) is False
+        assert p.targets(PluginContext(client_ip="10.0.0.5")) is True
 
 
 def test_pre_resolve_deny_response_servfail_and_noerror_empty(tmp_path):

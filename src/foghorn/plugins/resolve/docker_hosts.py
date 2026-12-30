@@ -126,6 +126,17 @@ class DockerHostsConfig(BaseModel):
         A/AAAA ADDITIONAL sections.
       - dns_name_label: Container label key used as an explicit DNS name override
         (default "dns_name"). Values may be comma/whitespace-separated aliases.
+      - suffix: Optional plugin-level DNS suffix applied to container names when
+        no per-endpoint suffix is provided (e.g. "docker.mycorp" publishes
+        "web" as "web.docker.mycorp").
+      - txt_fields: Optional list of mappings with "name" and "path" keys; path
+        is a JSONPath-like expression evaluated against the container inspect
+        dict, adding custom TXT fields per container.
+      - txt_fields_replace: When true, emit only the custom txt_fields for a
+        container when at least one resolves; otherwise append them to the
+        default summary.
+      - txt_fields_keep: Built-in TXT key names (e.g. "ans4", "endpoint") to
+        preserve when txt_fields_replace is true.
 
     Outputs:
       - DockerHostsConfig instance with normalized field types.
@@ -137,6 +148,10 @@ class DockerHostsConfig(BaseModel):
     discovery: bool = Field(default=False)
     expose_txt_in_additional: bool = Field(default=False)
     dns_name_label: str = Field(default="dns_name")
+    suffix: str | None = None
+    txt_fields: list[dict[str, str]] = Field(default_factory=list)
+    txt_fields_replace: bool = Field(default=False)
+    txt_fields_keep: list[str] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")
 

@@ -1484,6 +1484,7 @@
         "max_connections": {
           "default": 1024,
           "description": "Type: integer. Default: 1024.",
+          "maximum": 1000000,
           "minimum": 1,
           "title": "Max Connections",
           "type": "integer"
@@ -1491,6 +1492,7 @@
         "max_connections_per_ip": {
           "default": 64,
           "description": "Type: integer. Default: 64.",
+          "maximum": 1000000,
           "minimum": 1,
           "title": "Max Connections Per Ip",
           "type": "integer"
@@ -1498,6 +1500,7 @@
         "max_queries_per_connection": {
           "default": 100,
           "description": "Type: integer. Default: 100.",
+          "maximum": 1000000,
           "minimum": 1,
           "title": "Max Queries Per Connection",
           "type": "integer"
@@ -1620,6 +1623,7 @@
         "max_connections": {
           "default": 1024,
           "description": "Type: integer. Default: 1024.",
+          "maximum": 1000000,
           "minimum": 1,
           "title": "Max Connections",
           "type": "integer"
@@ -1627,6 +1631,7 @@
         "max_connections_per_ip": {
           "default": 64,
           "description": "Type: integer. Default: 64.",
+          "maximum": 1000000,
           "minimum": 1,
           "title": "Max Connections Per Ip",
           "type": "integer"
@@ -1634,6 +1639,7 @@
         "max_queries_per_connection": {
           "default": 100,
           "description": "Type: integer. Default: 100.",
+          "maximum": 1000000,
           "minimum": 1,
           "title": "Max Queries Per Connection",
           "type": "integer"
@@ -1742,6 +1748,7 @@
         "max_inflight": {
           "default": 1024,
           "description": "Type: integer. Default: 1024.",
+          "maximum": 1000000,
           "minimum": 1,
           "title": "Max Inflight",
           "type": "integer"
@@ -1767,6 +1774,7 @@
         "max_inflight_per_ip": {
           "default": 64,
           "description": "Type: integer. Default: 64.",
+          "maximum": 1000000,
           "minimum": 1,
           "title": "Max Inflight Per Ip",
           "type": "integer"
@@ -1774,6 +1782,7 @@
         "max_query_bytes": {
           "default": 4096,
           "description": "Type: integer. Default: 4096.",
+          "maximum": 65535,
           "minimum": 12,
           "title": "Max Query Bytes",
           "type": "integer"
@@ -2175,7 +2184,7 @@
           "acl"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for AccessControl used for startup validation.\n\nInputs:\n  - default: Default policy (\"allow\" or \"deny\").\n  - allow: List of CIDR/IP strings to allow.\n  - deny: List of CIDR/IP strings to deny.\n  - deny_response: Response code when denying ('nxdomain', 'refused', 'servfail',\n    'noerror_empty'/'nodata', 'ip', or 'drop').\n  - use_effective_target_ip: When true, evaluate allow/deny rules against\n    ctx.effective_target_ip instead of transport source ctx.client_ip.\n\nOutputs:\n  - AccessControlConfig instance with normalized types.",
           "properties": {
             "allow": {
@@ -2208,6 +2217,51 @@
               "title": "Deny Response",
               "type": "string"
             },
+            "deny_response_ip4": {
+              "anyOf": [
+                {
+                  "description": "Type: string.",
+                  "type": "string"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: string, null.",
+              "title": "Deny Response Ip4"
+            },
+            "deny_response_ip6": {
+              "anyOf": [
+                {
+                  "description": "Type: string.",
+                  "type": "string"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: string, null.",
+              "title": "Deny Response Ip6"
+            },
+            "ttl": {
+              "anyOf": [
+                {
+                  "description": "Type: integer.",
+                  "type": "integer"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: integer, null.",
+              "title": "Ttl"
+            },
             "use_effective_target_ip": {
               "default": false,
               "description": "Type: boolean. Default: false.",
@@ -2227,7 +2281,7 @@
           "rebinding"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for DnsRebinding.\n\nInputs:\n  - allowlist_domains: Domain names allowed to resolve to private addresses.\n  - allowlist_mode: Domain matching mode ('suffix' or 'exact').\n  - private_cidrs: CIDRs treated as private/rebinding-sensitive.\n\nOutputs:\n  - DnsRebindingConfig instance with normalized field types.",
           "properties": {
             "allowlist_domains": {
@@ -2421,8 +2475,8 @@
               "type": "object"
             }
           },
-          "additionalProperties": true,
-          "description": "Brief: Typed configuration model for DockerHosts plugin.\n\nInputs:\n  - endpoints: List of endpoint dictionaries.\n    Each entry must contain:\n      - url: Docker endpoint URL (e.g. \"unix:///var/run/docker.sock\",\n        \"tcp://127.0.0.1:2375\").\n    and may contain:\n      - reload_interval_second: float seconds between refreshes for that\n        endpoint.\n      - use_ipv4: Optional IPv4 address to use instead of per-container\n        IPv4 addresses for containers discovered via that endpoint.\n      - use_ipv6: Optional IPv6 address to use instead of per-container\n        IPv6 addresses for containers discovered via that endpoint.\n      - ttl: Optional TTL override (seconds) for answers derived from that\n        endpoint.\n  - ttl: Plugin-level DNS answer TTL in seconds used when an endpoint does\n    not specify its own ttl.\n  - health: List of acceptable container health/status values. Supported:\n    \"starting\", \"healthy\", \"running\", \"unhealthy\". Default:\n    [\"healthy\", \"running\"].\n  - discovery: When true, publish a TXT record at\n    \"_containers.<suffix>\" (or \"_containers\" when no suffix is configured)\n    containing container summary lines, plus a host-level summary under\n    \"_hosts.<suffix>\" (or \"_hosts\").\n  - expose_txt_in_additional: When true, include per-host TXT summaries in\n    A/AAAA ADDITIONAL sections.\n  - dns_name_label: Container label key used as an explicit DNS name override\n    (default \"dns_name\"). Values may be comma/whitespace-separated aliases.\n\nOutputs:\n  - DockerHostsConfig instance with normalized field types.",
+          "additionalProperties": false,
+          "description": "Brief: Typed configuration model for DockerHosts plugin.\n\nInputs:\n  - endpoints: List of endpoint dictionaries.\n    Each entry must contain:\n      - url: Docker endpoint URL (e.g. \"unix:///var/run/docker.sock\",\n        \"tcp://127.0.0.1:2375\").\n    and may contain:\n      - reload_interval_second: float seconds between refreshes for that\n        endpoint.\n      - use_ipv4: Optional IPv4 address to use instead of per-container\n        IPv4 addresses for containers discovered via that endpoint.\n      - use_ipv6: Optional IPv6 address to use instead of per-container\n        IPv6 addresses for containers discovered via that endpoint.\n      - ttl: Optional TTL override (seconds) for answers derived from that\n        endpoint.\n  - ttl: Plugin-level DNS answer TTL in seconds used when an endpoint does\n    not specify its own ttl.\n  - health: List of acceptable container health/status values. Supported:\n    \"starting\", \"healthy\", \"running\", \"unhealthy\". Default:\n    [\"healthy\", \"running\"].\n  - discovery: When true, publish a TXT record at\n    \"_containers.<suffix>\" (or \"_containers\" when no suffix is configured)\n    containing container summary lines, plus a host-level summary under\n    \"_hosts.<suffix>\" (or \"_hosts\").\n  - expose_txt_in_additional: When true, include per-host TXT summaries in\n    A/AAAA ADDITIONAL sections.\n  - dns_name_label: Container label key used as an explicit DNS name override\n    (default \"dns_name\"). Values may be comma/whitespace-separated aliases.\n  - suffix: Optional plugin-level DNS suffix applied to container names when\n    no per-endpoint suffix is provided (e.g. \"docker.mycorp\" publishes\n    \"web\" as \"web.docker.mycorp\").\n  - txt_fields: Optional list of mappings with \"name\" and \"path\" keys; path\n    is a JSONPath-like expression evaluated against the container inspect\n    dict, adding custom TXT fields per container.\n  - txt_fields_replace: When true, emit only the custom txt_fields for a\n    container when at least one resolves; otherwise append them to the\n    default summary.\n  - txt_fields_keep: Built-in TXT key names (e.g. \"ans4\", \"endpoint\") to\n    preserve when txt_fields_replace is true.\n\nOutputs:\n  - DockerHostsConfig instance with normalized field types.",
           "properties": {
             "discovery": {
               "default": false,
@@ -2459,12 +2513,54 @@
               "title": "Health",
               "type": "array"
             },
+            "suffix": {
+              "anyOf": [
+                {
+                  "description": "Type: string.",
+                  "type": "string"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: string, null.",
+              "title": "Suffix"
+            },
             "ttl": {
               "default": 300,
               "description": "Type: integer. Default: 300.",
               "minimum": 0,
               "title": "Ttl",
               "type": "integer"
+            },
+            "txt_fields": {
+              "description": "Type: array.",
+              "items": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Type: object.",
+                "type": "object"
+              },
+              "title": "Txt Fields",
+              "type": "array"
+            },
+            "txt_fields_keep": {
+              "description": "Type: array.",
+              "items": {
+                "description": "Type: string.",
+                "type": "string"
+              },
+              "title": "Txt Fields Keep",
+              "type": "array"
+            },
+            "txt_fields_replace": {
+              "default": false,
+              "description": "Type: boolean. Default: false.",
+              "title": "Txt Fields Replace",
+              "type": "boolean"
             }
           },
           "title": "DockerHostsConfig",
@@ -2488,9 +2584,119 @@
           "hosts"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for EtcHosts.\n\nInputs:\n  - file_paths: Preferred list of hosts file paths.\n  - watchdog_enabled: Enable watchdog-based reloads.\n  - watchdog_min_interval_seconds: Minimum seconds between reloads.\n  - watchdog_poll_interval_seconds: Optional polling interval.\n  - ttl: Response TTL in seconds.\n\nOutputs:\n  - EtcHostsConfig instance with normalized field types.",
           "properties": {
+            "admin_allow_names": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Allow Names"
+            },
+            "admin_allow_update_ips": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Allow Update Ips"
+            },
+            "admin_block_names": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Block Names"
+            },
+            "admin_block_update_ips": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Block Update Ips"
+            },
+            "admin_editable_file_paths": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Editable File Paths"
+            },
+            "file_path": {
+              "anyOf": [
+                {
+                  "description": "Type: string.",
+                  "type": "string"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Legacy single hosts-file path; prefer file_paths.",
+              "title": "File Path"
+            },
             "file_paths": {
               "anyOf": [
                 {
@@ -2558,8 +2764,8 @@
           "lists"
         ],
         "config_schema": {
-          "additionalProperties": true,
-          "description": "Brief: Typed configuration model for FileDownloader.\n\nInputs:\n  - download_path: Directory where list files are written.\n  - urls: Explicit list of HTTP(S) URLs to download. Each entry may be either\n    a bare URL string or an object with keys:\n      - url (str): The URL to download.\n      - hash_filenames (bool | None): When True, use hashed filenames;\n        when False, derive filenames directly from the URL; when None in a\n        per-URL object, fall back to the plugin-level default.\n      - add_comment (bool | None): When True, prepend a timestamped comment\n        line to the downloaded file; when False or None, no comment is\n        written for that URL.\n  - url_files: Paths to files containing one URL per line.\n  - interval_days: Optional number of days between refreshes (>= 0).\n  - interval_seconds: Optional legacy seconds-based interval (>= 0).\n  - add_comment: Plugin-level default for whether to add a comment header\n    line to downloaded files (default: False).\n  - hash_filenames: Plugin-level default for whether filenames should\n    include a URL hash (default: False).\n  - allow_private_hosts: When True, allow loopback/link-local/RFC1918 targets.\n  - allowlist_hosts: Optional list of hostnames or domain suffixes to allow.\n  - head_check: When to issue upstream HEAD requests ('always', 'half_age',\n    'stale', or 'never').\n\nOutputs:\n  - FileDownloaderConfig instance with normalized field types.",
+          "additionalProperties": false,
+          "description": "Brief: Typed configuration model for FileDownloader.\n\nInputs:\n  - download_path: Directory where list files are written.\n  - urls: Explicit list of HTTP(S) URLs to download. Each entry may be either\n    a bare URL string or an object with keys:\n      - url (str): The URL to download.\n      - hash_filenames (bool | None): When True, use hashed filenames;\n        when False, derive filenames directly from the URL; when None in a\n        per-URL object, fall back to the plugin-level default.\n      - add_comment (bool | None): When True, prepend a timestamped comment\n        line to the downloaded file; when False or None, no comment is\n        written for that URL.\n  - url_files: Paths to files containing one URL per line.\n  - interval_days: Optional number of days between refreshes (>= 0).\n  - interval_seconds: Optional legacy seconds-based interval (>= 0).\n  - add_comment: Plugin-level default for whether to add a comment header\n    line to downloaded files (default: False).\n  - hash_filenames: Plugin-level default for whether filenames should\n    include a URL hash (default: False).\n  - allow_private_hosts: When True, allow loopback/link-local/RFC1918 targets.\n  - allowlist_hosts: Optional list of hostnames or domain suffixes to allow.\n  - https_only: When True (default), reject plaintext http:// list URLs.\n  - head_check: When to issue upstream HEAD requests ('always', 'half_age',\n    'stale', or 'never').\n\nOutputs:\n  - FileDownloaderConfig instance with normalized field types.",
           "properties": {
             "add_comment": {
               "anyOf": [
@@ -2618,6 +2824,12 @@
               "description": "Type: string. Default: \"stale\".",
               "title": "Head Check",
               "type": "string"
+            },
+            "https_only": {
+              "default": true,
+              "description": "Type: boolean. Default: true.",
+              "title": "Https Only",
+              "type": "boolean"
             },
             "interval_days": {
               "anyOf": [
@@ -2750,7 +2962,7 @@
               "type": "object"
             }
           },
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for Filter.\n\nInputs:\n  - cache_ttl_seconds: TTL for domain cache.\n  - db_path: Optional path to blocklist SQLite DB. When omitted or empty,\n    the plugin uses a per-instance in-memory database so that multiple\n    Filter instances do not share state by default.\n  - default: Default policy (\"allow\" or \"deny\").\n  - ttl: TTL for synthesized responses.\n  - deny_response: Policy for deny responses ('nxdomain', 'refused', 'servfail',\n    'noerror_empty'/'nodata', 'ip', or 'drop').\n  - deny_response_ip4 / deny_response_ip6: Optional IPs for IP-mode denies.\n    In ip mode, unset values default to 0.0.0.0 (v4) and :: (v6).\n  - allow_qtypes / deny_qtypes: Optional lists of DNS qtype names to allow or deny.\n  - *_domains_files: List paths for loading allow/block lists from files.\n  - blocked_domains / allowed_domains: Inline domain lists.\n  - blocked_patterns / blocked_patterns_files: Regexes.\n  - blocked_keywords / blocked_keywords_files: Keywords.\n  - blocked_ips / blocked_ips_files: IP rules.\n  - timezone: Optional IANA timezone name used by time_rules (default:\n    system local time).\n  - time_rules: Optional list of {domains, windows, days, action} entries\n    that deny or drop matching domains only while the current local time\n    (and optional weekday filter) matches one of their windows.\n\nOutputs:\n  - FilterConfig instance with normalized field types.",
           "properties": {
             "allowed_domains": {
@@ -2993,7 +3205,7 @@
           "flaky_server"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for FlakyServer.\n\nInputs:\n  - servfail_percent / nxdomain_percent: Percent probabilities (0\u2013100) for\n    SERVFAIL/NXDOMAIN draws.\n  - timeout_percent: Percent probability (0\u2013100) of dropping the query and\n    sending no response (client observes a timeout).\n  - truncate_percent: Percent probability (0\u2013100) of setting the TC bit on\n    responses to encourage client fallback to TCP.\n  - formerr_percent: Percent probability (0\u2013100) of replying with FORMERR\n    instead of forwarding.\n  - noerror_empty_percent: Percent probability (0\u2013100) of replying with\n    NOERROR and an empty answer section.\n  - apply_to_qtypes: Qtypes this plugin applies to.\n  - fuzz_percent: Percent of matching responses to fuzz at the byte level.\n  - min_fuzz_bytes / max_fuzz_bytes: Bounds for how many bytes to mutate\n    when fuzzing a response.\n  - wrong_qtype_percent: Percent of matching responses whose question\n    qtype is rewritten to a different RR type.\n  - fuzz_actions: Fuzz primitives to use (e.g. [\"bit_flip\", \"swap_bytes\"]).\n  - seed: Optional RNG seed.\n\nOutputs:\n  - FlakyServerConfig instance with normalized field types.",
           "properties": {
             "apply_to_qtypes": {
@@ -3733,8 +3945,8 @@
           "zeroconf"
         ],
         "config_schema": {
-          "additionalProperties": true,
-          "description": "Brief: Typed configuration model for MdnsBridge.\n\nInputs:\n  - domain: str DNS domain suffix to treat as the mDNS namespace (default: `.local`).\n  - ttl: int DNS TTL to apply to synthesized answers.\n  - network_enabled: bool controlling whether the plugin starts active\n    zeroconf browsing and uses `get_service_info()` to fetch ServiceInfo. When\n    False, the plugin still initializes internal state but does not touch the\n    network (useful for tests).\n  - include_ipv4: bool controlling whether A records are synthesized.\n  - include_ipv6: bool controlling whether AAAA records are synthesized.\n  - info_timeout_ms: int timeout in milliseconds for fetching ServiceInfo.\n  - zeroconf_interfaces: Which interfaces Zeroconf should bind to.\n    Accepts: \"default\" | \"all\" | list[str] of interface IPs.\n  - zeroconf_ip_version: Which IP versions Zeroconf should use.\n    Accepts: \"v4\" | \"v6\" | \"all\".\n  - zeroconf_unicast: bool passed to Zeroconf(unicast=...).\n  - service_types: Optional list[str] of service types to browse directly\n    (e.g., `_http._tcp.local.`). Useful when `_services._dns-sd._udp.local.`\n    is not advertised on the network.\n  - cache_ttl_seconds: int TTL for cached records in memory (0 disables).\n  - cache_prune_interval_seconds: int minimum seconds between prune passes.\n  - cache_max_entries: int hard cap on tracked cache owners (0 disables).\n  - response_max_rrs: int maximum total RRs per synthesized response (0 disables).\n  - response_max_ips_per_host: int maximum A/AAAA records per host in additionals (0 disables).\n  - response_max_txt_strings: int maximum TXT strings to emit per RR (0 disables).\n  - response_max_txt_bytes: int maximum UTF-8 bytes to emit per TXT RR (0 disables).\n  - enable_rrtype_fallback: bool enabling non-standard A/AAAA fallback to PTR/TXT.\n  - enable_additional_glue: bool controlling whether extra TXT/A/AAAA are added as additionals.\n\nOutputs:\n  - MdnsBridgeConfig instance.",
+          "additionalProperties": false,
+          "description": "Brief: Typed configuration model for MdnsBridge.\n\nInputs:\n  - domain: str DNS domain suffix to treat as the mDNS namespace (default: `.local`).\n  - domains: Optional list[str] of additional DNS suffixes to also serve the\n    same mDNS data under (each normalized like `domain`; a bare string is\n    accepted and wrapped in a list).\n  - targets: BasePlugin targeting block (dict, or shorthand list of client\n    CIDRs/IPs). Consumed by BasePlugin.targets(); kept here so typed config\n    validation does not reject it as an unknown key.\n  - ttl: int DNS TTL to apply to synthesized answers.\n  - network_enabled: bool controlling whether the plugin starts active\n    zeroconf browsing and uses `get_service_info()` to fetch ServiceInfo. When\n    False, the plugin still initializes internal state but does not touch the\n    network (useful for tests).\n  - include_ipv4: bool controlling whether A records are synthesized.\n  - include_ipv6: bool controlling whether AAAA records are synthesized.\n  - info_timeout_ms: int timeout in milliseconds for fetching ServiceInfo.\n  - zeroconf_interfaces: Which interfaces Zeroconf should bind to.\n    Accepts: \"default\" | \"all\" | list[str] of interface IPs.\n  - zeroconf_ip_version: Which IP versions Zeroconf should use.\n    Accepts: \"v4\" | \"v6\" | \"all\".\n  - zeroconf_unicast: bool passed to Zeroconf(unicast=...).\n  - service_types: Optional list[str] of service types to browse directly\n    (e.g., `_http._tcp.local.`). Useful when `_services._dns-sd._udp.local.`\n    is not advertised on the network.\n  - cache_ttl_seconds: int TTL for cached records in memory (0 disables).\n  - cache_prune_interval_seconds: int minimum seconds between prune passes.\n  - cache_max_entries: int hard cap on tracked cache owners (0 disables).\n  - response_max_rrs: int maximum total RRs per synthesized response (0 disables).\n  - response_max_ips_per_host: int maximum A/AAAA records per host in additionals (0 disables).\n  - response_max_txt_strings: int maximum TXT strings to emit per RR (0 disables).\n  - response_max_txt_bytes: int maximum UTF-8 bytes to emit per TXT RR (0 disables).\n  - enable_rrtype_fallback: bool enabling non-standard A/AAAA fallback to PTR/TXT.\n  - enable_additional_glue: bool controlling whether extra TXT/A/AAAA are added as additionals.\n\nOutputs:\n  - MdnsBridgeConfig instance.",
           "properties": {
             "cache_max_entries": {
               "default": 20000,
@@ -3762,6 +3974,25 @@
               "description": "Type: string. Default: \".local\".",
               "title": "Domain",
               "type": "string"
+            },
+            "domains": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Domains"
             },
             "enable_additional_glue": {
               "default": true,
@@ -3836,6 +4067,10 @@
               },
               "title": "Service Types",
               "type": "array"
+            },
+            "targets": {
+              "default": null,
+              "title": "Targets"
             },
             "ttl": {
               "default": 300,
@@ -4538,7 +4773,7 @@
           "ssh_keys"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for SshKeys.\n\nInputs:\n  - targets: List of IPs, CIDR ranges, and/or hostnames to scan.\n  - scan_threads: Maximum number of concurrent SSH probes.\n  - ttl: DNS TTL to apply to synthesized SSHFP answers.\n  - db_path: Filesystem path to the sqlite database storing SSH keys.\n  - port: SSH TCP port used when probing hosts.\n  - timeout_seconds: Socket/handshake timeout when fetching keys.\n  - scan_allowlist: Optional list of CIDR/IP strings allowed for scanning.\n  - scan_blocklist: Optional list of CIDR/IP strings excluded from scanning.\n  - allow_public_scan: When false, skip targets resolving to public IPs unless\n    they are explicitly allowed.\n  - max_targets: Maximum number of scan targets processed per startup scan.\n  - max_cidr_hosts: Maximum number of hosts to expand per CIDR target.\n  - lazy_scan: When true, allow on-demand single-host scans for CIDR targets.\n  - max_lazy_scans: Maximum number of concurrent lazy scans.\n  - response_allowlist: Optional list of client CIDR/IPs allowed to receive\n    SSHFP responses.\n  - response_blocklist: Optional list of client CIDR/IPs excluded from SSHFP\n    responses.\n  - allow_public_responses: When false, only respond to non-public clients\n    unless explicitly allowlisted.\n  - include_sha1: When true, include SHA-1 SSHFP records (fp_type=1).\n  - retention_seconds: Age threshold for pruning stale DB rows.\n  - max_rows: Maximum number of rows to retain in the DB (oldest evicted).\n  - prune_interval_seconds: Minimum time between DB prune passes.\n  - db_path_allowlist: Allowed base directories for db_path.\n  - initial_scan_background: When true, run the startup scan in a daemon\n    thread so DNS service startup is not blocked.\n  - initial_scan_deadline_seconds: Wall-clock budget for the initial scan\n    (0 disables the deadline).\n\nOutputs:\n  - SshKeysConfig instance with normalized field types.",
           "properties": {
             "allow_public_responses": {
@@ -4588,8 +4823,8 @@
               "type": "number"
             },
             "lazy_scan": {
-              "default": true,
-              "description": "Type: boolean. Default: true.",
+              "default": false,
+              "description": "Type: boolean. Default: false.",
               "title": "Lazy Scan",
               "type": "boolean"
             },
@@ -6118,7 +6353,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "TSIG authentication configuration.",
+                  "description": "TSIG authentication configuration mapping (keys/key_sources). Validated via UpdateTsigKeyConfig for each keys[] entry at load.",
                   "title": "Tsig"
                 },
                 "zone": {
@@ -6312,7 +6547,7 @@
               "type": "object"
             }
           },
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for ZoneRecords.\n\nInputs:\n  - file_paths: Preferred list of records file paths.\n  - bind_paths: Optional list of RFC-1035 style BIND zone files. Entries may\n    be plain strings (paths) or objects with per-file origin/ttl overrides.\n  - records: Optional list of inline records using\n    ``<domain>|<qtype>|<ttl>|<value>`` format.\n  - load_mode: Controls load/reload behaviour:\n    - \"replace\" (default): rebuild records from configured sources on each load.\n    - \"merge\": preserve existing records and overlay newly loaded ones.\n    - \"first\": use the first configured source group in this order:\n      records (inline) \u2192 axfr_zones \u2192 file_paths \u2192 bind_paths, and ignore the others.\n  - merge_policy: \"add\" (default) to append unique values into existing\n    RRsets, or \"overwrite\" to replace RRsets when the same (name,qtype)\n    appears in a later source.\n  - max_file_size_bytes: Maximum bytes allowed for any file_path/bind_path.\n  - max_records: Maximum total record values accepted during one load cycle.\n  - max_record_value_length: Maximum allowed rdata value length in characters.\n  - auto_ptr_enabled: Enables/disables automatic PTR synthesis from A/AAAA.\n  - max_auto_ptr_records: Maximum number of auto-generated PTR values.\n  - soa_synthesis_enabled: Enables/disables fallback SOA synthesis when absent.\n  - watchdog_enabled: Enable watchdog-based reloads.\n  - watchdog_min_interval_seconds: Minimum seconds between reloads.\n  - watchdog_poll_interval_seconds: Optional polling interval.\n  - watchdog_reject_absolute_paths: Reject absolute paths for watcher files.\n  - watchdog_max_files: Maximum number of watched files.\n  - watchdog_max_directories: Maximum number of watched parent directories.\n  - watchdog_snapshot_max_entries: Maximum stat snapshot entries retained.\n  - ttl: Default TTL in seconds.\n  - nxdomain_zones: Optional list of zone suffixes for which ZoneRecords\n    should return NXDOMAIN/NODATA instead of falling through to upstream.\n  - any_query_enabled: Allow QTYPE=ANY responses (default False).\n  - any_answer_rrset_limit: Max RRsets returned for QTYPE=ANY responses.\n  - any_answer_record_limit: Max total records returned for QTYPE=ANY responses.\n  - axfr_zones: Optional list of AXFR-backed zones.\n- axfr_poll_min_interval_seconds: Minimum poll interval enforced for AXFR polling.\n\nOutputs:\n  - ZoneRecordsConfig instance with normalized field types.",
           "properties": {
             "any_answer_record_limit": {
@@ -8348,7 +8583,7 @@
         },
         "validation": {
           "default": "upstream_ad",
-          "description": "When mode=validate: upstream_ad trusts upstream AD bit; local/local_extended perform local chain validation. Default: \"upstream_ad\".",
+          "description": "When mode=validate: upstream_ad trusts the upstream AD bit (cannot distinguish bogus from unsigned; prefer local/local_extended); local/local_extended perform local chain validation. Default: \"upstream_ad\".",
           "enum": [
             "upstream_ad",
             "local",
@@ -11162,7 +11397,7 @@
           "acl"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for AccessControl used for startup validation.\n\nInputs:\n  - default: Default policy (\"allow\" or \"deny\").\n  - allow: List of CIDR/IP strings to allow.\n  - deny: List of CIDR/IP strings to deny.\n  - deny_response: Response code when denying ('nxdomain', 'refused', 'servfail',\n    'noerror_empty'/'nodata', 'ip', or 'drop').\n  - use_effective_target_ip: When true, evaluate allow/deny rules against\n    ctx.effective_target_ip instead of transport source ctx.client_ip.\n\nOutputs:\n  - AccessControlConfig instance with normalized types.",
           "properties": {
             "allow": {
@@ -11195,6 +11430,51 @@
               "title": "Deny Response",
               "type": "string"
             },
+            "deny_response_ip4": {
+              "anyOf": [
+                {
+                  "description": "Type: string.",
+                  "type": "string"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: string, null.",
+              "title": "Deny Response Ip4"
+            },
+            "deny_response_ip6": {
+              "anyOf": [
+                {
+                  "description": "Type: string.",
+                  "type": "string"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: string, null.",
+              "title": "Deny Response Ip6"
+            },
+            "ttl": {
+              "anyOf": [
+                {
+                  "description": "Type: integer.",
+                  "type": "integer"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: integer, null.",
+              "title": "Ttl"
+            },
             "use_effective_target_ip": {
               "default": false,
               "description": "Type: boolean. Default: false.",
@@ -11214,7 +11494,7 @@
           "rebinding"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for DnsRebinding.\n\nInputs:\n  - allowlist_domains: Domain names allowed to resolve to private addresses.\n  - allowlist_mode: Domain matching mode ('suffix' or 'exact').\n  - private_cidrs: CIDRs treated as private/rebinding-sensitive.\n\nOutputs:\n  - DnsRebindingConfig instance with normalized field types.",
           "properties": {
             "allowlist_domains": {
@@ -11408,8 +11688,8 @@
               "type": "object"
             }
           },
-          "additionalProperties": true,
-          "description": "Brief: Typed configuration model for DockerHosts plugin.\n\nInputs:\n  - endpoints: List of endpoint dictionaries.\n    Each entry must contain:\n      - url: Docker endpoint URL (e.g. \"unix:///var/run/docker.sock\",\n        \"tcp://127.0.0.1:2375\").\n    and may contain:\n      - reload_interval_second: float seconds between refreshes for that\n        endpoint.\n      - use_ipv4: Optional IPv4 address to use instead of per-container\n        IPv4 addresses for containers discovered via that endpoint.\n      - use_ipv6: Optional IPv6 address to use instead of per-container\n        IPv6 addresses for containers discovered via that endpoint.\n      - ttl: Optional TTL override (seconds) for answers derived from that\n        endpoint.\n  - ttl: Plugin-level DNS answer TTL in seconds used when an endpoint does\n    not specify its own ttl.\n  - health: List of acceptable container health/status values. Supported:\n    \"starting\", \"healthy\", \"running\", \"unhealthy\". Default:\n    [\"healthy\", \"running\"].\n  - discovery: When true, publish a TXT record at\n    \"_containers.<suffix>\" (or \"_containers\" when no suffix is configured)\n    containing container summary lines, plus a host-level summary under\n    \"_hosts.<suffix>\" (or \"_hosts\").\n  - expose_txt_in_additional: When true, include per-host TXT summaries in\n    A/AAAA ADDITIONAL sections.\n  - dns_name_label: Container label key used as an explicit DNS name override\n    (default \"dns_name\"). Values may be comma/whitespace-separated aliases.\n\nOutputs:\n  - DockerHostsConfig instance with normalized field types.",
+          "additionalProperties": false,
+          "description": "Brief: Typed configuration model for DockerHosts plugin.\n\nInputs:\n  - endpoints: List of endpoint dictionaries.\n    Each entry must contain:\n      - url: Docker endpoint URL (e.g. \"unix:///var/run/docker.sock\",\n        \"tcp://127.0.0.1:2375\").\n    and may contain:\n      - reload_interval_second: float seconds between refreshes for that\n        endpoint.\n      - use_ipv4: Optional IPv4 address to use instead of per-container\n        IPv4 addresses for containers discovered via that endpoint.\n      - use_ipv6: Optional IPv6 address to use instead of per-container\n        IPv6 addresses for containers discovered via that endpoint.\n      - ttl: Optional TTL override (seconds) for answers derived from that\n        endpoint.\n  - ttl: Plugin-level DNS answer TTL in seconds used when an endpoint does\n    not specify its own ttl.\n  - health: List of acceptable container health/status values. Supported:\n    \"starting\", \"healthy\", \"running\", \"unhealthy\". Default:\n    [\"healthy\", \"running\"].\n  - discovery: When true, publish a TXT record at\n    \"_containers.<suffix>\" (or \"_containers\" when no suffix is configured)\n    containing container summary lines, plus a host-level summary under\n    \"_hosts.<suffix>\" (or \"_hosts\").\n  - expose_txt_in_additional: When true, include per-host TXT summaries in\n    A/AAAA ADDITIONAL sections.\n  - dns_name_label: Container label key used as an explicit DNS name override\n    (default \"dns_name\"). Values may be comma/whitespace-separated aliases.\n  - suffix: Optional plugin-level DNS suffix applied to container names when\n    no per-endpoint suffix is provided (e.g. \"docker.mycorp\" publishes\n    \"web\" as \"web.docker.mycorp\").\n  - txt_fields: Optional list of mappings with \"name\" and \"path\" keys; path\n    is a JSONPath-like expression evaluated against the container inspect\n    dict, adding custom TXT fields per container.\n  - txt_fields_replace: When true, emit only the custom txt_fields for a\n    container when at least one resolves; otherwise append them to the\n    default summary.\n  - txt_fields_keep: Built-in TXT key names (e.g. \"ans4\", \"endpoint\") to\n    preserve when txt_fields_replace is true.\n\nOutputs:\n  - DockerHostsConfig instance with normalized field types.",
           "properties": {
             "discovery": {
               "default": false,
@@ -11446,12 +11726,54 @@
               "title": "Health",
               "type": "array"
             },
+            "suffix": {
+              "anyOf": [
+                {
+                  "description": "Type: string.",
+                  "type": "string"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: string, null.",
+              "title": "Suffix"
+            },
             "ttl": {
               "default": 300,
               "description": "Type: integer. Default: 300.",
               "minimum": 0,
               "title": "Ttl",
               "type": "integer"
+            },
+            "txt_fields": {
+              "description": "Type: array.",
+              "items": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Type: object.",
+                "type": "object"
+              },
+              "title": "Txt Fields",
+              "type": "array"
+            },
+            "txt_fields_keep": {
+              "description": "Type: array.",
+              "items": {
+                "description": "Type: string.",
+                "type": "string"
+              },
+              "title": "Txt Fields Keep",
+              "type": "array"
+            },
+            "txt_fields_replace": {
+              "default": false,
+              "description": "Type: boolean. Default: false.",
+              "title": "Txt Fields Replace",
+              "type": "boolean"
             }
           },
           "title": "DockerHostsConfig",
@@ -11475,9 +11797,119 @@
           "hosts"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for EtcHosts.\n\nInputs:\n  - file_paths: Preferred list of hosts file paths.\n  - watchdog_enabled: Enable watchdog-based reloads.\n  - watchdog_min_interval_seconds: Minimum seconds between reloads.\n  - watchdog_poll_interval_seconds: Optional polling interval.\n  - ttl: Response TTL in seconds.\n\nOutputs:\n  - EtcHostsConfig instance with normalized field types.",
           "properties": {
+            "admin_allow_names": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Allow Names"
+            },
+            "admin_allow_update_ips": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Allow Update Ips"
+            },
+            "admin_block_names": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Block Names"
+            },
+            "admin_block_update_ips": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Block Update Ips"
+            },
+            "admin_editable_file_paths": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Admin Editable File Paths"
+            },
+            "file_path": {
+              "anyOf": [
+                {
+                  "description": "Type: string.",
+                  "type": "string"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Legacy single hosts-file path; prefer file_paths.",
+              "title": "File Path"
+            },
             "file_paths": {
               "anyOf": [
                 {
@@ -11545,8 +11977,8 @@
           "lists"
         ],
         "config_schema": {
-          "additionalProperties": true,
-          "description": "Brief: Typed configuration model for FileDownloader.\n\nInputs:\n  - download_path: Directory where list files are written.\n  - urls: Explicit list of HTTP(S) URLs to download. Each entry may be either\n    a bare URL string or an object with keys:\n      - url (str): The URL to download.\n      - hash_filenames (bool | None): When True, use hashed filenames;\n        when False, derive filenames directly from the URL; when None in a\n        per-URL object, fall back to the plugin-level default.\n      - add_comment (bool | None): When True, prepend a timestamped comment\n        line to the downloaded file; when False or None, no comment is\n        written for that URL.\n  - url_files: Paths to files containing one URL per line.\n  - interval_days: Optional number of days between refreshes (>= 0).\n  - interval_seconds: Optional legacy seconds-based interval (>= 0).\n  - add_comment: Plugin-level default for whether to add a comment header\n    line to downloaded files (default: False).\n  - hash_filenames: Plugin-level default for whether filenames should\n    include a URL hash (default: False).\n  - allow_private_hosts: When True, allow loopback/link-local/RFC1918 targets.\n  - allowlist_hosts: Optional list of hostnames or domain suffixes to allow.\n  - head_check: When to issue upstream HEAD requests ('always', 'half_age',\n    'stale', or 'never').\n\nOutputs:\n  - FileDownloaderConfig instance with normalized field types.",
+          "additionalProperties": false,
+          "description": "Brief: Typed configuration model for FileDownloader.\n\nInputs:\n  - download_path: Directory where list files are written.\n  - urls: Explicit list of HTTP(S) URLs to download. Each entry may be either\n    a bare URL string or an object with keys:\n      - url (str): The URL to download.\n      - hash_filenames (bool | None): When True, use hashed filenames;\n        when False, derive filenames directly from the URL; when None in a\n        per-URL object, fall back to the plugin-level default.\n      - add_comment (bool | None): When True, prepend a timestamped comment\n        line to the downloaded file; when False or None, no comment is\n        written for that URL.\n  - url_files: Paths to files containing one URL per line.\n  - interval_days: Optional number of days between refreshes (>= 0).\n  - interval_seconds: Optional legacy seconds-based interval (>= 0).\n  - add_comment: Plugin-level default for whether to add a comment header\n    line to downloaded files (default: False).\n  - hash_filenames: Plugin-level default for whether filenames should\n    include a URL hash (default: False).\n  - allow_private_hosts: When True, allow loopback/link-local/RFC1918 targets.\n  - allowlist_hosts: Optional list of hostnames or domain suffixes to allow.\n  - https_only: When True (default), reject plaintext http:// list URLs.\n  - head_check: When to issue upstream HEAD requests ('always', 'half_age',\n    'stale', or 'never').\n\nOutputs:\n  - FileDownloaderConfig instance with normalized field types.",
           "properties": {
             "add_comment": {
               "anyOf": [
@@ -11605,6 +12037,12 @@
               "description": "Type: string. Default: \"stale\".",
               "title": "Head Check",
               "type": "string"
+            },
+            "https_only": {
+              "default": true,
+              "description": "Type: boolean. Default: true.",
+              "title": "Https Only",
+              "type": "boolean"
             },
             "interval_days": {
               "anyOf": [
@@ -11737,7 +12175,7 @@
               "type": "object"
             }
           },
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for Filter.\n\nInputs:\n  - cache_ttl_seconds: TTL for domain cache.\n  - db_path: Optional path to blocklist SQLite DB. When omitted or empty,\n    the plugin uses a per-instance in-memory database so that multiple\n    Filter instances do not share state by default.\n  - default: Default policy (\"allow\" or \"deny\").\n  - ttl: TTL for synthesized responses.\n  - deny_response: Policy for deny responses ('nxdomain', 'refused', 'servfail',\n    'noerror_empty'/'nodata', 'ip', or 'drop').\n  - deny_response_ip4 / deny_response_ip6: Optional IPs for IP-mode denies.\n    In ip mode, unset values default to 0.0.0.0 (v4) and :: (v6).\n  - allow_qtypes / deny_qtypes: Optional lists of DNS qtype names to allow or deny.\n  - *_domains_files: List paths for loading allow/block lists from files.\n  - blocked_domains / allowed_domains: Inline domain lists.\n  - blocked_patterns / blocked_patterns_files: Regexes.\n  - blocked_keywords / blocked_keywords_files: Keywords.\n  - blocked_ips / blocked_ips_files: IP rules.\n  - timezone: Optional IANA timezone name used by time_rules (default:\n    system local time).\n  - time_rules: Optional list of {domains, windows, days, action} entries\n    that deny or drop matching domains only while the current local time\n    (and optional weekday filter) matches one of their windows.\n\nOutputs:\n  - FilterConfig instance with normalized field types.",
           "properties": {
             "allowed_domains": {
@@ -11980,7 +12418,7 @@
           "flaky_server"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for FlakyServer.\n\nInputs:\n  - servfail_percent / nxdomain_percent: Percent probabilities (0\u2013100) for\n    SERVFAIL/NXDOMAIN draws.\n  - timeout_percent: Percent probability (0\u2013100) of dropping the query and\n    sending no response (client observes a timeout).\n  - truncate_percent: Percent probability (0\u2013100) of setting the TC bit on\n    responses to encourage client fallback to TCP.\n  - formerr_percent: Percent probability (0\u2013100) of replying with FORMERR\n    instead of forwarding.\n  - noerror_empty_percent: Percent probability (0\u2013100) of replying with\n    NOERROR and an empty answer section.\n  - apply_to_qtypes: Qtypes this plugin applies to.\n  - fuzz_percent: Percent of matching responses to fuzz at the byte level.\n  - min_fuzz_bytes / max_fuzz_bytes: Bounds for how many bytes to mutate\n    when fuzzing a response.\n  - wrong_qtype_percent: Percent of matching responses whose question\n    qtype is rewritten to a different RR type.\n  - fuzz_actions: Fuzz primitives to use (e.g. [\"bit_flip\", \"swap_bytes\"]).\n  - seed: Optional RNG seed.\n\nOutputs:\n  - FlakyServerConfig instance with normalized field types.",
           "properties": {
             "apply_to_qtypes": {
@@ -12720,8 +13158,8 @@
           "zeroconf"
         ],
         "config_schema": {
-          "additionalProperties": true,
-          "description": "Brief: Typed configuration model for MdnsBridge.\n\nInputs:\n  - domain: str DNS domain suffix to treat as the mDNS namespace (default: `.local`).\n  - ttl: int DNS TTL to apply to synthesized answers.\n  - network_enabled: bool controlling whether the plugin starts active\n    zeroconf browsing and uses `get_service_info()` to fetch ServiceInfo. When\n    False, the plugin still initializes internal state but does not touch the\n    network (useful for tests).\n  - include_ipv4: bool controlling whether A records are synthesized.\n  - include_ipv6: bool controlling whether AAAA records are synthesized.\n  - info_timeout_ms: int timeout in milliseconds for fetching ServiceInfo.\n  - zeroconf_interfaces: Which interfaces Zeroconf should bind to.\n    Accepts: \"default\" | \"all\" | list[str] of interface IPs.\n  - zeroconf_ip_version: Which IP versions Zeroconf should use.\n    Accepts: \"v4\" | \"v6\" | \"all\".\n  - zeroconf_unicast: bool passed to Zeroconf(unicast=...).\n  - service_types: Optional list[str] of service types to browse directly\n    (e.g., `_http._tcp.local.`). Useful when `_services._dns-sd._udp.local.`\n    is not advertised on the network.\n  - cache_ttl_seconds: int TTL for cached records in memory (0 disables).\n  - cache_prune_interval_seconds: int minimum seconds between prune passes.\n  - cache_max_entries: int hard cap on tracked cache owners (0 disables).\n  - response_max_rrs: int maximum total RRs per synthesized response (0 disables).\n  - response_max_ips_per_host: int maximum A/AAAA records per host in additionals (0 disables).\n  - response_max_txt_strings: int maximum TXT strings to emit per RR (0 disables).\n  - response_max_txt_bytes: int maximum UTF-8 bytes to emit per TXT RR (0 disables).\n  - enable_rrtype_fallback: bool enabling non-standard A/AAAA fallback to PTR/TXT.\n  - enable_additional_glue: bool controlling whether extra TXT/A/AAAA are added as additionals.\n\nOutputs:\n  - MdnsBridgeConfig instance.",
+          "additionalProperties": false,
+          "description": "Brief: Typed configuration model for MdnsBridge.\n\nInputs:\n  - domain: str DNS domain suffix to treat as the mDNS namespace (default: `.local`).\n  - domains: Optional list[str] of additional DNS suffixes to also serve the\n    same mDNS data under (each normalized like `domain`; a bare string is\n    accepted and wrapped in a list).\n  - targets: BasePlugin targeting block (dict, or shorthand list of client\n    CIDRs/IPs). Consumed by BasePlugin.targets(); kept here so typed config\n    validation does not reject it as an unknown key.\n  - ttl: int DNS TTL to apply to synthesized answers.\n  - network_enabled: bool controlling whether the plugin starts active\n    zeroconf browsing and uses `get_service_info()` to fetch ServiceInfo. When\n    False, the plugin still initializes internal state but does not touch the\n    network (useful for tests).\n  - include_ipv4: bool controlling whether A records are synthesized.\n  - include_ipv6: bool controlling whether AAAA records are synthesized.\n  - info_timeout_ms: int timeout in milliseconds for fetching ServiceInfo.\n  - zeroconf_interfaces: Which interfaces Zeroconf should bind to.\n    Accepts: \"default\" | \"all\" | list[str] of interface IPs.\n  - zeroconf_ip_version: Which IP versions Zeroconf should use.\n    Accepts: \"v4\" | \"v6\" | \"all\".\n  - zeroconf_unicast: bool passed to Zeroconf(unicast=...).\n  - service_types: Optional list[str] of service types to browse directly\n    (e.g., `_http._tcp.local.`). Useful when `_services._dns-sd._udp.local.`\n    is not advertised on the network.\n  - cache_ttl_seconds: int TTL for cached records in memory (0 disables).\n  - cache_prune_interval_seconds: int minimum seconds between prune passes.\n  - cache_max_entries: int hard cap on tracked cache owners (0 disables).\n  - response_max_rrs: int maximum total RRs per synthesized response (0 disables).\n  - response_max_ips_per_host: int maximum A/AAAA records per host in additionals (0 disables).\n  - response_max_txt_strings: int maximum TXT strings to emit per RR (0 disables).\n  - response_max_txt_bytes: int maximum UTF-8 bytes to emit per TXT RR (0 disables).\n  - enable_rrtype_fallback: bool enabling non-standard A/AAAA fallback to PTR/TXT.\n  - enable_additional_glue: bool controlling whether extra TXT/A/AAAA are added as additionals.\n\nOutputs:\n  - MdnsBridgeConfig instance.",
           "properties": {
             "cache_max_entries": {
               "default": 20000,
@@ -12749,6 +13187,25 @@
               "description": "Type: string. Default: \".local\".",
               "title": "Domain",
               "type": "string"
+            },
+            "domains": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Types: array, null.",
+              "title": "Domains"
             },
             "enable_additional_glue": {
               "default": true,
@@ -12823,6 +13280,10 @@
               },
               "title": "Service Types",
               "type": "array"
+            },
+            "targets": {
+              "default": null,
+              "title": "Targets"
             },
             "ttl": {
               "default": 300,
@@ -13525,7 +13986,7 @@
           "ssh_keys"
         ],
         "config_schema": {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for SshKeys.\n\nInputs:\n  - targets: List of IPs, CIDR ranges, and/or hostnames to scan.\n  - scan_threads: Maximum number of concurrent SSH probes.\n  - ttl: DNS TTL to apply to synthesized SSHFP answers.\n  - db_path: Filesystem path to the sqlite database storing SSH keys.\n  - port: SSH TCP port used when probing hosts.\n  - timeout_seconds: Socket/handshake timeout when fetching keys.\n  - scan_allowlist: Optional list of CIDR/IP strings allowed for scanning.\n  - scan_blocklist: Optional list of CIDR/IP strings excluded from scanning.\n  - allow_public_scan: When false, skip targets resolving to public IPs unless\n    they are explicitly allowed.\n  - max_targets: Maximum number of scan targets processed per startup scan.\n  - max_cidr_hosts: Maximum number of hosts to expand per CIDR target.\n  - lazy_scan: When true, allow on-demand single-host scans for CIDR targets.\n  - max_lazy_scans: Maximum number of concurrent lazy scans.\n  - response_allowlist: Optional list of client CIDR/IPs allowed to receive\n    SSHFP responses.\n  - response_blocklist: Optional list of client CIDR/IPs excluded from SSHFP\n    responses.\n  - allow_public_responses: When false, only respond to non-public clients\n    unless explicitly allowlisted.\n  - include_sha1: When true, include SHA-1 SSHFP records (fp_type=1).\n  - retention_seconds: Age threshold for pruning stale DB rows.\n  - max_rows: Maximum number of rows to retain in the DB (oldest evicted).\n  - prune_interval_seconds: Minimum time between DB prune passes.\n  - db_path_allowlist: Allowed base directories for db_path.\n  - initial_scan_background: When true, run the startup scan in a daemon\n    thread so DNS service startup is not blocked.\n  - initial_scan_deadline_seconds: Wall-clock budget for the initial scan\n    (0 disables the deadline).\n\nOutputs:\n  - SshKeysConfig instance with normalized field types.",
           "properties": {
             "allow_public_responses": {
@@ -13575,8 +14036,8 @@
               "type": "number"
             },
             "lazy_scan": {
-              "default": true,
-              "description": "Type: boolean. Default: true.",
+              "default": false,
+              "description": "Type: boolean. Default: false.",
               "title": "Lazy Scan",
               "type": "boolean"
             },
@@ -15105,7 +15566,7 @@
                     }
                   ],
                   "default": null,
-                  "description": "TSIG authentication configuration.",
+                  "description": "TSIG authentication configuration mapping (keys/key_sources). Validated via UpdateTsigKeyConfig for each keys[] entry at load.",
                   "title": "Tsig"
                 },
                 "zone": {
@@ -15299,7 +15760,7 @@
               "type": "object"
             }
           },
-          "additionalProperties": true,
+          "additionalProperties": false,
           "description": "Brief: Typed configuration model for ZoneRecords.\n\nInputs:\n  - file_paths: Preferred list of records file paths.\n  - bind_paths: Optional list of RFC-1035 style BIND zone files. Entries may\n    be plain strings (paths) or objects with per-file origin/ttl overrides.\n  - records: Optional list of inline records using\n    ``<domain>|<qtype>|<ttl>|<value>`` format.\n  - load_mode: Controls load/reload behaviour:\n    - \"replace\" (default): rebuild records from configured sources on each load.\n    - \"merge\": preserve existing records and overlay newly loaded ones.\n    - \"first\": use the first configured source group in this order:\n      records (inline) \u2192 axfr_zones \u2192 file_paths \u2192 bind_paths, and ignore the others.\n  - merge_policy: \"add\" (default) to append unique values into existing\n    RRsets, or \"overwrite\" to replace RRsets when the same (name,qtype)\n    appears in a later source.\n  - max_file_size_bytes: Maximum bytes allowed for any file_path/bind_path.\n  - max_records: Maximum total record values accepted during one load cycle.\n  - max_record_value_length: Maximum allowed rdata value length in characters.\n  - auto_ptr_enabled: Enables/disables automatic PTR synthesis from A/AAAA.\n  - max_auto_ptr_records: Maximum number of auto-generated PTR values.\n  - soa_synthesis_enabled: Enables/disables fallback SOA synthesis when absent.\n  - watchdog_enabled: Enable watchdog-based reloads.\n  - watchdog_min_interval_seconds: Minimum seconds between reloads.\n  - watchdog_poll_interval_seconds: Optional polling interval.\n  - watchdog_reject_absolute_paths: Reject absolute paths for watcher files.\n  - watchdog_max_files: Maximum number of watched files.\n  - watchdog_max_directories: Maximum number of watched parent directories.\n  - watchdog_snapshot_max_entries: Maximum stat snapshot entries retained.\n  - ttl: Default TTL in seconds.\n  - nxdomain_zones: Optional list of zone suffixes for which ZoneRecords\n    should return NXDOMAIN/NODATA instead of falling through to upstream.\n  - any_query_enabled: Allow QTYPE=ANY responses (default False).\n  - any_answer_rrset_limit: Max RRsets returned for QTYPE=ANY responses.\n  - any_answer_record_limit: Max total records returned for QTYPE=ANY responses.\n  - axfr_zones: Optional list of AXFR-backed zones.\n- axfr_poll_min_interval_seconds: Minimum poll interval enforced for AXFR polling.\n\nOutputs:\n  - ZoneRecordsConfig instance with normalized field types.",
           "properties": {
             "any_answer_record_limit": {
@@ -19142,7 +19603,7 @@
             },
             "validation": {
               "default": "upstream_ad",
-              "description": "When mode=validate: upstream_ad trusts upstream AD bit; local/local_extended perform local chain validation. Default: \"upstream_ad\".",
+              "description": "When mode=validate: upstream_ad trusts the upstream AD bit (cannot distinguish bogus from unsigned; prefer local/local_extended); local/local_extended perform local chain validation. Default: \"upstream_ad\".",
               "enum": [
                 "upstream_ad",
                 "local",
@@ -21156,6 +21617,7 @@
                 "max_connections": {
                   "default": 1024,
                   "description": "Type: integer. Default: 1024.",
+                  "maximum": 1000000,
                   "minimum": 1,
                   "title": "Max Connections",
                   "type": "integer"
@@ -21163,6 +21625,7 @@
                 "max_connections_per_ip": {
                   "default": 64,
                   "description": "Type: integer. Default: 64.",
+                  "maximum": 1000000,
                   "minimum": 1,
                   "title": "Max Connections Per Ip",
                   "type": "integer"
@@ -21170,6 +21633,7 @@
                 "max_queries_per_connection": {
                   "default": 100,
                   "description": "Type: integer. Default: 100.",
+                  "maximum": 1000000,
                   "minimum": 1,
                   "title": "Max Queries Per Connection",
                   "type": "integer"
@@ -21322,6 +21786,7 @@
                 "max_connections": {
                   "default": 1024,
                   "description": "Type: integer. Default: 1024.",
+                  "maximum": 1000000,
                   "minimum": 1,
                   "title": "Max Connections",
                   "type": "integer"
@@ -21329,6 +21794,7 @@
                 "max_connections_per_ip": {
                   "default": 64,
                   "description": "Type: integer. Default: 64.",
+                  "maximum": 1000000,
                   "minimum": 1,
                   "title": "Max Connections Per Ip",
                   "type": "integer"
@@ -21336,6 +21802,7 @@
                 "max_queries_per_connection": {
                   "default": 100,
                   "description": "Type: integer. Default: 100.",
+                  "maximum": 1000000,
                   "minimum": 1,
                   "title": "Max Queries Per Connection",
                   "type": "integer"
@@ -21447,6 +21914,7 @@
                 "max_inflight": {
                   "default": 1024,
                   "description": "Type: integer. Default: 1024.",
+                  "maximum": 1000000,
                   "minimum": 1,
                   "title": "Max Inflight",
                   "type": "integer"
@@ -21524,6 +21992,7 @@
                 "max_inflight_per_ip": {
                   "default": 64,
                   "description": "Type: integer. Default: 64.",
+                  "maximum": 1000000,
                   "minimum": 1,
                   "title": "Max Inflight Per Ip",
                   "type": "integer"
@@ -21531,6 +22000,7 @@
                 "max_query_bytes": {
                   "default": 4096,
                   "description": "Type: integer. Default: 4096.",
+                  "maximum": 65535,
                   "minimum": 12,
                   "title": "Max Query Bytes",
                   "type": "integer"

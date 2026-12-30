@@ -13,6 +13,7 @@ import ssl
 from typing import Any
 
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 from foghorn.config import config_parser as cp
 from foghorn.main_config_helpers import _build_main_arg_parser
@@ -562,6 +563,26 @@ class DummyPlugin(BasePlugin):
         DummyPlugin.last_init = {"name": name, **config}
 
 
+class StrictPlugin(BasePlugin):
+    """Brief: BasePlugin subclass validating against a strict typed model.
+
+    Inputs:
+      - name: plugin instance name.
+
+    Outputs:
+      - StrictPlugin instance; exercises base-key passthrough in tests.
+    """
+
+    class _Model(BaseModel):
+        foo: str = "x"
+        model_config = ConfigDict(extra="forbid")
+
+    @classmethod
+    def get_config_model(cls) -> type[BaseModel]:
+        """Return the strict model used to validate configuration."""
+        return cls._Model
+
+
 def test_validate_plugin_config_attaches_logging_for_plain_plugins() -> None:
     """Brief: _validate_plugin_config preserves logging for plain plugins.
 
@@ -576,6 +597,76 @@ def test_validate_plugin_config_attaches_logging_for_plain_plugins() -> None:
     validated = cp._validate_plugin_config(DummyPlugin, cfg)
     assert validated["foo"] == 1
     assert validated["logging"] == {"level": "debug"}
+
+
+def test_validate_plugin_config_passes_base_keys_to_strict_models() -> None:
+    """Brief: _validate_plugin_config passes BasePlugin base keys through a strict model.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts targets/targets_cache_ttl_seconds/apply_to_qtypes
+        survive validation while unknown keys still raise.
+    """
+
+    cfg = {
+        "targets": {"ips": ["10.0.0.0/8"]},
+        "targets_cache_ttl_seconds": 30,
+        "apply_to_qtypes": ["A"],
+    }
+    validated = cp._validate_plugin_config(StrictPlugin, dict(cfg))
+    assert validated["targets"] == {"ips": ["10.0.0.0/8"]}
+    assert validated["targets_cache_ttl_seconds"] == 30
+    assert validated["apply_to_qtypes"] == ["A"]
+
+    with pytest.raises(ValueError):
+        cp._validate_plugin_config(StrictPlugin, {"bogus_key": 1})
+
+
+def test_validate_plugin_config_declared_base_keys_stay_model_validated() -> None:
+    """Brief: Declared base keys are validated by the model, not passed through.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts a model-declared targets field of the wrong type fails
+        validation instead of being passed through verbatim.
+    """
+
+    class TargetsIntModel(BaseModel):
+        targets: int = 0
+        model_config = ConfigDict(extra="forbid")
+
+    class TargetsIntPlugin(BasePlugin):
+        @classmethod
+        def get_config_model(cls) -> type[BaseModel]:
+            """Return the model declaring targets as an int."""
+            return TargetsIntModel
+
+    with pytest.raises(ValueError):
+        cp._validate_plugin_config(
+            TargetsIntPlugin, {"targets": {"ips": ["10.0.0.0/8"]}}
+        )
+
+
+def test_load_plugins_applies_targets_to_strict_model_plugin() -> None:
+    """Brief: load_plugins applies targets config to a strict-model plugin.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts the targeting block reaches BasePlugin parsing.
+    """
+
+    plugins = cp.load_plugins(
+        [{"type": "flaky", "config": {"targets": {"ips": ["192.0.2.0/24"]}}}]
+    )
+    assert len(plugins) == 1
+    plugin = plugins[0]
+    assert [str(net) for net in plugin._target_networks] == ["192.0.2.0/24"]
 
 
 def test_derive_plugin_instance_name_explicit_and_duplicates() -> None:

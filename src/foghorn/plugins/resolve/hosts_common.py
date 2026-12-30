@@ -1356,11 +1356,6 @@ class DynamicHostsPlugin(BasePlugin):
         """
 
         name = normalize_name(qname)
-        # Forward domain targets (e.g. dhcp.example) never match reverse PTR
-        # owners under in-addr.arpa / ip6.arpa. Still honor IP/listener filters;
-        # map miss below returns None so we do not steal unrelated PTRs.
-        if not self.targets(ctx, apply_domain_filter=(qtype != QTYPE.PTR)):
-            return None
 
         default_ttl = int(getattr(self, "_ttl", 300) or 300)
 

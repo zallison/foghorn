@@ -14,24 +14,24 @@ from foghorn.plugins.resolve.base import PluginContext
 from foghorn.plugins.resolve.examples.echo import Echo
 
 
-def test_echo_pre_resolve_not_targeted_returns_none():
-    """Brief: When ctx does not match plugin targets, Echo should not run.
+def test_echo_targets_exclude_non_targeted_client():
+    """Brief: Echo's targets config marks non-targeted clients as not targeted.
+
+    Targeting is enforced at dispatch (BasePlugin.targets is checked before the
+    plugin is invoked), so the plugin itself no longer gates on targets.
 
     Inputs:
       - plugin: Echo configured with explicit targets
       - ctx: PluginContext with a client_ip outside the targeted networks
 
     Outputs:
-      - None: Asserts pre_resolve returns None
+      - None: Asserts targets() is False for the outside client, True inside.
     """
     plugin = Echo(targets=["192.0.2.0/24"])
     plugin.setup()
 
-    ctx = PluginContext(client_ip="198.51.100.1")
-    req = DNSRecord.question("example.com", qtype="A").pack()
-
-    decision = plugin.pre_resolve("example.com", QTYPE.A, req, ctx)
-    assert decision is None
+    assert plugin.targets(PluginContext(client_ip="198.51.100.1")) is False
+    assert plugin.targets(PluginContext(client_ip="192.0.2.5")) is True
 
 
 def test_echo_pre_resolve_parse_failure_returns_none():

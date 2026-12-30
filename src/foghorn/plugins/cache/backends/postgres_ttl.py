@@ -13,8 +13,9 @@ Notes:
   - The underlying DB driver (psycopg or psycopg2) is imported lazily.
   - Key digests are stored as SHA-256 hashes for stable, unique row identification.
   - Expiry enforcement happens on read (get/get_with_meta) and optional purge.
-  - A connection without ssl* encryption options (or with sslmode=disable)
-    logs a warning at connect time; see foghorn.plugins.connection_warnings.
+  - A required nested ``tls`` block controls connection encryption (see
+    foghorn.plugins.postgres_tls); allow_insecure: true permits plaintext and
+    logs a warning at connect time.
 """
 
 from __future__ import annotations
@@ -32,11 +33,12 @@ from foghorn.plugins.cache.safe_codec import (
     safe_deserialize,
     safe_serialize,
 )
-from foghorn.plugins.connection_warnings import (
-    postgres_plaintext_reason,
-    warn_plaintext_connection,
-)
 from foghorn.plugins.db_drivers import import_postgres_driver
+from foghorn.plugins.postgres_tls import (
+    build_tls_connect_kwargs,
+    log_connection_tls_status,
+    parse_tls_block,
+)
 from foghorn.plugins.sql_reconnect import (
     OutageWarner,
     is_postgres_connection_lost,
@@ -151,6 +153,9 @@ class PostgresTTLCache:
         database: Database name.
         connect_kwargs: Optional mapping of additional keyword arguments passed
             through to the underlying driver's ``connect`` function.
+        tls: Required nested TLS block (see foghorn.plugins.postgres_tls);
+            allow_insecure: true permits plaintext. Explicit tls fields take
+            precedence over connect_kwargs.
 
     Outputs:
         Initialized PostgresTTLCache instance with ensured schema.
@@ -165,6 +170,7 @@ class PostgresTTLCache:
         password: Optional[str] = None,
         database: str = "foghorn_cache",
         connect_kwargs: Optional[Dict[str, Any]] = None,
+        tls: Optional[Dict[str, Any]] = None,
         **_: Any,
     ) -> None:
         # Validate identifiers before any driver import so dynamic SQL always
@@ -186,6 +192,8 @@ class PostgresTTLCache:
         )
         self._lock = threading.RLock()
 
+        tls_cfg = parse_tls_block(tls, location="server.cache.config.tls")
+
         driver = import_postgres_driver(consumer_name="PostgresTTLCache")
 
         kwargs: Dict[str, Any] = {
@@ -199,15 +207,15 @@ class PostgresTTLCache:
             kwargs["password"] = password
         if connect_kwargs:
             kwargs.update(dict(connect_kwargs))
+        # Explicit tls fields take precedence over connect_kwargs.
+        kwargs.update(build_tls_connect_kwargs(tls_cfg))
 
         self._driver = driver
         self._connect_kwargs = dict(kwargs)
         self._outage = OutageWarner(logger)
         self._conn_down_until = 0.0
         self._conn = driver.connect(**kwargs)
-        plaintext_reason = postgres_plaintext_reason(kwargs)
-        if plaintext_reason:
-            warn_plaintext_connection(logger, "PostgreSQL cache backend", plaintext_reason)
+        log_connection_tls_status(logger, tls_cfg)
         self._ensure_schema()
 
     def _ensure_schema(self) -> None:

@@ -2603,9 +2603,6 @@ class RateLimit(BasePlugin):
             thresholds are reached.
         """
 
-        if not self.targets(ctx):
-            return None
-
         if bool(getattr(self, "use_effective_target_ip", False)):
             client_ip = getattr(
                 ctx,

@@ -172,6 +172,7 @@ def _make_cache(
         "database": "db",
         "namespace": "ttl_cache",
         "connect_kwargs": {"sslmode": "require"},
+        "tls": {"allow_insecure": True},
     }
     base.update(kwargs)
     return postgres_mod.PostgresTTLCache(**base)

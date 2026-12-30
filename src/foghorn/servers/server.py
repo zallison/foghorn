@@ -1468,6 +1468,9 @@ def _resolve_core(
                 tsig_ctx=tsig_ctx,
                 key_configs=list(getattr(ctx.handler, "tsig_keys", []) or []),
                 mode=tsig_mode,
+                # Same floor the gate used to verify the request, so an
+                # explicitly lowered floor (e.g. hmac-md5) can sign the reply.
+                min_algorithm=getattr(ctx.handler, "tsig_min_algorithm", None),
             )
             if signed == result.wire:
                 if sign_expected:

@@ -59,6 +59,7 @@ class FakeRedisClient:
       - username: Optional username.
       - password: Optional password.
       - socket_timeout: Optional socket timeout seconds.
+      - socket_connect_timeout: Optional connect timeout seconds.
       - decode_responses: Flag indicating response decoding mode (ignored).
 
     Outputs:
@@ -75,6 +76,7 @@ class FakeRedisClient:
         username: str | None = None,
         password: str | None = None,
         socket_timeout: float | None = None,
+        socket_connect_timeout: float | None = None,
         decode_responses: bool | None = None,
     ) -> None:
         self.host = host
@@ -83,6 +85,7 @@ class FakeRedisClient:
         self.username = username
         self.password = password
         self.socket_timeout = socket_timeout
+        self.socket_connect_timeout = socket_connect_timeout
         self.decode_responses = decode_responses
         self.store: Dict[str, Dict[str, Any]] = {}
         self.ttls: Dict[str, int] = {}
@@ -95,6 +98,7 @@ class FakeRedisClient:
         *,
         decode_responses: bool | None = None,
         socket_timeout: float | None = None,
+        socket_connect_timeout: float | None = None,
     ) -> "FakeRedisClient":
         """Brief: Construct a fake client via the from_url path.
 
@@ -102,6 +106,7 @@ class FakeRedisClient:
           - url: Redis connection URL.
           - decode_responses: Decode flag (ignored).
           - socket_timeout: Optional timeout seconds.
+          - socket_connect_timeout: Optional connect timeout seconds.
 
         Outputs:
           - FakeRedisClient instance with url recorded in from_url_calls.
@@ -114,6 +119,7 @@ class FakeRedisClient:
             username=None,
             password=None,
             socket_timeout=socket_timeout,
+            socket_connect_timeout=socket_connect_timeout,
             decode_responses=decode_responses,
         )
         client.from_url_calls.append(url)

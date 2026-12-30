@@ -855,7 +855,9 @@ def test_ssh_keys_pre_resolve_lazy_scan_and_sha256_only(
       - Asserts lazy enqueue on CIDR miss and one SSHFP RR with include_sha1=False.
     """
 
-    plugin = _ssh_keys(db_path, targets=["192.0.2.0/24"], include_sha1=False)
+    plugin = _ssh_keys(
+        db_path, targets=["192.0.2.0/24"], include_sha1=False, lazy_scan=True
+    )
     monkeypatch.setattr(plugin, "_run_initial_scan", lambda entries: None)
     plugin.setup()
     monkeypatch.setattr(plugin, "targets", lambda _ctx: True)

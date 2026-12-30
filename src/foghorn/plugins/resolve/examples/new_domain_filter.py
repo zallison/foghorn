@@ -130,9 +130,6 @@ class NewDomainFilterExample(BasePlugin):
         Returns:
             A PluginDecision to deny the request if the domain is too new, otherwise None.
         """
-        if not self.targets(ctx):
-            return None
-
         """
 
         Example use:

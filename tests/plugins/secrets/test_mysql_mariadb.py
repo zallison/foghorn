@@ -969,3 +969,79 @@ def test_mysql_secrets_connection_security():
 
     assert MySqlSecrets.connection_security({"tls": {"verify": True}}) == "encrypted"
     assert MySqlSecrets.connection_security({}) == "plaintext"
+
+
+def test_mysql_secrets_tls_verify_identity_opt_in(monkeypatch, tmp_path) -> None:
+    """Brief: verify_identity=true maps to ssl_verify_identity when opted in.
+
+    Inputs:
+      - tls block with verify_identity true.
+
+    Outputs:
+      - None; asserts ssl_verify_identity=True reached the driver.
+    """
+
+    files = _tls_files(tmp_path)
+    files["verify_identity"] = True
+    _secrets, driver, _conn = _init_with_tls_config(monkeypatch, tls=files)
+    kwargs = driver.connect.call_args.kwargs
+    assert kwargs["ssl_verify_identity"] is True
+    assert kwargs["ssl_verify_cert"] is True
+
+
+def test_mysql_secrets_tls_allow_insecure_with_material_keeps_ssl_kwargs(
+    monkeypatch, tmp_path
+) -> None:
+    """Brief: allow_insecure alongside TLS material still passes ssl kwargs.
+
+    Inputs:
+      - tls block with allow_insecure true and CA/cert material.
+
+    Outputs:
+      - None; asserts configured material wins over the plaintext opt-out.
+    """
+
+    files = _tls_files(tmp_path)
+    files["allow_insecure"] = True
+    _secrets, driver, _conn = _init_with_tls_config(monkeypatch, tls=files)
+    kwargs = driver.connect.call_args.kwargs
+    assert kwargs["ssl_ca"] == files["ca_file"]
+    assert kwargs["ssl_cert"] == files["cert_file"]
+    assert kwargs["ssl_key"] == files["key_file"]
+    assert kwargs["ssl_verify_cert"] is True
+
+
+def test_mysql_secrets_tls_allow_insecure_non_bool_raises(
+    monkeypatch, tmp_path
+) -> None:
+    """Brief: A non-boolean allow_insecure raises instead of coercing.
+
+    Inputs:
+      - tls block with allow_insecure set to a string.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+
+    files = _tls_files(tmp_path)
+    files["allow_insecure"] = "yes"
+    with pytest.raises(ValueError, match=r"tls\.allow_insecure must be true or false"):
+        _init_with_tls_config(monkeypatch, tls=files)
+
+
+def test_mysql_secrets_tls_verify_identity_non_bool_raises(
+    monkeypatch, tmp_path
+) -> None:
+    """Brief: A non-boolean verify_identity raises instead of coercing.
+
+    Inputs:
+      - tls block with verify_identity set to an int.
+
+    Outputs:
+      - None; asserts ValueError.
+    """
+
+    files = _tls_files(tmp_path)
+    files["verify_identity"] = 1
+    with pytest.raises(ValueError, match=r"tls\.verify_identity must be true or false"):
+        _init_with_tls_config(monkeypatch, tls=files)

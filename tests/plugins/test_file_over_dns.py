@@ -245,14 +245,17 @@ def test_file_over_dns_pre_resolve_raw_and_chunking(tmp_path) -> None:
     assert "sha1=" in meta_txt
 
 
-def test_file_over_dns_pre_resolve_respects_targets(tmp_path) -> None:
-    """Brief: FileOverDns honours BasePlugin targets configuration.
+def test_file_over_dns_targets_exclude_non_targeted_client(tmp_path) -> None:
+    """Brief: FileOverDns' targets config marks non-targeted clients as not targeted.
+
+    Targeting is enforced at dispatch (BasePlugin.targets is checked before the
+    plugin is invoked), so the plugin itself no longer gates on targets.
 
     Inputs:
       - tmp_path: pytest temporary directory.
 
     Outputs:
-      - Asserts that pre_resolve returns None when client_ip is not targeted.
+      - Asserts that targets() is False for a non-targeted client_ip, True inside.
     """
 
     mod = importlib.import_module("foghorn.plugins.resolve.examples.file_over_dns")
@@ -267,12 +270,8 @@ def test_file_over_dns_pre_resolve_respects_targets(tmp_path) -> None:
     )
     plugin.setup()
 
-    # Client outside targets -> plugin should not apply.
-    ctx = PluginContext(client_ip="192.0.2.1")
-    qname = "crazy_file.0.4.example"
-    req_bytes = _make_txt_query(qname)
-
-    assert plugin.pre_resolve(qname, int(QTYPE.TXT), req_bytes, ctx) is None
+    assert plugin.targets(PluginContext(client_ip="192.0.2.1")) is False
+    assert plugin.targets(PluginContext(client_ip="10.0.0.5")) is True
 
 
 def test_file_over_dns_ignores_non_txt_qtypes(tmp_path) -> None:

@@ -933,8 +933,6 @@ class SshKeys(BasePlugin):
             resolution.
         """
 
-        if not self.targets(ctx):
-            return None
         if not self._is_response_allowed(ctx):
             return None
 

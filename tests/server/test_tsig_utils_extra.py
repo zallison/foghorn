@@ -1164,18 +1164,20 @@ def test_resolve_features_tsig_keys_import_failure_inline_fallback(
     assert keys == [{"name": "k1", "secret": "s1"}, {"name": "k2"}]
 
 
-def test_resolve_features_tsig_keys_resolver_failure_returns_empty(
+def test_resolve_features_tsig_keys_resolver_failure_raises(
     monkeypatch: pytest.MonkeyPatch, caplog
 ) -> None:
-    """Brief: A raising key-config resolver degrades to [] and warns loudly.
+    """Brief: A raising key-config resolver fails closed when keys are configured.
 
     Inputs:
       - monkeypatch: Pytest fixture making resolve_tsig_key_configs raise.
       - caplog: Pytest log-capture fixture.
 
     Outputs:
-      - None; asserts the except branch returns [] and logs a warning naming the
-        configured key names (never secret values) and the exception type (#52).
+      - None; asserts the except branch raises RuntimeError (refusing to
+        silently degrade to an empty keyring when keys/key_sources exist) and
+        logs an error naming the configured key names (never secret values)
+        and the exception type (#52, fail-closed).
     """
 
     from foghorn.plugins.resolve.zone_records import update_helpers
@@ -1185,10 +1187,12 @@ def test_resolve_features_tsig_keys_resolver_failure_returns_empty(
 
     monkeypatch.setattr(update_helpers, "resolve_tsig_key_configs", _boom)
 
-    with caplog.at_level(logging.WARNING, logger=tsig.logger.name):
-        keys = resolve_features_tsig_keys({"keys": [{"name": "k", "secret": "s"}]})
+    with (
+        caplog.at_level(logging.WARNING, logger=tsig.logger.name),
+        pytest.raises(RuntimeError, match="server.features.tsig key resolution failed"),
+    ):
+        resolve_features_tsig_keys({"keys": [{"name": "k", "secret": "s"}]})
 
-    assert keys == []
     warning_texts = [rec.getMessage() for rec in caplog.records]
     assert any(
         "key resolution failed" in m and "configured_keys" in m for m in warning_texts

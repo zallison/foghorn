@@ -358,15 +358,6 @@ class Finger(BasePlugin):
             getattr(ctx, "client_ip", None),
         )
 
-        if not self.targets(ctx):
-            logger.debug(
-                "Finger: skipping non-target client %s for %s %s",
-                getattr(ctx, "client_ip", None),
-                qname,
-                qtype,
-            )
-            return None
-
         # Only TXT queries are supported.
         try:
             if int(qtype) != int(QTYPE.TXT):

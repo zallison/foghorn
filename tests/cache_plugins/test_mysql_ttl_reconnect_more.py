@@ -173,6 +173,9 @@ def _make_cache(fake_driver: _FakeDriver, **kwargs: Any) -> mysql_mod.MySQLTTLCa
         "password": "p",
         "database": "db",
         "namespace": "ttl_cache",
+        # Plaintext reconnect tests; the hardened backend requires an explicit
+        # tls block (allow_insecure permits plaintext with no cert material).
+        "tls": {"allow_insecure": True},
         "connect_kwargs": {"autocommit": True},
     }
     base.update(kwargs)

@@ -261,6 +261,7 @@ def _make_backend(fake_driver: _FakeDriver, **kwargs: Any) -> PostgresStatsStore
         "password": "pw",
         "database": "db",
         "connect_kwargs": {"sslmode": "require"},
+        "tls": {"allow_insecure": True},
         "async_logging": False,
     }
     base.update(kwargs)

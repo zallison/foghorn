@@ -122,10 +122,12 @@ def test_mysql_cache_namespace_validation(monkeypatch) -> None:
 
     from foghorn.plugins.cache.backends.mysql_ttl import MySQLTTLCache
 
-    # Invalid namespace should fail before driver check
+    # Invalid namespace should fail before driver check; the hardened backend
+    # requires an explicit tls block, so allow plaintext to reach namespace
+    # validation.
     with pytest.raises(ValueError, match="must match"):
         # This should fail on namespace validation, not driver import
-        MySQLTTLCache(namespace="123invalid")
+        MySQLTTLCache(namespace="123invalid", tls={"allow_insecure": True})
 
 
 def test_mysql_cache_encode_decode_roundtrip() -> None:

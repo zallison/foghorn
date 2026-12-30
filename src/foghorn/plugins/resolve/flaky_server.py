@@ -93,8 +93,9 @@ class FlakyServer(BasePlugin):
         pre_resolve with SERVFAIL/NXDOMAIN and/or fuzz responses in post_resolve.
 
     Non-trivial behavior:
-      - Targeting: Only applies when BasePlugin.targets(ctx) is True, i.e. the
-        client is included by targets/targets_ignore configuration.
+      - Targeting: Enforced at dispatch (BasePlugin.targets is checked before
+        this plugin runs); the plugin also no-ops when no targets or
+        targets_ignore are configured (see _has_base_targets).
       - Precedence: SERVFAIL draw is evaluated first; if it triggers, NXDOMAIN
         is not considered.
       - Determinism: Set seed for repeatable tests; otherwise
@@ -401,8 +402,6 @@ class FlakyServer(BasePlugin):
           >>>"""
         if not self._has_base_targets:
             return None
-        if not self.targets(ctx):
-            return None
         if not self._is_target_qtype(qtype):
             return None
 
@@ -473,8 +472,6 @@ class FlakyServer(BasePlugin):
             through the upstream response unchanged.
         """
         if not self._has_base_targets:
-            return None
-        if not self.targets(ctx):
             return None
         if not self._is_target_qtype(qtype):
             return None

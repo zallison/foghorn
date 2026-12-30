@@ -392,10 +392,10 @@ def test_base_plugin_targets_matches_only_configured_targets():
 
 
 def test_base_plugin_targets_ignore_inverts_logic_when_no_targets():
-    """Brief: With only targets_ignore configured, all but ignored clients are targeted.
+    """Brief: With only targets.ignore_ips configured, all but ignored clients are targeted.
 
     Inputs:
-      - targets_ignore: ["10.0.0.0/8"]
+      - targets.ignore_ips: ["10.0.0.0/8"]
 
     Outputs:
       - None; asserts ignored client is not targeted while others are.
@@ -408,11 +408,11 @@ def test_base_plugin_targets_ignore_inverts_logic_when_no_targets():
 
 
 def test_base_plugin_targets_and_ignore_combined():
-    """Brief: targets_ignore overrides targets for specific subranges.
+    """Brief: targets.ignore_ips overrides targets for specific subranges.
 
     Inputs:
-      - targets: ["10.0.0.0/8"]
-      - targets_ignore: ["10.0.0.0/16"]
+      - targets.ips: ["10.0.0.0/8"]
+      - targets.ignore_ips: ["10.0.0.0/16"]
 
     Outputs:
       - None; asserts clients in ignore range are skipped while others in
@@ -466,7 +466,7 @@ def test_base_plugin_targets_uses_cache_for_repeated_client(monkeypatch):
 
 
 def test_base_plugin_targets_listener_secure_and_unsecure() -> None:
-    """Brief: targets() honors targets_listener with secure/unsecure aliases.
+    """Brief: targets() honors targets.listeners with secure/unsecure aliases.
 
     Inputs:
       - None.
@@ -503,6 +503,41 @@ def test_base_plugin_targets_listener_secure_and_unsecure() -> None:
     assert p_unsecure.targets(ctx_dot2) is False
     assert p_unsecure.targets(ctx_doh2) is False
     assert p_unsecure.targets(ctx_unknown2) is False
+
+
+def test_base_plugin_legacy_top_level_target_keys_no_longer_applied():
+    """Brief: Legacy top-level targeting keys are no longer read.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts legacy keys don't affect targeting while the nested
+        targets block remains the supported surface.
+    """
+    plugin = BasePlugin(
+        targets_ignore=["10.0.0.0/8"],
+        target_qtypes=["A"],
+        target_rcodes=["NXDOMAIN"],
+    )
+    plugin.setup()
+
+    assert plugin._ignore_networks == []
+    assert plugin._target_networks == []
+    assert plugin._target_qtypes == ["*"]
+    assert plugin._target_rcodes == ["*"]
+
+    nested = BasePlugin(
+        targets={
+            "ignore_ips": ["10.0.0.0/8"],
+            "qtypes": ["A"],
+            "rcodes": ["NXDOMAIN"],
+        }
+    )
+    nested.setup()
+    assert [str(net) for net in nested._ignore_networks] == ["10.0.0.0/8"]
+    assert nested._target_qtypes == ["A"]
+    assert nested._target_rcodes == ["NXDOMAIN"]
 
 
 def _make_raw_query(name: str, qtype: int) -> bytes:
@@ -608,14 +643,14 @@ def test_make_a_response_builds_aaaa_record_with_fixed_ttl():
 
 
 def test_base_plugin_targets_qtype_defaults_to_all():
-    """Brief: target_qtypes defaults to all qtypes via wildcard.
+    """Brief: targets.qtypes defaults to all qtypes via wildcard.
 
     Inputs:
       - None.
 
     Outputs:
       - None; asserts that targets_qtype returns True for arbitrary qtypes
-        when no explicit target_qtypes override is provided.
+        when no explicit targets.qtypes override is provided.
     """
     plugin = BasePlugin()
     plugin.setup()
@@ -626,7 +661,7 @@ def test_base_plugin_targets_qtype_defaults_to_all():
 
 
 def test_base_plugin_targets_qtype_respects_explicit_list():
-    """Brief: target_qtypes restricts plugin execution to configured qtypes.
+    """Brief: targets.qtypes restricts plugin execution to configured qtypes.
 
     Inputs:
       - None.
@@ -634,7 +669,7 @@ def test_base_plugin_targets_qtype_respects_explicit_list():
     Outputs:
       - None; asserts that only configured qtypes are targeted.
     """
-    plugin = BasePlugin(target_qtypes=["A", "AAAA"])
+    plugin = BasePlugin(targets={"qtypes": ["A", "AAAA"]})
     plugin.setup()
 
     assert plugin.targets_qtype(int(QTYPE.A)) is True

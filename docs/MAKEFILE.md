@@ -1,371 +1,251 @@
-# Makefile reference
+# Using the Foghorn Makefile
 
-This document explains the `Makefile` targets in the Foghorn repository and how to use the key variables.
+The `Makefile` at the repo root wraps Foghorn's common workflows: the local
+environment, running and testing, Docker images, TLS certificates, DNSSEC zone
+signing, DNS UPDATE keys, and Python packaging. This guide explains how to use
+each target, with example blocks; every example matches the targets in the
+current `Makefile`.
 
-The `Makefile` lives at the repo root and uses a few configurable variables:
+Two ground rules:
 
-- `VENV` – Path to the Python virtual environment directory (default: `./venv`).
-- `PREFIX` – Docker image repository/namespace prefix (default: current `$USER`).
-- `CONTAINER_NAME` – Docker image/container base name (default: `foghorn`).
-- `TAG` – Docker image tag (default: `latest`).
-- `KEYDIR` – Directory where SSL keys and certificates are stored (default: `./keys`).
+- Running `make` with no arguments prints the built-in `help` summary
+  (`.DEFAULT_GOAL := help`).
+- Almost every target accepts variables you can override per invocation:
+  `make TARGET VAR=value ...` (e.g. `make TAG=dev docker-build`). Use
+  `make var-print-FOO` to inspect a variable's current value.
 
-`make` defaults to the `help` target (`.DEFAULT_GOAL := help`), so running `make` with no arguments prints a summary.
+## Target index
 
----
+- **Local development:** `venv`, `env`, `env-dev`, `run`, `test`, `tests`, `clean`
+- **Schema and admin UI:** `schema`, `ui-bundle`, `ui-bundle-runtime`
+- **Type checking:** `type`, `mypy`
+- **Docker:** `docker`, `docker-build`, `docker-run`, `docker-run-not-host`,
+  `docker-logs`, `docker-clean`, `docker-ship`
+- **TLS / OpenSSL:** `ssl-key-dir`, `ssl-ca`, `ssl-ca-pem`, `ssl-cert`,
+  `ssl-cert-pem`, `ssl-client-cert`, `ssl-client-cert-pem`, `ssl-clean-keys`
+- **DNSSEC / DNS UPDATE:** `dnssec-sign-zone`, `gen-tsig-key`, `gen-psk-token`
+- **Packaging:** `package-build`, `package-publish`, `package-publish-dev`
+- **Inspection:** `help`, `vars-print-all`, `vars-print-all-all`, `var-print-%`
 
-## All targets (index)
-
-_Local/dev_
-- `env`
-- `env-dev`
-- `run`
-- `schema`
-- `ui-bundle`
-- `ui-bundle-runtime`
-
-_Testing_
-- `test`
-- `tests`
-
-_Variable inspection_
-- `vars-print-all-all`
-- `vars-print-all`
-- `var-print-%`
-- `vars-header-%`
-- `vars-make`
-- `vars-docker`
-- `vars-ssl`
-- `vars-python`
-
-_DNSSEC_
-- `dnssec-sign-zone`
-
-_SSL / OpenSSL keys_
-- `ssl-key-dir`
-- `ssl-ca`
-- `ssl-ca-pem`
-- `ssl-cert`
-- `ssl-cert-pem`
-- `ssl-clean-keys`
-
-_Git / GitHub helpers_
-- `github-push`
-- `create-pr`
-
-_Docker helpers_
-- `docker`
-- `docker-build`
-- `docker-clean`
-- `docker-run`
-- `docker-run-not-host`
-- `docker-logs`
-- `docker-ship`
-
-_Packaging_
-- `package-build`
-- `package-publish`
-- `package-publish-dev`
-
-_Misc_
-- `help`
-
----
-
-## Overview
-
-### Local development
-
-The main entry points for local development are:
-
-- Create a virtualenv and install the project (with dev extras):
-  ```sh
-  make env-dev
-  ```
-- Run Foghorn locally from the venv:
-  ```sh
-  make run
-  ```
-- Run the test suite with coverage:
-  ```sh
-  make test
-  # or
-  make tests
-  ```
-
-### Docker
-
-To build and run using Docker:
-
-- Build the image:
-  ```sh
-  make docker-build
-  ```
-- Run the container and follow logs (host networking):
-  ```sh
-  make docker
-  ```
-- Run the container with explicit port mappings instead of `--net=host`:
-  ```sh
-  make docker-run-not-host
-  ```
-
-For production-like deployments, you will typically use `docker-compose.yaml` (or your own orchestration) with the image produced by `docker-build`/`docker-ship`.
-
----
-
-## Variables
-
-### `VENV`
-
-The `VENV` variable controls where the Python virtual environment is created and used.
-
-- Default: `./venv`
-- Used in:
-  - `env`
-  - `env-dev`
-  - `run`
-  - `test` / `tests`
-
-You can override it per invocation:
+## Quickstart
 
 ```sh
-make VENV=.venv env-dev
+make env-dev    # create ./venv, install foghorn with dev deps (editable)
+make run        # start foghorn with config/config.yaml
+make test       # pytest with coverage (docker-marked tests excluded)
 ```
 
-> Note: Most project tooling and docs assume the default `venv` directory.
-
-### Docker: `PREFIX`, `CONTAINER_NAME`, `TAG`, ports, and data
-
-These variables control Docker image names and runtime behavior:
-
-- `PREFIX` (default: `${USER}`)
-  - Acts as the image repository/namespace.
-  - For example, if your username is `zack`, the image name becomes `zack/foghorn:latest`.
-- `CONTAINER_NAME` (default: `foghorn`)
-  - Base name of the image and the running container.
-  - The container is run with `--name foghorn` in `docker-run` / `docker-run-not-host`.
-- `TAG` (default: `latest`)
-  - The Docker image tag.
-- `CONTAINER_DATA` (default: `./.docker`)
-  - Directory mounted into the container to hold configuration and data.
-- `UDPPORT`, `TCPPORT`, `ADMINPORT` (defaults: `53`, `53`, `5380`)
-  - Control the host ports used by `docker-run-not-host`.
-
-The full image reference used by Docker targets is:
-
-```text
-${PREFIX}/${CONTAINER_NAME}:${TAG}
-```
-
-Examples:
-
-- Default:
-  - `PREFIX=$USER`, `CONTAINER_NAME=foghorn`, `TAG=latest`
-  - Image: `zack/foghorn:latest`
-- Custom tag and org:
-  - `make TAG=dev PREFIX=myorg docker-build`
-  - Image: `myorg/foghorn:dev`
-
-These values are used consistently in:
-
-- `docker-build` – builds the image `${PREFIX}/${CONTAINER_NAME}:${TAG}`
-- `docker-clean` – removes the same image
-- `docker-ship` – pushes `${PREFIX}/${CONTAINER_NAME}:${TAG}`
-
-### SSL variables
-
-The SSL-related targets use:
-
-- `KEYDIR` (default: `./keys`) – where CA/server keys and certs live.
-- `CNAME` – Common Name for the server certificate (defaults to `hostname`).
-- `SAN_EXTRA` – extra SAN names, space-separated; bare names become `DNS:` entries, prefix IPs with `IP:` (e.g. `SAN_EXTRA="alt.example.com IP:127.0.0.1"`).
-- `SAN` – computed `subjectAltName` value: `CNAME` plus `SAN_EXTRA` (inspect via `make var-print-SAN` or `make vars-print-all`).
-- `CA_KEY`, `CA_CERT`, `CA_PEM` – paths for the CA key/cert/PEM.
-- `SERVER`, `SERVER_PEM` – base path and PEM for the server certificate and key.
-
-You normally do not need to override these; the defaults are suitable for local development.
-
----
-
-## Targets
-
-Below is a list of all `Makefile` targets, grouped roughly by purpose.
-
-### Local running and environment
-
-- `run`
-  - Depends on: `$(VENV)/bin/foghorn`
-  - Activates the venv, ensures `var/` exists, then runs:
-    ```sh
-    foghorn --config config/config.yaml
-    ```
-- `env`
-  - Creates the virtual environment in `$(VENV)` if it does not already exist and installs the package once.
-- `env-dev`
-  - Depends on: `env`
-  - Installs the project in editable mode with dev dependencies (`.[dev]`) into `$(VENV)`.
-- `schema`
-  - Regenerates `assets/config-schema.json` from the Python schema generator.
-  - Implementation detail: runs `./scripts/generate_foghorn_schema.py -o assets/config-schema.json` and then appends a trailing newline.
-- `ui-bundle`
-  - Builds `dist/foghorn-admin-ui.cdn.js` as a single embedded JavaScript artifact for CDN deployment.
-  - Implementation detail: runs `python ./scripts/build_admin_ui_bundle.py`.
-- `ui-bundle-runtime`
-  - Builds `dist/foghorn-admin-ui.cdn.js` containing runtime JavaScript only (without embedded HTML/CSS).
-  - Implementation detail: runs `python ./scripts/build_admin_ui_bundle.py --runtime-only`.
-
-### DNSSEC
-
-- `dnssec-sign-zone`
-  - Depends on: `$(VENV)/bin/foghorn`
-  - Signs a zone file and writes a fully DNSSEC-signed output zonefile.
-  - Required environment variables:
-    - `ZONE` – Zone name (e.g. `example.com.`).
-    - `INPUT` – Path to the unsigned zone file.
-    - `OUTPUT` – Path to the signed zone file.
-  - Optional variables:
-    - `KEYS_DIR` – Directory for DNSSEC keys (default: `./keys`).
-    - `ALGO` – Signing algorithm (default: `ECDSAP256SHA256`).
-    - `VALIDITY_DAYS` – Signature validity period (default: `30`).
-
-Example usage:
+`make run` bootstraps itself: if `venv/bin/foghorn` is missing it runs
+`env-dev` first. Binding port 53 usually needs root or extra privileges;
+use a high port for local runs:
 
 ```sh
-make dnssec-sign-zone \
-  ZONE=example.com. \
-  INPUT=unsigned.zone \
-  OUTPUT=signed.zone \
-  KEYS_DIR=./keys \
-  ALGO=ECDSAP256SHA256 \
-  VALIDITY_DAYS=30
+make run LISTEN=127.0.0.1 LISTEN_PORT=5353
 ```
 
-### Variable inspection
+## Local development
 
-These targets help you inspect the `Makefile` variables:
+### `env` and `env-dev`
 
-- `vars-print-all-all`
-  - Prints all make variables (mostly for debugging/introspection).
-- `vars-print-all`
-  - Prints foghorn-related variables grouped by category (Make, Docker, SSL, Python).
-- `var-print-FOO` (pattern: `var-print-%`)
-  - Prints flavor and value of a single variable, e.g. `make var-print-VENV`.
-
-There are also internal helper targets used by those commands:
-
-- `vars-header-%` – prints a header for a group of variables.
-- `vars-make` – prints Make-related variables.
-- `vars-docker` – prints Docker-related variables.
-- `vars-ssl` – prints SSL-related variables.
-- `vars-python` – prints Python-related variables.
-
-### Testing
-
-- `test`
-  - Depends on: `$(VENV)/bin/foghorn`, `env-dev`
-  - Activates the venv and runs:
-    ```sh
-    pytest --cov=src --cov-report=json --ff tests
-    ```
-  - Updates the coverage badge in `README.md` using the JSON coverage report and prints a short coverage summary.
-- `tests`
-  - Alias for `test`.
-
-### Cleaning
-
-- `clean`
-  - Removes:
-    - `$(VENV)`
-    - `var/`
-    - `build/`
-    - `docker-build/`
-    - `coverage.json`
-    - `schema.json`
-    - `dist/`
-  - Also removes Python bytecode and common temporary/editor files:
-    - `__pycache__/` directories
-    - `*.pyc`, `*.tmp`, backup (`*~`, `#*`), and swap (`*.swp`) files.
-
-### SSL / OpenSSL keys
-
-These targets help you create a simple CA and server certificate for local use.
-
-- `ssl-key-dir`
-  - Ensures `KEYDIR` exists.
-- `ssl-ca`
-  - Depends on: `ssl-key-dir`, `$(CA_CERT)`
-  - Creates the CA key and certificate if missing.
-- `ssl-ca-pem`
-  - Depends on: `ssl-ca`, `$(CA_PEM)`
-  - Produces a PEM-encoded CA certificate (trust anchor).
-- `ssl-cert`
-  - Depends on: `ssl-key-dir`, `${SERVER}.crt`
-  - Creates a key and certificate for the server (CN=`${CNAME}`, plus SAN=`${SAN}` built from `CNAME` + `SAN_EXTRA` — DNS names and `IP:` addresses).
-- `ssl-cert-pem`
-  - Depends on: `ssl-cert`, `$(SERVER_PEM)`, `$(SERVER_CERT_PEM)`, `$(SERVER_KEY_PEM)`
-  - Produces a combined server PEM containing both certificate and key, plus separate `${SERVER}.cert.pem` / `${SERVER}.key.pem` files for `cert_file` / `key_file` consumers.
-- `ssl-clean-keys`
-  - Deletes generated keys, CSRs, certs, serial files, and PEM files from `KEYDIR`.
-
-### Git / GitHub helpers
-
-- `github-push`
-  - Depends on: `clean`, `tests`
-  - Ensures the repository is clean (no uncommitted or untracked changes) and then pushes the current branch to `origin`.
-- `create-pr`
-  - Uses the GitHub API to open a PR for the current branch.
-  - Expects a `GITHUB_TOKEN` environment variable (Base64-encoded in this implementation).
-  - PR title/body are built from the branch name and recent commits.
-
-> These helpers are opinionated and may need adjustment for your own workflow.
-
-### Docker helpers
-
-- `docker`
-  - Depends on: `clean`, `docker-build`, `docker-run`, `docker-logs`
-  - Convenience wrapper that cleans, builds the image, runs the container, and then tails logs.
-- `docker-build`
-  - Syncs a subset of the repo into `docker-build/` (excluding `__pycache__`) and builds the image `${PREFIX}/${CONTAINER_NAME}:${TAG}` from that directory.
-- `docker-clean`
-  - Removes the image `${PREFIX}/${CONTAINER_NAME}:${TAG}` if it exists and deletes the `docker-build/` directory.
-- `docker-run`
-  - Depends on: `docker-build`
-  - Runs the container with `--net=host`, mounting `${CONTAINER_DATA}` as `/foghorn/config/`, labeling it for discovery, mounting `/etc/hosts`, and using `--restart unless-stopped`.
-- `docker-run-not-host`
-  - Depends on: `docker-build`
-  - Runs the container without `--net=host`, instead mapping:
-    - `${UDPPORT}:5335/udp`
-    - `${TCPPORT}:5335/tcp`
-    - `${ADMINPORT}:5380/tcp`
-- `docker-logs`
-  - Follows the logs of the `foghorn` container.
-- `docker-ship`
-  - Depends on: `clean`, `docker-build`
-  - Pushes the image `${PREFIX}/${CONTAINER_NAME}:${TAG}` to the configured registry/namespace.
-
-### Packaging
-
-- `package-build`
-  - Depends on: `env-dev`
-  - Builds the Python package into `dist/` using `python -m build`.
-- `package-publish`
-  - Depends on: `package-build`
-  - Uploads the built distributions to PyPI using `twine upload`.
-- `package-publish-dev`
-  - Depends on: `package-build`
-  - Uploads the built distributions to TestPyPI using `twine upload --repository testpypi`.
-
----
-
-## `help`
-
-The default `help` target prints a categorized summary of the most important targets and what they do. Running either of the following will show the same output:
+`venv` creates the virtualenv at `$(VENV)` (default `./venv`) if it does not
+exist. `env` installs the package on top of that; `env-dev` installs the
+project in editable mode with the dev extras — use it for development so
+`pytest`, `ruff`, `black`, and `mypy` are available in the venv.
 
 ```sh
-make
-# or
-make help
+make env-dev
+make VENV=.venv env-dev    # the venv location is configurable
 ```
 
-The `help` text is the authoritative, up-to-date short reference. This document provides the longer description of each target and the variables they use.
+### `run`
+
+Runs `foghorn --config config/config.yaml` from the venv, creating `var/` if
+needed. `LISTEN` and `LISTEN_PORT` (defaults `0.0.0.0` and `53`) are passed
+through as environment variables:
+
+```sh
+make run LISTEN=127.0.0.1 LISTEN_PORT=5353
+```
+
+### `test` and `tests`
+
+`tests` is an alias for `test`. The target runs
+`pytest --cov=src --cov-report=json --ff tests` (the `pyproject.toml` addopts
+exclude `-m docker` tests and stop at the first failure), then reads
+`coverage.json` with `jq` and rewrites the coverage badge in `README.md` — note
+that this modifies a tracked file — and prints the total coverage.
+
+```sh
+make test
+./venv/bin/pytest -m docker -v                          # docker-marked tests run separately
+./venv/bin/pytest --cov=src --cov-report=term-missing   # full coverage detail
+```
+
+### `clean`
+
+Removes `venv/`, `var/`, `build/`, `docker-build/`, `coverage.json`,
+`schema.json`, and `dist/`, plus `__pycache__` directories and `*.pyc`,
+`*.tmp`, `*~`, `#*`, `*.swp` files. Config and key material (`*.yaml`, `*.pem`,
+`*.key`, `*.cert`, `*.srl`) is never deleted.
+
+## Schema and admin UI bundles
+
+```sh
+make schema               # regenerate assets/config-schema.json
+make ui-bundle            # single-file admin UI bundle -> dist/foghorn-admin-ui.cdn.js
+make ui-bundle-runtime    # runtime-only bundle (no embedded HTML/CSS)
+```
+
+- `schema` regenerates the file through the venv Python
+  (`$(VENV)/bin/python scripts/generate_foghorn_schema.py`).
+- The bundle targets use the venv Python as well and create the virtualenv
+  first if it is missing.
+
+## Type checking
+
+`make type` (alias: `make mypy`) runs mypy over the project. It is advisory
+only — the baseline is still noisy, so results never block anything.
+
+## Docker
+
+Overridable variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PREFIX` | `$USER` | image namespace |
+| `IMAGE_NAME` | `foghorn` | image name; the full reference is `${PREFIX}/${IMAGE_NAME}:${TAG}` |
+| `TAG` | `latest` | image tag |
+| `CONTAINER_NAME` | `foghorn` | container name |
+| `CONTAINER_DATA` | `./.docker` | host directory mounted at `/foghorn/config/` |
+| `LISTEN`, `LISTEN_PORT` | `0.0.0.0`, `53` | bind address passed into the container |
+| `ADMINPORT` | `5380` | host admin port (port-mapped runs) |
+| `UDPPORT`, `TCPPORT` | `$LISTEN_PORT` | host DNS ports (port-mapped runs) |
+| `FH_PRIORITY` | `100` | `com.foghorn.priority` label used by `docker_hosts.py` |
+
+```sh
+make docker-build     # sync a repo subset into docker-build/, build the image
+make docker           # docker-build + docker-run + docker-logs (host networking)
+make docker-run       # build, then run the container with --net=host
+make docker-logs      # follow the foghorn container's logs
+make docker-clean     # remove the image and docker-build/
+make docker-ship      # clean, build, push — note: clean removes your local venv
+```
+
+`docker-run` mounts `${CONTAINER_DATA}` at `/foghorn/config/`, mounts
+`/etc/hosts` read-only, sets the priority label, and restarts with
+`unless-stopped`.
+
+On hosts where `--net=host` is not available, map the ports explicitly. The
+image listens on 5335 for DNS and 5380 for the admin API:
+
+```sh
+make docker-run-not-host UDPPORT=5353 TCPPORT=5353 ADMINPORT=5380
+# host 5353/udp -> container 5335/udp, host 5353/tcp -> container 5335/tcp,
+# host 5380/tcp -> container 5380/tcp
+```
+
+> Note: this target maps the DNS and admin ports only. DoT (1853) and DoH
+> (8153) are exposed by the image but not mapped here — add `-p` mappings
+> manually if you need them.
+
+Build under a different namespace or tag:
+
+```sh
+make docker-build PREFIX=myorg TAG=dev    # builds myorg/foghorn:dev
+```
+
+## TLS certificates (OpenSSL)
+
+Everything is generated under `KEYDIR` (default `./keys`). Relevant variables:
+
+- `CNAME` — common name for the certificate (default: output of `hostname`).
+- `SAN_EXTRA` — extra subjectAltName entries, space-separated. Bare names
+  become `DNS:` entries; prefix IPs with `IP:`.
+- `KEY_PREFIX` — prefix for generated server/client key names (default
+  `foghorn`); server keys are `$(KEY_PREFIX)_<cname>`.
+
+```sh
+make ssl-ca               # CA key (4096-bit RSA) + self-signed CA cert (10 years)
+make ssl-ca-pem           # + PEM trust anchor (keys/foghorn_ca.pem)
+make ssl-cert             # server key (2048-bit RSA) + CSR signed by the CA (365 days)
+make ssl-cert-pem         # combined cert+key PEM, plus separate cert/key PEMs
+make ssl-client-cert      # client cert with EKU=clientAuth, KU=digitalSignature
+make ssl-client-cert-pem  # client PEMs (combined + separate)
+make ssl-clean-keys       # remove generated keys/certs from KEYDIR
+```
+
+With the defaults, `make ssl-cert` produces `keys/foghorn_<cname>.key`, `.csr`,
+and `.crt`; `make ssl-cert-pem` additionally produces `foghorn_<cname>.pem`
+(cert + key), `foghorn_<cname>.cert.pem`, and `foghorn_<cname>.key.pem`. The
+client targets mirror this with a `_client` suffix. Existing files are skipped
+rather than regenerated — run `make ssl-clean-keys` first if you want a fresh
+set.
+
+Custom names and SANs:
+
+```sh
+make ssl-cert CNAME=dns.example.com
+make ssl-cert-pem CNAME=dns.example.com SAN_EXTRA="dns2.example.com IP:10.0.0.5"
+```
+
+The separate `.cert.pem` / `.key.pem` pairs are for consumers that configure
+`cert_file` and `key_file` separately (e.g. Foghorn's
+`server.http.cert_file` / `server.http.key_file`); the combined `.pem` is for
+single-file consumers.
+
+## DNSSEC zone signing
+
+`dnssec-sign-zone` generates DNSSEC keys (KSK + ZSK) and writes a signed zone
+containing DNSKEY and RRSIG records. `ZONE`, `INPUT`, and `OUTPUT` are
+required — the target prints usage and exits if any is missing:
+
+```sh
+make dnssec-sign-zone ZONE=example.com. INPUT=unsigned.zone OUTPUT=signed.zone
+
+# with options:
+make dnssec-sign-zone ZONE=example.com. INPUT=unsigned.zone OUTPUT=signed.zone \
+  KEYS_DIR=./keys ALGO=ECDSAP256SHA256 VALIDITY_DAYS=30
+```
+
+`ALGO` defaults to `ECDSAP256SHA256` and `VALIDITY_DAYS` to `30`. `KEYS_DIR`
+points at the directory holding the signing keys.
+
+## DNS UPDATE keys
+
+`gen-tsig-key` generates a TSIG key for DNS UPDATE authentication and prints
+the key plus a config snippet:
+
+```sh
+make gen-tsig-key                                  # dynamic-key.example.com, hmac-sha256
+make gen-tsig-key NAME=upd.example.com ALGO=hmac-sha512
+```
+
+`ALGO` must be one of `hmac-sha256`, `hmac-sha384`, or `hmac-sha512` (default
+`hmac-sha256`).
+
+`gen-psk-token` is a deliberate hard error: PSK auth was removed and DNS UPDATE
+is TSIG-only. The target exits with guidance pointing at `gen-tsig-key`.
+
+## Packaging
+
+```sh
+make package-build        # python -m build -> dist/ (sdist + wheel)
+make package-publish      # twine upload dist/* to PyPI
+make package-publish-dev  # twine upload --repository testpypi dist/*
+```
+
+The publish targets need `twine` and working credentials (e.g. `~/.pypirc` or
+environment variables).
+
+## Variable inspection
+
+```sh
+make                     # same as `make help` — categorized summary of targets
+make vars-print-all      # grouped Make / Docker / SSL / Python variables
+make var-print-VENV      # print one variable: "VENV           = ./venv"
+make var-print-IMAGE_NAME
+make vars-print-all-all  # every make variable (debug/introspection only)
+```
+
+`make help` is the authoritative short reference; this guide adds examples and
+workflow notes for every target.

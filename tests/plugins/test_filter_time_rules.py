@@ -638,14 +638,14 @@ def test_drop_action():
 
 def test_base_plugin_targets_still_apply():
     """
-    Brief: Verify BasePlugin IP targeting bypasses the time rules.
+    Brief: Verify BasePlugin IP targeting marks the outside client as not targeted.
 
     Inputs:
       - config: targets 10.0.0.0/8 with an always-active rule
       - clients: one inside and one outside the target CIDR
 
     Outputs:
-      - None: Asserts deny for the targeted client, pass for the other
+      - None: Asserts deny for the targeted client and targets() False outside
     """
     plugin = _make_plugin(
         datetime(2026, 11, 1, 12, 0, tzinfo=UTC),
@@ -662,11 +662,9 @@ def test_base_plugin_targets_still_apply():
         "example.com.", QTYPE.A, _question("example.com."), _ctx("10.0.0.5")
     )
     assert decision is not None and decision.action == "deny"
-    assert _is_pass(
-        plugin.pre_resolve(
-            "example.com.", QTYPE.A, _question("example.com."), _ctx("192.0.2.7")
-        )
-    )
+    # Targeting is enforced at dispatch; the outside client is not targeted.
+    assert plugin.targets(_ctx("192.0.2.7")) is False
+    assert plugin.targets(_ctx("10.0.0.5")) is True
 
 
 def test_timezone_conversion_uses_configured_zone():

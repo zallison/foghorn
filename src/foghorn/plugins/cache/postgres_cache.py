@@ -2,7 +2,8 @@
 
 Inputs:
   - Configuration mapping passed via the cache plugin loader with fields:
-    host, port, user, password, database, namespace, connect_kwargs, min_cache_ttl.
+    host, port, user, password, database, namespace, connect_kwargs, tls,
+    min_cache_ttl.
 
 Outputs:
   - CachePlugin instance that delegates to PostgresTTLCache backend.
@@ -38,6 +39,10 @@ class PostgresCache(CachePlugin):
           - database (str): Database name (default "foghorn_cache").
           - namespace (str): Table prefix (default "cache").
           - connect_kwargs (dict|None): Additional connection kwargs.
+          - tls (dict|None): Nested TLS block (ca_file, cert_file, key_file,
+            verify, verify_identity, allow_insecure; see
+            foghorn.plugins.postgres_tls). Explicit tls fields take
+            precedence over connect_kwargs.
           - min_cache_ttl (int): Optional cache TTL floor.
 
     Outputs:
@@ -74,6 +79,16 @@ class PostgresCache(CachePlugin):
         if not isinstance(connect_kwargs, dict):
             connect_kwargs = None
 
+        # Non-mapping tls values raise here with a clear location; mappings
+        # are passed through verbatim and validated by PostgresTTLCache, which
+        # raises clear errors naming the offending tls field.
+        tls = config.get("tls")
+        if tls is not None and not isinstance(tls, dict):
+            raise ValueError(
+                "server.cache.config.tls must be a mapping with keys ca_file, "
+                "cert_file, key_file, verify"
+            )
+
         try:
             self._cache = PostgresTTLCache(
                 namespace=str(namespace),
@@ -83,6 +98,7 @@ class PostgresCache(CachePlugin):
                 password=str(password) if isinstance(password, str) else None,
                 database=str(database),
                 connect_kwargs=connect_kwargs,
+                tls=tls,
             )
         except RuntimeError as exc:
             raise RuntimeError(

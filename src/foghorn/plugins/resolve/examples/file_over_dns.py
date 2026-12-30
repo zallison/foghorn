@@ -277,9 +277,6 @@ class FileOverDns(BasePlugin):
             plugin serves the query, or None to fall back to normal handling.
         """
 
-        if not self.targets(ctx):
-            return None
-
         # Only TXT queries are supported.
         try:
             if int(qtype) != int(QTYPE.TXT):

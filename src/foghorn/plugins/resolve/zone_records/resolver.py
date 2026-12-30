@@ -520,7 +520,7 @@ def pre_resolve(
     type_name = QTYPE.get(qtype_int, str(qtype_int))
 
     # Attach qname to the context so BasePlugin can enforce domain-level
-    # targeting (targets_domains/targets_domains_mode) via self.targets.
+    # targeting (targets.domains/targets.domains_mode) via self.targets.
     try:
         if ctx is not None:
             setattr(ctx, "qname", qname)

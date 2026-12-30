@@ -186,6 +186,7 @@ def test_postgres_cache_roundtrip_with_real_db(postgres_container: str) -> None:
             password="test",
             database="foghorn_cache",
             namespace="test_cache",
+            tls={"allow_insecure": True},
         )
 
         # Test set and get
@@ -223,6 +224,7 @@ def test_postgres_cache_expiry_with_real_db(postgres_container: str) -> None:
             password="test",
             database="foghorn_cache",
             namespace="test_cache_ttl",
+            tls={"allow_insecure": True},
         )
 
         # Test set with short TTL
@@ -266,6 +268,7 @@ def test_postgres_cache_multiple_entries_with_real_db(
             password="test",
             database="foghorn_cache",
             namespace="test_cache_multi",
+            tls={"allow_insecure": True},
         )
 
         # Test multiple entries

@@ -1818,13 +1818,31 @@ def test_asyncio_server_happy_path_runs_and_closes_loop(monkeypatch):
 
     holder: dict[str, Any] = {}
 
+    class DummyTask:
+        """Task stub that is already done; the listener coroutine is never awaited."""
+
+        def done(self) -> bool:
+            return True
+
+        def cancel(self) -> None:
+            return None
+
     class DummyLoop:
         def __init__(self) -> None:
             self.run_called = False
             self.closed = False
 
+        def create_task(self, coro) -> DummyTask:
+            # Close the unawaited coroutine so it does not warn; the stub test
+            # only exercises start/close lifecycle, not the served traffic.
+            coro.close()
+            return DummyTask()
+
         def run_until_complete(self, coro) -> None:
             self.run_called = True
+
+        def call_soon_threadsafe(self, fn, *args) -> None:
+            fn(*args)
 
         def close(self) -> None:
             self.closed = True
@@ -1859,6 +1877,9 @@ def test_asyncio_server_happy_path_runs_and_closes_loop(monkeypatch):
 
         def is_alive(self) -> bool:
             return False
+
+        def join(self, timeout: float | None = None) -> None:
+            return None
 
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(

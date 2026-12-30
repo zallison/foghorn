@@ -22,7 +22,8 @@
  * blocks drafts that hold '***' placeholders, which the server does not restore
  * on save. After a save the page returns to view mode showing the refreshed
  * redacted config — the typed draft is never kept on screen.
- * Above the tabs, a compact server metadata strip shows what the server
+ * Above the tabs, a titled "Server details" panel (collapsible like the
+ * plugin detail pages, collapsed by default) shows what the server
  * publishes: version (GET /api/v1/about via FH.meta, app.js) plus the meta
  * block on GET /api/v1/config.json — hostname, arch, os, python, pid, pid
  * file, container id, and the config file's sha256 and byte size. Fields
@@ -261,16 +262,47 @@
     return typeof t === "string" && t.trim() ? t.trim() : "plugin";
   }
 
+  /* Plugin detail pages route on the instance name (config "name", falling
+   * back to the operator-assigned "id", then the type); plugins.js matches it
+   * against the registry descriptor name. */
+  function pluginLink(entry) {
+    const e = entry && typeof entry === "object" ? entry : {};
+    const name =
+      (typeof e.name === "string" && e.name.trim()) ||
+      (typeof e.id === "string" && e.id.trim()) ||
+      (typeof e.type === "string" && e.type.trim()) ||
+      "";
+    return name ? "plugin.html?p=" + encodeURIComponent(name) : "";
+  }
+
+  function pluginInfo(entry, hook, priority) {
+    const type = entry && typeof entry.type === "string" ? entry.type.trim() : "";
+    return { link: pluginLink(entry), type: type, hook: hook, priority: priority };
+  }
+
   function endpointLabel(ep) {
     if (!ep || typeof ep !== "object") return { label: "upstream", note: "" };
     const id = typeof ep.id === "string" && ep.id.trim() ? ep.id.trim() : "";
     let transport = typeof ep.transport === "string" ? ep.transport : "";
     let host = typeof ep.host === "string" ? ep.host : "";
     // Some entries fold the scheme into host ("udp://8.8.8.8").
-    const m = host.match(/^([a-z]+):\/\/(.+)$/i);
-    if (m) {
-      if (!transport) transport = m[1].toLowerCase();
-      host = m[2];
+    const folded = host.match(/^([a-z][a-z0-9+.-]*):\/\/(.+)$/i);
+    if (folded) {
+      if (!transport) transport = folded[1].toLowerCase();
+      host = folded[2];
+    }
+    // URL-form endpoints (DoH upstreams, udp/tcp/dot URLs): the scheme doubles
+    // as the transport when none is set, and the host[:port]/path is shown
+    // without the scheme — "https://" is left off for brevity on the chart.
+    const url = typeof ep.url === "string" ? ep.url.trim() : "";
+    if (url && !host) {
+      const m = url.match(/^([a-z][a-z0-9+.-]*):\/\/([^/?#]+)(\/.*)?$/i);
+      if (m) {
+        if (!transport) transport = m[1].toLowerCase();
+        host = m[2] + (m[3] || "");
+      } else {
+        host = url;
+      }
     }
     const port = ep.port != null ? String(ep.port) : "";
     const note = [transport, host + (port ? ":" + port : "")].filter(Boolean).join(" · ");
@@ -307,13 +339,22 @@
       const type = typeof p.type === "string" ? p.type : "";
       const note = type ? type : "";
       if (prios && prios.pre_resolve != null) {
-        pre.push({ label: label, note: note + " · pre " + prios.pre_resolve, sort: prios.pre_resolve });
+        pre.push({
+          label: label, note: note + " · pre " + prios.pre_resolve, sort: prios.pre_resolve,
+          plugin: pluginInfo(p, "pre_resolve", prios.pre_resolve),
+        });
       }
       if (prios && prios.post_resolve != null) {
-        post.push({ label: label, note: note + " · post " + prios.post_resolve, sort: prios.post_resolve });
+        post.push({
+          label: label, note: note + " · post " + prios.post_resolve, sort: prios.post_resolve,
+          plugin: pluginInfo(p, "post_resolve", prios.post_resolve),
+        });
       }
       if (!prios || (prios.pre_resolve == null && prios.post_resolve == null)) {
-        setupOnly.push({ label: label, note: note || (prios && prios.setup != null ? "setup " + prios.setup : "") });
+        setupOnly.push({
+          label: label, note: note || (prios && prios.setup != null ? "setup " + prios.setup : ""),
+          plugin: pluginInfo(p, "setup", prios && prios.setup != null ? prios.setup : null),
+        });
       }
     });
     pre.sort(function (a, b) { return a.sort - b.sort; });
@@ -354,10 +395,25 @@
   }
 
   // ---------- inline SVG (colours come from CSS classes / tokens) ----------
+  // Each box is a <g> so the rect and its text labels form one hover/focus
+  // target. Plugin boxes carry their detail-page link and basic info as data
+  // attributes, so the hover popup and click-through read them straight off
+  // the DOM — no JS-side map that could go stale across re-renders.
   function nodeRect(x, y, w, h, label, note, opts) {
     opts = opts || {};
+    let gOpen = "<g";
+    if (opts.link) {
+      const info = opts.info || {};
+      gOpen +=
+        ' data-plugin-link="' + esc(opts.link) + '"' +
+        (info.type ? ' data-plugin-type="' + esc(info.type) + '"' : "") +
+        (info.hook ? ' data-plugin-hook="' + esc(info.hook) + '"' : "") +
+        (info.priority != null ? ' data-plugin-priority="' + esc(String(info.priority)) + '"' : "") +
+        ' tabindex="0" role="link" aria-label="' + esc(label) + " — open plugin page" + '"';
+    }
     let s =
-      '<rect class="graph-node' + (opts.accent ? " graph-node--accent" : "") + '"' +
+      gOpen + ">" +
+      '<rect class="graph-node' + (opts.accent ? " graph-node--accent" : "") + (opts.link ? " graph-node--link" : "") + '"' +
       ' x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="8"/>';
     const ly = note ? y + 15 : y + h / 2 + 4;
     s += '<text class="graph-label" x="' + (x + 10) + '" y="' + ly + '">' + esc(label) + "</text>";
@@ -370,7 +426,14 @@
         '<circle cx="' + (x + w - 13) + '" cy="' + (y + h / 2) + '" r="3.5" fill="' + opts.dot + '">' +
         "<title>" + esc(opts.dotTitle || "") + "</title></circle>";
     }
-    return s;
+    return s + "</g>";
+  }
+
+  /* Plugin boxes get their link/tooltip opts from the node's plugin info;
+   * non-plugin nodes (listeners, resolver, upstreams) keep the empty opts. */
+  function pluginNodeOpts(n) {
+    const info = n && n.plugin && typeof n.plugin === "object" ? n.plugin : {};
+    return info.link ? { link: info.link, info: info } : {};
   }
 
   function graphSvg(g) {
@@ -410,7 +473,7 @@
         const col = k % setupPerRow;
         s += nodeRect(
           16 + col * (SETUP_W + GAP), setupNodeTop + row * (NH + GAP),
-          SETUP_W, NH, n.label, n.note, {}
+          SETUP_W, NH, n.label, n.note, pluginNodeOpts(n)
         );
       });
       s +=
@@ -441,7 +504,7 @@
       s += nodeRect(COLS[0].x, cY[0] + k * (NH + GAP), COLS[0].w, NH, n.label, n.note, {});
     });
     g.preResolve.forEach(function (n, k) {
-      s += nodeRect(COLS[1].x, cY[1] + k * (NH + GAP), COLS[1].w, NH, n.label, n.note, {});
+      s += nodeRect(COLS[1].x, cY[1] + k * (NH + GAP), COLS[1].w, NH, n.label, n.note, pluginNodeOpts(n));
     });
     const rY = cY[2];
     s += nodeRect(COLS[2].x, rY, COLS[2].w, NH, g.resolver.label, g.resolver.note, { accent: true });
@@ -453,7 +516,7 @@
       );
     });
     g.postResolve.forEach(function (n, k) {
-      s += nodeRect(COLS[4].x, cY[4] + k * (NH + GAP), COLS[4].w, NH, n.label, n.note, {});
+      s += nodeRect(COLS[4].x, cY[4] + k * (NH + GAP), COLS[4].w, NH, n.label, n.note, pluginNodeOpts(n));
     });
 
     const tgtPre = midY(1);
@@ -479,6 +542,104 @@
     s += "</svg>";
     return s;
   }
+
+  // ---------- plugin-box hover popup + click-through ----------
+  // The popup is the shared chart tooltip (FH.tip in app.js): one fixed
+  // element, token-backed styling, edge flipping handled there. Basic info —
+  // type, hook, hook priority — comes off the box's data attributes; the CTA
+  // row announces the click-through to the plugin's detail page. The tip is
+  // anchored above the hovered box (not the pointer) so it stays put while
+  // the box is wide; focus shows the same tip for keyboard users.
+
+  const HOOK_LABELS = { pre_resolve: "pre-resolve", post_resolve: "post-resolve", setup: "setup" };
+  let tipWindowWired = false;
+
+  function graphTipHtml(box) {
+    const type = box.getAttribute("data-plugin-type") || "";
+    const hook = box.getAttribute("data-plugin-hook") || "";
+    const prio = box.getAttribute("data-plugin-priority");
+    const labelEl = box.querySelector(".graph-label");
+    let s = '<div class="chart-tip__title">' + esc(labelEl ? labelEl.textContent : "") + "</div>";
+    if (type) {
+      s +=
+        '<div class="chart-tip__row"><span class="chart-tip__muted">type</span> ' + esc(type) + "</div>";
+    }
+    if (hook) {
+      const hookText = HOOK_LABELS[hook] || hook;
+      s +=
+        '<div class="chart-tip__row"><span class="chart-tip__muted">' + esc(hookText) + "</span> " +
+        (prio != null && prio !== "" ? "priority " + esc(prio) : "enabled") + "</div>";
+    }
+    if (box.getAttribute("data-plugin-link")) {
+      s += '<div class="chart-tip__cta">Open plugin page →</div>';
+    }
+    return s;
+  }
+
+  function showGraphTip(box) {
+    const r = box.getBoundingClientRect();
+    // FH.tip places left = x + 14, top = y - h - 10; pass the box's top edge
+    // and a centre-adjusted x so the tip sits just above the box. No floor:
+    // the graph panel head holds no controls the tip could collide with, and
+    // a box near the viewport top flips below via the built-in <8px rule.
+    FH.tip.show(graphTipHtml(box), r.left + r.width / 2 - 14, r.top);
+  }
+
+  function hideGraphTip() {
+    FH.tip.hide();
+  }
+
+  function graphBox(ev) {
+    const t = ev.target;
+    return t && t.closest ? t.closest("g[data-plugin-link]") : null;
+  }
+
+  // Delegation lives on the SVG (recreated per render, so no listener pile-up);
+  // the window-level scroll/resize hide is attached once for the page's life.
+  function wireGraphTips() {
+    hideGraphTip(); // a tip left over from the previous view would drift
+    const svg = content.querySelector(".config-graph svg");
+    if (svg && !svg.getAttribute("data-tip-wired")) {
+      svg.setAttribute("data-tip-wired", "1");
+      svg.addEventListener("mouseover", function (ev) {
+        const box = graphBox(ev);
+        if (box) showGraphTip(box);
+      });
+      svg.addEventListener("mouseout", function (ev) {
+        const box = graphBox(ev);
+        if (!box) return;
+        const to = ev.relatedTarget;
+        if (to && box.contains(to)) return; // moved onto the box's own labels
+        hideGraphTip();
+      });
+      svg.addEventListener("click", function (ev) {
+        const box = graphBox(ev);
+        if (box) window.location.href = box.getAttribute("data-plugin-link");
+      });
+      svg.addEventListener("keydown", function (ev) {
+        const box = graphBox(ev);
+        if (!box) return;
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          window.location.href = box.getAttribute("data-plugin-link");
+        }
+      });
+      svg.addEventListener("focusin", function (ev) {
+        const box = graphBox(ev);
+        if (box) showGraphTip(box);
+      });
+      svg.addEventListener("focusout", function (ev) {
+        const box = graphBox(ev);
+        if (box) hideGraphTip();
+      });
+    }
+    if (!tipWindowWired) {
+      tipWindowWired = true;
+      window.addEventListener("scroll", hideGraphTip, true);
+      window.addEventListener("resize", hideGraphTip);
+    }
+  }
+
   // ---------- loading ----------
   function errorText(e) {
     if (!e) return "";
@@ -815,8 +976,8 @@
    * omitted rather than rendered empty — never invented. The config hash and
    * container id emphasize a prefix with the .hash-mark accent band (hash:
    * first 6 chars, container id: first 16) so the machine token reads at a
-   * glance on the dark strip; the config size is a raw byte count, not
-   * reformatted. */
+   * glance; the un-highlighted tail is dimmed with .hash-tail. The config
+   * size is a raw byte count, not reformatted. */
   function metaStripHtml() {
     const meta = FH.meta || {};
     const sm = serverMeta || {};
@@ -829,7 +990,8 @@
     const hash = sm.config_sha256 == null ? "" : String(sm.config_sha256).trim();
     if (hash) {
       rows.push(
-        "<dt>Config hash</dt><dd><span class=\"hash-mark\">" + esc(hash.slice(0, 6)) + "</span>" + esc(hash.slice(6)) + "</dd>"
+        "<dt>Config hash</dt><dd><span class=\"hash-mark\">" + esc(hash.slice(0, 6)) + "</span>" +
+        "<span class=\"hash-tail\">" + esc(hash.slice(6)) + "</span></dd>"
       );
     }
     if (sm.config_size_bytes != null) {
@@ -847,12 +1009,73 @@
     const cid = sm.container_id == null ? "" : String(sm.container_id).trim();
     if (cid) {
       rows.push(
-        "<dt>Container id</dt><dd><span class=\"hash-mark\">" + esc(cid.slice(0, 16)) + "</span>" + esc(cid.slice(16)) + "</dd>"
+        "<dt>Container id</dt><dd><span class=\"hash-mark\">" + esc(cid.slice(0, 16)) + "</span>" +
+        "<span class=\"hash-tail\">" + esc(cid.slice(16)) + "</span></dd>"
       );
     }
     if (!rows.length) return "";
-    return '<dl class="kv mt-3">' + rows.join("") + "</dl>";
+    return '<dl class="kv kv--details">' + rows.join("") + "</dl>";
   }
+
+  // ---------- collapsible server-details panel ----------
+  /* Same affordance as the plugin detail pages (plugins.js): the head is a
+   * button (chevron, role=button, tabindex, aria-expanded) that toggles the
+   * body's data-collapsed. Settings-shaped kv detail starts collapsed so the
+   * page leads with the pipeline graph. The head also carries the short
+   * config hash (first 6 chars, .hash-mark band) so the running config
+   * stays identifiable while the panel is collapsed. */
+  const PANEL_CHEVRON =
+    '<span class="panel__chevron" aria-hidden="true">' +
+    '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>' +
+    "</span>";
+
+  function serverDetailsPanelHtml() {
+    const rows = metaStripHtml();
+    if (!rows) return "";
+    const sm = serverMeta || {};
+    const hash = sm.config_sha256 == null ? "" : String(sm.config_sha256).trim();
+    const hashChip = hash
+      ? '<span class="panel__sub">config <span class="hash-mark mono">' + esc(hash.slice(0, 6)) + "</span></span>"
+      : "";
+    return (
+      '<section class="panel" data-collapsible data-collapsed>' +
+      '<div class="panel__head" role="button" tabindex="0" aria-expanded="false" aria-controls="fh-cfg-meta-body">' +
+      '<span class="panel__title">Server details</span>' + hashChip + PANEL_CHEVRON + "</div>" +
+      '<div class="panel__body" id="fh-cfg-meta-body">' + rows + "</div>" +
+      "</section>"
+    );
+  }
+
+  function toggleCollapsiblePanel(panel) {
+    const head = panel.querySelector(":scope > .panel__head");
+    const collapsed = panel.hasAttribute("data-collapsed");
+    if (collapsed) panel.removeAttribute("data-collapsed");
+    else panel.setAttribute("data-collapsed", "");
+    if (head) head.setAttribute("aria-expanded", collapsed ? "true" : "false");
+  }
+
+  content.addEventListener("click", function (ev) {
+    const target = ev.target;
+    if (!target || !target.closest) return;
+    if (target.closest("button, a, input, select, textarea, label")) return;
+    const head = target.closest(".panel__head");
+    if (!head) return;
+    const panel = head.parentElement;
+    if (!panel || !panel.hasAttribute("data-collapsible")) return;
+    toggleCollapsiblePanel(panel);
+  });
+
+  content.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const head = ev.target;
+    if (!head || head.nodeType !== 1) return;
+    if (!head.matches(".panel__head[role='button']")) return;
+    const panel = head.parentElement;
+    if (!panel || !panel.hasAttribute("data-collapsible")) return;
+    ev.preventDefault();
+    toggleCollapsiblePanel(panel);
+  });
 
   function tabBtn(id, label) {
     return (
@@ -900,8 +1123,8 @@
     content.innerHTML =
       '<section class="panel"><div class="panel__body">' +
       '<p class="page-intro">The configuration foghorn is running with — the pipeline drawn from the same config, and the effective configuration with secrets redacted here; an editor can load the live values verbatim behind a deliberate confirm.</p>' +
-      metaStripHtml() +
       "</div></section>" +
+      serverDetailsPanelHtml() +
       '<div class="tabs" role="tablist" aria-label="Configuration views">' +
       tabBtn("graph", "Pipeline") + tabBtn("view", "Config") +
       "</div>" +
@@ -1189,6 +1412,7 @@
 
   function wirePanel() {
     renderResults();
+    wireGraphTips();
     const copy = content.querySelector("#fh-cfg-copy");
     if (copy) {
       copy.addEventListener("click", function () {

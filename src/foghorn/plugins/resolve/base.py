@@ -336,6 +336,20 @@ class BasePlugin:
     # restrict which response codes they target (for post-resolve plugins).
     # Accepts RCODE mnemonics like "NXDOMAIN", "SERVFAIL" or integer codes.
     target_rcodes: ClassVar[Sequence[Union[str, int]]] = ("*",)
+    # Config keys consumed outside the plugin's typed model: the targeting
+    # block, its cache knob, the plugin-level qtype knob, and the
+    # loader/setup abort knob. config_parser passes these through untouched
+    # when a plugin's typed config model doesn't declare them, so strict
+    # models don't reject base-level config; keys a model does declare are
+    # still validated by the model itself.
+    BASE_CONFIG_KEYS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "targets",
+            "targets_cache_ttl_seconds",
+            "apply_to_qtypes",
+            "abort_on_failure",
+        }
+    )
 
     @classmethod
     def get_aliases(cls) -> Sequence[str]:
@@ -462,15 +476,9 @@ class BasePlugin:
             logger,
         )
 
-        # Parse nested targets block for all targeting configuration.
-        #
-        # Backward compatibility:
-        #   Historically the codebase used top-level keys like:
-        #     - targets (list[str])
-        #     - targets_ignore (list[str])
-        #     - targets_listener (str | list[str])
-        #     - targets_domains / targets_domains_mode
-        #   Newer configs prefer a nested object under config["targets"].
+        # Parse the nested targets block for all targeting configuration
+        # (ips, ignore_ips, listeners, domains, domains_mode, qtypes,
+        # opcodes, rcodes).
         raw_targets = config.get("targets", {})
 
         if isinstance(raw_targets, dict):
@@ -478,16 +486,6 @@ class BasePlugin:
         else:
             # Shorthand: treat non-dict targets as the IP allowlist.
             targets_cfg = {"ips": raw_targets}
-
-        # Legacy top-level keys (only used when the nested key is absent).
-        if "ignore_ips" not in targets_cfg and config.get("targets_ignore") is not None:
-            targets_cfg["ignore_ips"] = config.get("targets_ignore")
-        if "listeners" not in targets_cfg and config.get("targets_listener") is not None:
-            targets_cfg["listeners"] = config.get("targets_listener")
-        if "domains" not in targets_cfg and config.get("targets_domains") is not None:
-            targets_cfg["domains"] = config.get("targets_domains")
-        if "domains_mode" not in targets_cfg and config.get("targets_domains_mode") is not None:
-            targets_cfg["domains_mode"] = config.get("targets_domains_mode")
 
         # Optional client targeting: normalize targets.ips into
         # ipaddress network lists for use by plugins.
@@ -512,11 +510,11 @@ class BasePlugin:
         self._targets_listeners = self._normalize_listener_target(targets_cfg.get("listeners"))
 
         # Optional qtype targeting: normalize configured qtypes into
-        # uppercase mnemonic values. Supports legacy "target_qtypes" key for
-        # backward compatibility with older configs.
+        # uppercase mnemonic values. Falls back to the plugin-level
+        # apply_to_qtypes knob, then the class default.
         raw_qtypes_cfg = targets_cfg.get("qtypes")
         if raw_qtypes_cfg is None:
-            raw_qtypes_cfg = config.get("target_qtypes") or config.get(
+            raw_qtypes_cfg = config.get(
                 "apply_to_qtypes",
                 getattr(self.__class__, "target_qtypes", ("*",)),
             )
@@ -525,12 +523,10 @@ class BasePlugin:
         # Optional opcode targeting: normalize configured opcodes into
         # uppercase mnemonic values or integer codes.
         #
-        # Prefer explicit config (targets.opcodes or target_opcodes). When absent,
-        # fall back to the class-level target_opcodes so plugins can opt into
-        # handling non-QUERY opcodes without requiring per-instance config.
+        # Prefer explicit config (targets.opcodes). When absent, fall back to
+        # the class-level target_opcodes so plugins can opt into handling
+        # non-QUERY opcodes without requiring per-instance config.
         raw_opcodes_cfg = targets_cfg.get("opcodes")
-        if raw_opcodes_cfg is None:
-            raw_opcodes_cfg = config.get("target_opcodes")
         if raw_opcodes_cfg is None:
             raw_opcodes_cfg = getattr(self.__class__, "target_opcodes", ("QUERY",))
         self._target_opcodes = self._normalize_opcode_list(raw_opcodes_cfg)
@@ -538,8 +534,6 @@ class BasePlugin:
         # Optional rcode targeting for post-resolve plugins: normalize
         # configured rcodes into RCODE mnemonics or integer codes.
         raw_rcodes_cfg = targets_cfg.get("rcodes")
-        if raw_rcodes_cfg is None:
-            raw_rcodes_cfg = config.get("target_rcodes")
         self._target_rcodes = self._normalize_rcode_list(raw_rcodes_cfg)
 
         # Per-client cache for targets(ctx) decisions.
@@ -663,10 +657,10 @@ class BasePlugin:
 
     @staticmethod
     def _normalize_qtype_list(raw: object) -> List[str]:
-        """Brief: Normalize a raw target_qtypes config value into qtype names.
+        """Brief: Normalize a raw targets.qtypes config value into qtype names.
 
         Inputs:
-          - raw: Configuration value for target_qtypes. May be None, a
+          - raw: Configuration value for targets.qtypes. May be None, a
             single string, or a list/tuple of strings or string-like objects
             representing qtype mnemonics (e.g., "A", "AAAA") or "*".
 
@@ -683,7 +677,7 @@ class BasePlugin:
             entries = [str(x) for x in raw]
         else:
             logger.warning(
-                "BasePlugin: ignoring invalid target_qtypes type %s (expected str or list)",
+                "BasePlugin: ignoring invalid targets.qtypes type %s (expected str or list)",
                 type(raw).__name__,
             )
             return ["*"]
@@ -737,10 +731,10 @@ class BasePlugin:
     def _parse_network_list(
         raw: object,
     ) -> List[ipaddress._BaseNetwork]:
-        """Brief: Normalize a raw targets/targets_ignore value into IP networks.
+        """Brief: Normalize a raw targets.ips / targets.ignore_ips value into IP networks.
 
         Inputs:
-          - raw: Configuration value for targets or targets_ignore. May be
+          - raw: Configuration value for targets.ips or targets.ignore_ips. May be
             None, a single string, or a list/tuple of strings or string-like
             objects representing IP addresses or CIDR ranges.
 
@@ -789,11 +783,11 @@ class BasePlugin:
         raw: object,
         mode: object = "any",
     ) -> Tuple[List[str], str]:
-        """Brief: Normalize targets_domains and its mode.
+        """Brief: Normalize targets.domains and its mode.
 
         Inputs:
-          - raw: Configuration value for targets_domains (str or list[str]).
-          - mode: Configuration value for targets_domains_mode.
+          - raw: Configuration value for targets.domains (str or list[str]).
+          - mode: Configuration value for targets.domains_mode.
 
         Outputs:
           - (domains, mode):
@@ -812,7 +806,7 @@ class BasePlugin:
             entries = [str(x) for x in raw]
         else:
             logger.warning(
-                "BasePlugin: ignoring invalid targets_domains type %s (expected str or list)",
+                "BasePlugin: ignoring invalid targets.domains type %s (expected str or list)",
                 type(raw).__name__,
             )
             entries = []
@@ -837,7 +831,7 @@ class BasePlugin:
             return domains, "suffix"
 
         logger.warning(
-            "BasePlugin: unknown targets_domains_mode %r; treating as 'any'",
+            "BasePlugin: unknown targets.domains_mode %r; treating as 'any'",
             mode,
         )
         return domains, "any"
@@ -846,10 +840,10 @@ class BasePlugin:
     def _normalize_listener_target(
         raw: object,
     ) -> Set[str]:
-        """Brief: Normalize a targets_listener value into a set of listener names.
+        """Brief: Normalize a targets.listeners value into a set of listener names.
 
         Inputs:
-          - raw: Configuration value for targets_listener.
+          - raw: Configuration value for targets.listeners.
 
         Outputs:
           - set[str]: Normalized listener names in {"udp", "tcp", "dot", "doh"}.
@@ -874,7 +868,7 @@ class BasePlugin:
             if t in {"unsecure", "insecure"}:
                 out.update({"udp", "tcp"})
                 return
-            logger.warning("BasePlugin: unknown targets_listener value %r; ignoring", token)
+            logger.warning("BasePlugin: unknown targets.listeners value %r; ignoring", token)
 
         listeners: Set[str] = set()
 
@@ -889,14 +883,14 @@ class BasePlugin:
                     text = str(item)
                 except Exception:
                     logger.warning(
-                        "BasePlugin: ignoring non-string targets_listener entry %r",
+                        "BasePlugin: ignoring non-string targets.listeners entry %r",
                         item,
                     )
                     continue
                 _add_token(listeners, text)
         else:
             logger.warning(
-                "BasePlugin: ignoring invalid targets_listener type %r (expected str or list)",
+                "BasePlugin: ignoring invalid targets.listeners type %r (expected str or list)",
                 type(raw),
             )
 
@@ -919,23 +913,23 @@ class BasePlugin:
 
         Outputs:
           - bool: True if the client should be targeted by this plugin based on
-            targets/targets_ignore and targets_listener configuration; False
-            otherwise.
+            targets.ips/targets.ignore_ips and targets.listeners configuration;
+            False otherwise.
 
         Behavior:
           - When "targets" is omitted or empty, all clients are targeted by
-            default (subject to targets_listener and targets_domains).
-          - When "targets_ignore" is provided without "targets", all clients
-            are targeted except those matching any ignore CIDR (inverted
-            logic).
-          - When both are provided, "targets_ignore" acts as an override to
+            default (subject to targets.listeners and targets.domains).
+          - When targets.ignore_ips is provided without targets.ips, all
+            clients are targeted except those matching any ignore CIDR
+            (inverted logic).
+          - When both are provided, targets.ignore_ips acts as an override to
             exclude specific clients from the targeted set.
-          - When "targets_listener" is set, matching uses ctx.listener against
+          - When targets.listeners is set, matching uses ctx.listener against
             a set of concrete listener names. Alias "secure" expands to
             {"dot", "doh"}; "unsecure"/"insecure" expand to {"udp", "tcp"}.
             This is not equivalent to checking ctx.secure. Empty set means any
             listener.
-          - When targets_domains is non-empty with a non-"any" mode and ctx has
+          - When targets.domains is non-empty with a non-"any" mode and ctx has
             no qname-like attribute, the query is rejected (returns False)
             unless apply_domain_filter is False.
 
@@ -957,7 +951,7 @@ class BasePlugin:
             if not listener_name or listener_name not in listeners:
                 return False
 
-        # Domain-level targeting: when targets_domains are configured, restrict
+        # Domain-level targeting: when targets.domains are configured, restrict
         # this plugin to matching qnames. Callers may attach a qname-like
         # attribute (for example, ctx.qname); when absent and a domain filter
         # is active, treat as non-targeted.
@@ -1071,7 +1065,7 @@ class BasePlugin:
 
         Outputs:
           - bool: True if the plugin should run for this qtype based on its
-            target_qtypes configuration; False otherwise.
+            targets.qtypes configuration; False otherwise.
         """
         # Fast path: wildcard or empty list means "all qtypes".
         try:
@@ -1111,7 +1105,7 @@ class BasePlugin:
     def _normalize_opcode_list(
         raw: object,
     ) -> List[Union[str, int]]:
-        """Brief: Normalize a raw target_opcodes config value.
+        """Brief: Normalize a raw targets.opcodes config value.
 
         Inputs:
           - raw: None, str/int, or sequence of str/int values. Strings may be
@@ -1130,7 +1124,7 @@ class BasePlugin:
             entries = list(raw)
         else:
             logger.warning(
-                "BasePlugin: ignoring invalid target_opcodes value of type %s (expected str/int or list)",
+                "BasePlugin: ignoring invalid targets.opcodes value of type %s (expected str/int or list)",
                 type(raw).__name__,
             )
             return ["QUERY"]
@@ -1160,7 +1154,7 @@ class BasePlugin:
           - bool: True if this plugin should be considered for handling this opcode.
 
         Notes:
-          - Configured target_opcodes may be int codes and/or mnemonic strings;
+          - Configured targets.opcodes may be int codes and/or mnemonic strings;
             matching compares opcode as an int against int targets and the
             OPCODE mnemonic against string targets.
         """
@@ -1187,7 +1181,7 @@ class BasePlugin:
     def _normalize_rcode_list(
         raw: object,
     ) -> List[Union[str, int]]:
-        """Brief: Normalize a raw target_rcodes config value.
+        """Brief: Normalize a raw targets.rcodes config value.
 
         Inputs:
           - raw: None, str/int, or sequence of str/int values. Strings may be
@@ -1206,7 +1200,7 @@ class BasePlugin:
             entries = list(raw)
         else:
             logger.warning(
-                "BasePlugin: ignoring invalid target_rcodes value type %s (expected str/int or list)",
+                "BasePlugin: ignoring invalid targets.rcodes value type %s (expected str/int or list)",
                 type(raw).__name__,
             )
             return ["*"]
@@ -1233,7 +1227,7 @@ class BasePlugin:
 
         Outputs:
           - bool: True if this plugin should run for this rcode based on its
-            target_rcodes configuration; False otherwise.
+            targets.rcodes configuration; False otherwise.
         """
         # Fast path: wildcard or empty list means "all rcodes".
         try:

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import importlib
 import threading
-import types
 
 import pytest
 from dnslib import QTYPE, DNSRecord
@@ -205,6 +204,9 @@ def test_admin_apply_record_mutation_persist_and_memory(tmp_path) -> None:
     plugin = EtcHosts(
         file_paths=[str(hosts_file)],
         admin_editable_file_paths=[str(hosts_file)],
+        # persist=true requires at least one admin_* policy; allow the 10/8
+        # test addresses used by every mutation below.
+        admin_allow_update_ips=["10.0.0.0/8"],
     )
     plugin.setup()
 
@@ -259,7 +261,11 @@ def test_admin_apply_record_mutation_error_paths(tmp_path) -> None:
         plugin.admin_apply_record_mutation(name="x.bad", value="10.0.0.1", persist=True)
 
     # Empty after blank-filtering: raw list is truthy but yields no paths.
-    no_paths = EtcHosts(admin_editable_file_paths=["   "])
+    # A policy is required so the persist gate passes and the path check runs.
+    no_paths = EtcHosts(
+        admin_editable_file_paths=["   "],
+        admin_allow_update_ips=["10.0.0.0/8"],
+    )
     no_paths.file_paths = [str(hosts_file)]
     with pytest.raises(ValueError, match="no editable file paths"):
         no_paths.admin_apply_record_mutation(
@@ -342,32 +348,6 @@ def test_admin_delete_record_mutation_error_paths(tmp_path) -> None:
     no_paths.file_paths = [str(hosts_file)]
     with pytest.raises(ValueError, match="no editable file paths"):
         no_paths.admin_delete_record_mutation(name="x.example", persist=True)
-
-
-def test_targets_ptr_hostname_branches() -> None:
-    """Brief: _targets_ptr_hostname gates on domain config and target name.
-
-    Inputs:
-      - None; direct calls with varied _targets_* attributes and a stub ctx.
-
-    Outputs:
-      - None; asserts True/False outcomes for each branch.
-    """
-
-    plugin = EtcHosts()
-    plugin.setup()
-
-    no_domains = types.SimpleNamespace(qname="anything")
-    assert plugin._targets_ptr_hostname(no_domains, "host.example") is False
-
-    plugin._targets_domains = ["example"]
-    plugin._targets_domains_mode = "any"
-    any_ctx = types.SimpleNamespace(qname="anything")
-    assert plugin._targets_ptr_hostname(any_ctx, "host.example") is False
-
-    plugin._targets_domains_mode = "all"
-    empty_target = types.SimpleNamespace(qname="anything")
-    assert plugin._targets_ptr_hostname(empty_target, "") is False
 
 
 def test_pre_resolve_ptr_without_reverse_name(tmp_path) -> None:

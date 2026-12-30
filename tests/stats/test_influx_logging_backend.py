@@ -152,7 +152,8 @@ def test_influx_logging_constructor_posts_start_marker_and_is_healthy(
     )
 
     backend = InfluxLogging(
-        write_url="http://influx.local/write",
+        # A token requires https://; plaintext HTTP tokens are refused.
+        write_url="https://influx.local/write",
         org="org1",
         bucket="bucket1",
         precision="ns",
@@ -166,7 +167,7 @@ def test_influx_logging_constructor_posts_start_marker_and_is_healthy(
     assert isinstance(session, _FakeSession)
     assert len(session.posts) == 1
     rec = session.posts[0]
-    assert rec["url"] == "http://influx.local/write"
+    assert rec["url"] == "https://influx.local/write"
     assert rec["params"]["precision"] == "ns"
     assert rec["params"]["org"] == "org1"
     assert rec["params"]["bucket"] == "bucket1"

@@ -374,7 +374,12 @@ def test_postgres_stats_store_offline_raises_at_construction():
     from foghorn.plugins.querylog.postgresql import PostgresStatsStore
 
     with pytest.raises(psycopg2.Error):
-        PostgresStatsStore(host="127.0.0.1", port=_closed_port(), database="foghorn")
+        PostgresStatsStore(
+            host="127.0.0.1",
+            port=_closed_port(),
+            database="foghorn",
+            tls={"allow_insecure": True},
+        )
 
 
 def test_json_logging_validate_connection_delegates_to_health(monkeypatch, tmp_path):

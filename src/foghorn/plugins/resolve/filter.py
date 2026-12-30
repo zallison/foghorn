@@ -971,9 +971,6 @@ class Filter(BasePlugin):
             time rule matches, or a PluginDecision with action "skip" when no
             pre-resolve filtering applies.
         """
-        if not self.targets(ctx):
-            return None
-
         domain = self._normalize_domain(qname)
         # Cache keys:
         #  - (domain, 0): legacy "domain-wide" decision (applies to all qtypes)
@@ -1213,9 +1210,6 @@ class Filter(BasePlugin):
             >>> # Only A/AAAA queries are handled; other qtypes return None
             >>> # plugin.post_resolve("ex.com", QTYPE.MX, b"", ctx)  # doctest: +SKIP
         """
-        if not self.targets(ctx):
-            return None
-
         # Only process A and AAAA records.
         if qtype not in (QTYPE.A, QTYPE.AAAA):
             return None

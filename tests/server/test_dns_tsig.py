@@ -793,11 +793,11 @@ def test_normalize_upstream_preserves_tsig():
 def test_client_tsig_unsigned_response_warns_when_sign_expected(
     monkeypatch, set_runtime_snapshot, caplog
 ):
-    """Brief: A verified client whose reply stays unsigned is warned about (#61).
+    """Brief: A verified client whose reply stays unsigned fails closed (#61, f1bf4936).
 
-    Inputs/Outputs: None; asserts the sign_expected-but-unsigned branch logs a
-    warning naming the key while the unsigned response is still returned, so a
-    silent unsigned reply is no longer invisible.
+    Inputs/Outputs: None; asserts the sign_expected-but-unsigned branch logs an
+    error naming the key and the response finishes as NOTAUTH instead of an
+    unsigned answer a verifying client would reject silently.
     """
 
     qname = "tsig-sign-expected.example"
@@ -837,20 +837,20 @@ def test_client_tsig_unsigned_response_warns_when_sign_expected(
         )
 
     resp = DNSRecord.parse(wire)
-    assert resp.header.rcode == RCODE.NOERROR
+    assert resp.header.rcode == dns.rcode.NOTAUTH
     warnings = [rec.getMessage() for rec in caplog.records]
     assert any(
         "not signed as expected" in m and "test-key.example" in m for m in warnings
     )
 
 
-def test_client_tsig_signing_exception_warns_and_returns_unsigned(
+def test_client_tsig_signing_exception_warns_and_returns_notauth(
     monkeypatch, set_runtime_snapshot, caplog
 ):
-    """Brief: A re-signing exception is warned about; unsigned reply still returns (#61).
+    """Brief: A re-signing exception fails closed as NOTAUTH (#61, f1bf4936).
 
-    Inputs/Outputs: None; asserts the exception branch logs a warning and the
-    unsigned response is returned so optional-mode clients keep working.
+    Inputs/Outputs: None; asserts the exception branch logs an error naming the
+    key and the response finishes as NOTAUTH instead of an unsigned answer.
     """
 
     qname = "tsig-sign-exc.example"
@@ -892,6 +892,6 @@ def test_client_tsig_signing_exception_warns_and_returns_unsigned(
         )
 
     resp = DNSRecord.parse(wire)
-    assert resp.header.rcode == RCODE.NOERROR
+    assert resp.header.rcode == dns.rcode.NOTAUTH
     warnings = [rec.getMessage() for rec in caplog.records]
     assert any("signing failed" in m and "RuntimeError" in m for m in warnings)

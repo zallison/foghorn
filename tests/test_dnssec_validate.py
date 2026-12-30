@@ -7,8 +7,6 @@ Outputs:
   - None (pytest assertions)
 """
 
-import base64
-
 import dns.dnssec
 import dns.name
 import dns.rcode
@@ -1363,9 +1361,10 @@ def test_nsec3_common_params_and_helpers(monkeypatch):
     assert iterations == 0
     assert salt == b""
 
-    # Patch nsec3_hash so that we have a deterministic digest.
+    # Patch nsec3_hash so that we have a deterministic label. dnspython's
+    # nsec3_hash returns the base32hex label string directly.
     def fake_hash(qname, alg, iters, s):
-        return b"digest-bytes"
+        return "0123456789abcdef"
 
     monkeypatch.setattr(
         "foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", fake_hash
@@ -1378,8 +1377,7 @@ def test_nsec3_common_params_and_helpers(monkeypatch):
 
     # NODATA: construct an rrset at the hashed owner with a bitmap that does
     # not include the queried type.
-    digest = fake_hash(qname, 1, 0, b"")
-    hash_label = base64.b32encode(digest).decode("ascii").strip("=").lower()
+    hash_label = fake_hash(qname, 1, 0, b"")
     hashed_owner = dns.name.from_text(f"{hash_label}.{origin}")
 
     class _BitmapRdata:

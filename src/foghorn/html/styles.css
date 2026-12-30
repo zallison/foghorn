@@ -269,6 +269,14 @@ p {
   flex-wrap: wrap;
 }
 
+/* Hamburger trigger for the off-canvas nav drawer; only ≤899px shows it
+   (see the responsive block, where .sidebar becomes a fixed sheet). Scoped
+   above .btn (display: inline-flex) so it stays hidden on desktop. */
+.topbar .topbar__menu {
+  display: none;
+  flex: none;
+}
+
 .topbar__title {
   font-size: var(--text-lg);
   font-weight: 600;
@@ -1303,6 +1311,12 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
+/* Config page server-details list: values step up one notch from the default
+ * kv size so machine tokens (hashes, ids, paths) read comfortably. */
+.kv--details dd {
+  font-size: var(--text-sm);
+}
+
 /* Hash-like machine token emphasis: the config meta strip bands the leading
  * prefix of the config sha256 / container id in accent so the hash reads at a
  * glance instead of fading as bold-on-dark mono. Mirrors the .hook-chip
@@ -1313,6 +1327,13 @@ p {
   font-weight: 600;
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
+}
+
+/* Tail of a banded machine token (config hash, container id): dimmed so the
+ * accent prefix carries the glance value. --muted keeps 4.5:1 on both theme
+ * surfaces. */
+.hash-tail {
+  color: var(--muted);
 }
 
 /* Summary/settings panels: two columns of label/value pairs. */
@@ -1459,6 +1480,13 @@ p {
 .chart-tip__total {
   margin-top: 2px;
   color: var(--muted);
+}
+
+/* Click-through hint inside the tooltip (graph plugin boxes). */
+.chart-tip__cta {
+  margin-top: 2px;
+  color: var(--accent-hover);
+  font-weight: 600;
 }
 
 .chart-tip__dot {
@@ -1840,6 +1868,27 @@ p {
   font-family: var(--font-body);
 }
 
+/* Plugin boxes carry a detail-page link (g[data-plugin-link]). Hover/focus
+ * ring the box; the shared tooltip (FH.tip) carries the info + click hint.
+ * The g-level :hover covers the text labels sitting on the rect, so the ring
+ * doesn't flicker while crossing them. */
+g[data-plugin-link] {
+  cursor: pointer;
+}
+
+g[data-plugin-link]:hover .graph-node {
+  stroke: var(--accent);
+}
+
+g[data-plugin-link]:focus-visible {
+  outline: none;
+}
+
+g[data-plugin-link]:focus-visible .graph-node {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
   .grid--2,
@@ -1855,42 +1904,46 @@ p {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Off-canvas nav drawer: below this width the sidebar leaves the grid
+   * flow and slides in over the page as a fixed sheet; the topbar
+   * hamburger (.topbar__menu) is its only trigger. */
   .sidebar {
-    position: static;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 40;
+    width: min(280px, 84vw);
     height: auto;
-    flex-direction: row;
-    align-items: center;
-    gap: var(--space-3);
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    padding: var(--space-2) var(--space-3);
-    overflow-x: auto;
+    overflow-y: auto;
+    visibility: hidden;
+    transform: translateX(-102%);
+    transition: transform var(--motion-base) var(--ease-standard),
+      visibility 0s linear var(--motion-base);
   }
 
-  .brand {
-    flex: none;
+  .sidebar--open {
+    visibility: visible;
+    transform: translateX(0);
+    transition: transform var(--motion-base) var(--ease-standard);
   }
 
-  .brand__version {
-    display: none;
+  /* Veil between page and drawer, mixed from --bg so it dims in both
+   * themes instead of hardcoding a black overlay. */
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: color-mix(in oklab, var(--bg), transparent 25%);
   }
 
-  .nav {
-    flex-direction: row;
-    align-items: center;
-    gap: var(--space-1);
+  .topbar .topbar__menu {
+    display: inline-flex;
   }
 
-  .nav__section {
-    display: none;
-  }
-
-  .nav-item {
-    flex: none;
-  }
-
-  .sidebar__footer {
-    display: none;
+  /* Lock the page behind the open drawer; the sheet scrolls itself. */
+  body.drawer-open {
+    overflow: hidden;
   }
 
   .topbar {

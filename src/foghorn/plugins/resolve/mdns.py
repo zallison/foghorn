@@ -150,6 +150,12 @@ class MdnsBridgeConfig(BaseModel):
 
     Inputs:
       - domain: str DNS domain suffix to treat as the mDNS namespace (default: `.local`).
+      - domains: Optional list[str] of additional DNS suffixes to also serve the
+        same mDNS data under (each normalized like `domain`; a bare string is
+        accepted and wrapped in a list).
+      - targets: BasePlugin targeting block (dict, or shorthand list of client
+        CIDRs/IPs). Consumed by BasePlugin.targets(); kept here so typed config
+        validation does not reject it as an unknown key.
       - ttl: int DNS TTL to apply to synthesized answers.
       - network_enabled: bool controlling whether the plugin starts active
         zeroconf browsing and uses `get_service_info()` to fetch ServiceInfo. When
@@ -181,6 +187,8 @@ class MdnsBridgeConfig(BaseModel):
     """
 
     domain: str = Field(default=".local")
+    domains: Optional[List[str]] = Field(default=None)
+    targets: object = Field(default=None)
     ttl: int = Field(default=300, ge=0)
     zeroconf_interfaces: object = Field(default="default")
     zeroconf_ip_version: Optional[str] = Field(default=None)
@@ -208,6 +216,29 @@ class MdnsBridgeConfig(BaseModel):
         if not s.startswith("."):
             s = "." + s
         return s.rstrip(".")
+
+    @validator("domains", pre=True)
+    def _normalize_domains(
+        cls, v: Any
+    ) -> Optional[List[str]]:  # pragma: nocover config normalization
+        """Brief: Coerce the optional additional DNS domains into a list.
+
+        Inputs:
+          - v: None, a domain string, or a sequence of domain strings.
+
+        Outputs:
+          - None when unset, else a list of domain strings (a bare string is
+            wrapped; blank entries are dropped). Per-domain normalization is
+            done by MdnsBridge.setup, matching the singular `domain` handling.
+        """
+
+        if v is None:
+            return None
+        if isinstance(v, str):
+            v = [v]
+        if isinstance(v, (list, tuple, set)):
+            return [str(item) for item in v if str(item or "").strip()]
+        return None
 
     @validator("zeroconf_interfaces", pre=True)
     def _normalize_zeroconf_interfaces(
@@ -1626,9 +1657,6 @@ class MdnsBridge(BasePlugin):
           - PluginDecision('override') with a synthesized response when this plugin
             can answer; otherwise None to fall through.
         """
-
-        if not self.targets(ctx):
-            return None
 
         name_norm = self._normalize_owner(qname)
 

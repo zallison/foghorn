@@ -493,8 +493,32 @@ def test_init_tls_kwargs_identical_for_both_drivers(monkeypatch, tmp_path) -> No
         assert driver.kwargs["ssl_cert"] == files["cert_file"]
         assert driver.kwargs["ssl_key"] == files["key_file"]
         assert driver.kwargs["ssl_verify_cert"] is True
-        # ssl_verify_identity must never be set automatically.
+        # ssl_verify_identity is opt-in (verify_identity); never set automatically.
         assert "ssl_verify_identity" not in driver.kwargs
+
+
+def test_init_tls_verify_identity_opt_in(monkeypatch, tmp_path) -> None:
+    """verify_identity: true maps to ssl_verify_identity=True when opted in."""
+    files = _tls_files(tmp_path)
+    files["verify_identity"] = True
+    _cache, _conn, driver = _init_cache_with_fake_conn(monkeypatch, tls=files)
+    assert driver.kwargs is not None
+    assert driver.kwargs["ssl_verify_identity"] is True
+    assert driver.kwargs["ssl_verify_cert"] is True
+
+
+def test_init_tls_allow_insecure_with_material_keeps_ssl_kwargs(
+    monkeypatch, tmp_path
+) -> None:
+    """allow_insecure alongside TLS material still passes the ssl kwargs."""
+    files = _tls_files(tmp_path)
+    files["allow_insecure"] = True
+    _cache, _conn, driver = _init_cache_with_fake_conn(monkeypatch, tls=files)
+    assert driver.kwargs is not None
+    assert driver.kwargs["ssl_ca"] == files["ca_file"]
+    assert driver.kwargs["ssl_cert"] == files["cert_file"]
+    assert driver.kwargs["ssl_key"] == files["key_file"]
+    assert driver.kwargs["ssl_verify_cert"] is True
 
 
 def test_init_tls_verify_false_maps_explicitly(monkeypatch, tmp_path) -> None:

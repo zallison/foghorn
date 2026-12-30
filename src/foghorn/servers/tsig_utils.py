@@ -598,6 +598,7 @@ def sign_response_tsig(
     keyname: object,
     algorithm: object | None = None,
     request_msg: Any = None,
+    min_algorithm: str | None = None,
     fail_closed: bool = True,
 ) -> bytes:
     """Brief: Attach a TSIG signature to a response wire using the request key.
@@ -608,6 +609,10 @@ def sign_response_tsig(
       - keyname: TSIG key name from the verified request.
       - algorithm: Optional algorithm override.
       - request_msg: Optional verified request message for context.
+      - min_algorithm: Operator-configured algorithm floor for the signing
+        keyring (None uses DEFAULT_MIN_TSIG_ALGORITHM). Must match the floor
+        used to verify the request, or an explicitly lowered floor (e.g.
+        hmac-md5) cannot sign the reply to a query it accepted.
       - fail_closed: When True (default), raise TsigSignError instead of
         returning unsigned wire after a signing/keyring failure.
 
@@ -621,7 +626,7 @@ def sign_response_tsig(
     raw = bytes(response_wire or b"")
     if not raw or not keyname:
         return raw
-    keyring, _by = build_tsig_keyring(key_configs)
+    keyring, _by = build_tsig_keyring(key_configs, min_algorithm=min_algorithm)
     if keyring is None:
         msg = "TSIG keyring unavailable for response signing"
         if fail_closed:
@@ -646,9 +651,14 @@ def sign_response_tsig(
             "best-effort operation failed in servers/tsig_utils.py:sign_response_tsig",
             logger=logger,
         )
-    alg = normalize_tsig_algorithm(
+    alg: str | dns.name.Name = normalize_tsig_algorithm(
         algorithm or getattr(request_msg, "keyalgorithm", None) or "hmac-sha256"
     )
+    if alg == "hmac-md5":
+        # dnspython's dns.tsig.mac_sizes is keyed by canonical DNS names;
+        # hmac-md5 is keyed by HMAC-MD5.SIG-ALG.REG.INT., so the short form
+        # would raise KeyError inside use_tsig.
+        alg = dns.tsig.HMAC_MD5
     try:
         kn = str(keyname)
         if not kn.endswith("."):
@@ -821,6 +831,7 @@ def apply_client_tsig_to_response(
     tsig_ctx: dict | None,
     key_configs: Sequence[dict] | None = None,
     mode: object | None = None,
+    min_algorithm: str | None = None,
 ) -> bytes:
     """Brief: Optionally strip/re-sign a client response based on TSIG context.
 
@@ -829,6 +840,9 @@ def apply_client_tsig_to_response(
       - tsig_ctx: Per-query TSIG context from the gate (ok/keyname/passthrough).
       - key_configs: Local TSIG keys used when re-signing.
       - mode: optional | require | passthrough (passthrough never re-signs).
+      - min_algorithm: Operator-configured algorithm floor for the signing
+        keyring; pass the same floor used to verify the request so a lowered
+        floor (e.g. hmac-md5) can still sign replies it accepted.
 
     Outputs:
       - bytes: Original wire, or TSIG-signed wire when verification succeeded.
@@ -861,6 +875,7 @@ def apply_client_tsig_to_response(
         keyname=ctx.get("keyname"),
         algorithm=ctx.get("algorithm"),
         request_msg=ctx.get("request_msg"),
+        min_algorithm=min_algorithm,
         fail_closed=True,
     )
 

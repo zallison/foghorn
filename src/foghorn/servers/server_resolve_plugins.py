@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
-from dnslib import RCODE, DNSRecord
+from dnslib import DNSRecord, QTYPE, RCODE
 
 from foghorn.plugins.resolve.base import PluginContext, PluginDecision
 
@@ -149,6 +149,25 @@ def _run_pre_plugins(
             if hasattr(p, "targets_qtype") and not p.targets_qtype(
                 qtype
             ):  # pragma: no cover - defensive/metrics path excluded from coverage
+                continue
+        except (
+            Exception
+        ):  # pragma: no cover - defensive: error-handling or log-only path that is not worth dedicated tests
+            # On failure, fall back to running the plugin to avoid hiding
+            # errors behind targeting decisions.
+            warn_suppressed_exception(
+                "best-effort operation failed in servers/server_resolve_plugins.py:_run_pre_plugins",
+                logger=logger,
+            )
+
+        # Skip plugins whose targeting (BasePlugin.targets) does not include
+        # this client/query, so non-targeted plugins are never invoked and do
+        # not see the query. PTR queries skip the domain filter (reverse owners
+        # never match forward domain suffixes), honoring IP/listener filters.
+        try:
+            if hasattr(p, "targets") and not p.targets(
+                ctx, apply_domain_filter=(qtype != QTYPE.PTR)
+            ):
                 continue
         except (
             Exception
@@ -504,6 +523,25 @@ def _run_post_plugins(
         except (
             Exception
         ):  # pragma: no cover - defensive: error-handling or log-only path that is not worth dedicated tests
+            warn_suppressed_exception(
+                "best-effort operation failed in servers/server_resolve_plugins.py:_run_post_plugins",
+                logger=logger,
+            )
+
+        # Skip plugins whose targeting (BasePlugin.targets) does not include
+        # this client/query, so non-targeted plugins are never invoked and do
+        # not see the query. PTR queries skip the domain filter (reverse owners
+        # never match forward domain suffixes), honoring IP/listener filters.
+        try:
+            if hasattr(p, "targets") and not p.targets(
+                ctx2, apply_domain_filter=(qtype != QTYPE.PTR)
+            ):
+                continue
+        except (
+            Exception
+        ):  # pragma: no cover - defensive: error-handling or log-only path that is not worth dedicated tests
+            # On failure, fall back to running the plugin to avoid hiding
+            # errors behind targeting decisions.
             warn_suppressed_exception(
                 "best-effort operation failed in servers/server_resolve_plugins.py:_run_post_plugins",
                 logger=logger,

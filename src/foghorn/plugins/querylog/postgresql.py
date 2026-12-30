@@ -5,7 +5,8 @@ from __future__ import annotations
 Inputs:
   - Constructed via a configuration mapping passed through StatsStoreBackendConfig
     with backend-specific fields such as host, port, user, password, and
-    database.
+    database, plus a required nested ``tls`` block (see
+    foghorn.plugins.postgres_tls for the options and driver mapping).
 
 Outputs:
   - Concrete backend instance that can be passed to StatsCollector and
@@ -25,11 +26,12 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from foghorn.plugins.connection_warnings import (
-    postgres_plaintext_reason,
-    warn_plaintext_connection,
-)
 from foghorn.plugins.db_drivers import import_postgres_driver
+from foghorn.plugins.postgres_tls import (
+    build_tls_connect_kwargs,
+    log_connection_tls_status,
+    parse_tls_block,
+)
 from foghorn.plugins.sql_reconnect import (
     OutageWarner,
     is_connection_lost_error,
@@ -140,6 +142,9 @@ class PostgresStatsStore(SqlStatsStoreBase):
         connect_kwargs: Optional mapping of additional keyword arguments passed
             through to the underlying driver's ``connect`` function
             (for example, sslmode, options).
+        tls: Required nested TLS block (see foghorn.plugins.postgres_tls);
+            allow_insecure: true permits plaintext. Explicit tls fields take
+            precedence over connect_kwargs.
         async_logging: When True, enqueue counter/log operations on the
             BaseStatsStore worker queue.
         max_logging_queue: Maximum queued operations when async logging is on.
@@ -164,6 +169,7 @@ class PostgresStatsStore(SqlStatsStoreBase):
         database: str = "foghorn_stats",
         server_id: Optional[str] = None,
         connect_kwargs: Optional[Dict[str, Any]] = None,
+        tls: Optional[Dict[str, Any]] = None,
         async_logging: bool = True,
         max_logging_queue: int = 16384,
         batch_writes: bool = False,
@@ -178,6 +184,8 @@ class PostgresStatsStore(SqlStatsStoreBase):
         retention_vacuum_interval_seconds: Optional[float] = None,
         **_: Any,
     ) -> None:
+        tls_cfg = parse_tls_block(tls, location="logging.backends[].config.tls")
+
         driver = import_postgres_driver(consumer_name="PostgresStatsStore")
 
         kwargs: Dict[str, Any] = {
@@ -191,15 +199,15 @@ class PostgresStatsStore(SqlStatsStoreBase):
             kwargs["password"] = password
         if connect_kwargs:
             kwargs.update(dict(connect_kwargs))
+        # Explicit tls fields take precedence over connect_kwargs.
+        kwargs.update(build_tls_connect_kwargs(tls_cfg))
 
         self._driver = driver
         self._connect_kwargs = dict(kwargs)
         self._outage = OutageWarner(logger)
         self._server_id = BaseStatsStore._resolve_server_id(server_id)
         self._conn = driver.connect(**kwargs)
-        plaintext_reason = postgres_plaintext_reason(kwargs)
-        if plaintext_reason:
-            warn_plaintext_connection(logger, "PostgreSQL query-log backend", plaintext_reason)
+        log_connection_tls_status(logger, tls_cfg)
 
         # Use async logging by default for SQL stats backends.
         self._async_logging = bool(async_logging)

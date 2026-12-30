@@ -265,24 +265,24 @@ def test_access_control_no_rules_default_deny(tmp_path):
     assert denied.header.rcode == RCODE.REFUSED
 
 
-def test_access_control_respects_baseplugin_targets(tmp_path):
-    """Brief: AccessControl returns None when client is not targeted.
+def test_access_control_targets_exclude_non_targeted_client(tmp_path):
+    """Brief: AccessControl's targets config marks non-targeted clients as not targeted.
+
+    Targeting is enforced at dispatch (BasePlugin.targets is checked before the
+    plugin is invoked), so the plugin itself no longer gates on targets.
 
     Inputs:
       - targets: ["10.0.0.0/8"]
       - default: deny
 
     Outputs:
-      - None; asserts pre_resolve returns None instead of deny when the
-        client_ip is outside the targets set.
+      - None; asserts targets() is False for the outside client, True inside.
     """
     plugin = AccessControl(default="deny", targets=["10.0.0.0/8"])
     plugin.setup()
-    ctx = PluginContext(client_ip="192.0.2.1")
-    decision = plugin.pre_resolve(
-        "example.com", QTYPE.A, DNSRecord.question("example.com", "A").pack(), ctx
-    )
-    assert decision is None
+
+    assert plugin.targets(PluginContext(client_ip="192.0.2.1")) is False
+    assert plugin.targets(PluginContext(client_ip="10.0.0.5")) is True
 
 
 def test_access_control_invalid_default_raises() -> None:
