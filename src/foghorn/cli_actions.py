@@ -321,8 +321,7 @@ def build_default_config_yaml(
 
     if clean:
         source_note = (
-            "# upstreams seeded from system DNS "
-            "(/etc/resolv.conf, scutil, or Windows DNS)\n"
+            "# upstreams seeded from system DNS " "(/etc/resolv.conf, scutil, or Windows DNS)\n"
         )
         hosts = clean
     else:
@@ -538,13 +537,9 @@ def cmd_init(args: Any) -> int:
       - Seeds upstreams.endpoints from system DNS nameservers when available.
     """
 
-    config_path = Path(
-        str(getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME)
-    )
+    config_path = Path(str(getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME))
     try:
-        config_path = (
-            config_path if config_path.is_absolute() else Path.cwd() / config_path
-        )
+        config_path = config_path if config_path.is_absolute() else Path.cwd() / config_path
         config_path.parent.mkdir(parents=True, exist_ok=True)
 
         data_dir = config_path.parent / "data"
@@ -592,9 +587,7 @@ def cmd_status(args: Any) -> int:
         self-signed/admin certs do not fail the check.
     """
 
-    config_path = str(
-        getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME
-    )
+    config_path = str(getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME)
     pid_path = resolve_pid_file_path(config_path)
     pid = read_pid_file(pid_path)
 
@@ -650,9 +643,7 @@ def cmd_status(args: Any) -> int:
     host = str(http_cfg.get("host") or "localhost")
     # Default matches server.http.port schema default (5380), not legacy 8053.
     port = int(http_cfg.get("port") or 5380)
-    scheme = (
-        "https" if http_cfg.get("enable_tls") or http_cfg.get("cert_file") else "http"
-    )
+    scheme = "https" if http_cfg.get("enable_tls") or http_cfg.get("cert_file") else "http"
     url = f"{scheme}://{host}:{port}/health"
     try:
         import ssl
@@ -696,9 +687,7 @@ def cmd_config(args: Any) -> int:
         )
         return 2
 
-    config_path = str(
-        getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME
-    )
+    config_path = str(getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME)
 
     if sub == "validate":
         return _cmd_config_validate(args, config_path=config_path)
@@ -720,9 +709,7 @@ def _cmd_config_validate(args: Any, *, config_path: str) -> int:
         with open(config_path, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
     except FileNotFoundError:
-        print(
-            f"config validate: FAILED (file not found: {config_path})", file=sys.stderr
-        )
+        print(f"config validate: FAILED (file not found: {config_path})", file=sys.stderr)
         return 1
     except OSError as exc:
         print(
@@ -927,11 +914,7 @@ WantedBy={wanted_by}
     _run_systemctl(["enable", "--now", "foghorn.service"], scope=scope)
     print(
         "service install: unit written"
-        + (
-            " and enable attempted"
-            if _systemctl_available()
-            else " (systemctl not available)"
-        )
+        + (" and enable attempted" if _systemctl_available() else " (systemctl not available)")
     )
     print(f"PID file: {pid_path}")
     print(f"Config: {config_path}")
@@ -1034,9 +1017,7 @@ def cmd_reload(args: Any) -> int:
       - int: 0 on success, 1 on failure.
     """
 
-    config_path = str(
-        getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME
-    )
+    config_path = str(getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME)
     pid_path = resolve_pid_file_path(config_path)
     pid = read_pid_file(pid_path)
     if pid is None:
@@ -1049,9 +1030,7 @@ def cmd_reload(args: Any) -> int:
         print(f"reload: failed (process {pid} not found)", file=sys.stderr)
         return 1
     except PermissionError as exc:
-        print(
-            f"reload: failed (permission denied for pid {pid}): {exc}", file=sys.stderr
-        )
+        print(f"reload: failed (permission denied for pid {pid}): {exc}", file=sys.stderr)
         return 1
     except OSError as exc:
         print(f"reload: failed (pid {pid}): {exc}", file=sys.stderr)
@@ -1085,9 +1064,7 @@ def cmd_token(args: Any) -> int:
         and is removed on graceful shutdown.
     """
 
-    config_path = str(
-        getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME
-    )
+    config_path = str(getattr(args, "config", _DEFAULT_CONFIG_NAME) or _DEFAULT_CONFIG_NAME)
     token_path = resolve_token_file_path(config_path)
 
     try:

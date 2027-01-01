@@ -144,9 +144,7 @@ class FileDownloader(BasePlugin):
         """
 
         super().__init__(**config)
-        self.download_path: str = str(
-            self.config.get("download_path", "./config/var/lists")
-        )
+        self.download_path: str = str(self.config.get("download_path", "./config/var/lists"))
         try:
             from foghorn.utils.safe_paths import (
                 enforce_data_root_path,
@@ -163,15 +161,9 @@ class FileDownloader(BasePlugin):
         # Global defaults for per-URL options. add_comment may be None to
         # indicate "no header"; headers are only written when the effective
         # value is True.
-        self._default_add_comment: bool | None = bool(
-            self.config.get("add_comment", False)
-        )
-        self._default_hash_filenames: bool = bool(
-            self.config.get("hash_filenames", False)
-        )
-        self._allow_private_hosts: bool = bool(
-            self.config.get("allow_private_hosts", False)
-        )
+        self._default_add_comment: bool | None = bool(self.config.get("add_comment", False))
+        self._default_hash_filenames: bool = bool(self.config.get("hash_filenames", False))
+        self._allow_private_hosts: bool = bool(self.config.get("allow_private_hosts", False))
         # Default fail-closed: plaintext http list URLs are rejected unless the
         # operator explicitly sets https_only=false.
         self._https_only: bool = bool(self.config.get("https_only", True))
@@ -567,9 +559,7 @@ class FileDownloader(BasePlugin):
         for url, fpath, fname in planned:
             # Try HEAD for last-modified; fall back to GET
             if self._needs_update(url, fpath):
-                logger.info(
-                    "Downloading list %s to %s", self._get_url_display_name(url), fpath
-                )
+                logger.info("Downloading list %s to %s", self._get_url_display_name(url), fpath)
                 temp_path = self._fetch(url, fpath)
                 try:
                     if not self._validate_domain_list(temp_path):
@@ -584,9 +574,7 @@ class FileDownloader(BasePlugin):
                         try:
                             os.remove(temp_path)
                         except OSError:
-                            logger.warning(
-                                "FileDownloader failed cleaning temp file %s", temp_path
-                            )
+                            logger.warning("FileDownloader failed cleaning temp file %s", temp_path)
             if not self._is_validation_current(fpath):
                 if not self._validate_domain_list(fpath):
                     raise ValueError(
@@ -702,9 +690,7 @@ class FileDownloader(BasePlugin):
             lm = res.headers.get("Last-Modified")
             if lm:
                 try:
-                    remote_mtime = time.mktime(
-                        time.strptime(lm, "%a, %d %b %Y %H:%M:%S GMT")
-                    )
+                    remote_mtime = time.mktime(time.strptime(lm, "%a, %d %b %Y %H:%M:%S GMT"))
                     local_mtime = os.path.getmtime(filepath)
                     return remote_mtime > local_mtime
                 except Exception:
@@ -780,9 +766,7 @@ class FileDownloader(BasePlugin):
             elif isinstance(entry, dict):
                 url = str(entry.get("url", ""))
                 if not url:
-                    logger.warning(
-                        "FileDownloader skipping urls entry without 'url': %r", entry
-                    )
+                    logger.warning("FileDownloader skipping urls entry without 'url': %r", entry)
                     continue
                 url = self._validate_and_normalize_url(url, source="urls")
                 raw_use_hashed = entry.get("hash_filenames", sentinel)
@@ -839,9 +823,7 @@ class FileDownloader(BasePlugin):
 
         use_hashed = bool(opts.get("hash_filenames", self._default_hash_filenames))
         raw_add_comment: object = opts.get("add_comment", self._default_add_comment)
-        add_comment: bool | None = (
-            raw_add_comment if isinstance(raw_add_comment, bool) else None
-        )
+        add_comment: bool | None = raw_add_comment if isinstance(raw_add_comment, bool) else None
         return use_hashed, add_comment
 
     def _url_hash12(self, url: str) -> str:
@@ -949,15 +931,8 @@ class FileDownloader(BasePlugin):
             raise ValueError(f"Absolute download filename rejected: {filename!r}")
         # Reject any directory separator, including '\' on POSIX (not os.sep there
         # but still unsafe / surprising if ever interpreted by other tools).
-        if (
-            os.sep in name
-            or (os.altsep and os.altsep in name)
-            or "/" in name
-            or chr(92) in name
-        ):
-            raise ValueError(
-                f"Download filename must be a single path segment: {filename!r}"
-            )
+        if os.sep in name or (os.altsep and os.altsep in name) or "/" in name or chr(92) in name:
+            raise ValueError(f"Download filename must be a single path segment: {filename!r}")
         if name != os.path.basename(name):
             raise ValueError(f"Download filename must be a bare basename: {filename!r}")
 
@@ -965,9 +940,7 @@ class FileDownloader(BasePlugin):
         candidate = os.path.abspath(os.path.join(root, name))
         # Require candidate under root (file path, not the root directory itself).
         if candidate == root or not candidate.startswith(root + os.sep):
-            raise ValueError(
-                f"Resolved download path escapes download_path ({root}): {filename!r}"
-            )
+            raise ValueError(f"Resolved download path escapes download_path ({root}): {filename!r}")
         return candidate
 
     def _make_hashed_filename(self, url: str, base_name: str | None = None) -> str:
@@ -1043,9 +1016,7 @@ class FileDownloader(BasePlugin):
                         if not s or s.startswith("#"):
                             continue
                         try:
-                            url = self._validate_and_normalize_url(
-                                s, source=f"url_files:{path}"
-                            )
+                            url = self._validate_and_normalize_url(s, source=f"url_files:{path}")
                             urls.add(url)
                         except ValueError as exc:
                             logger.warning("Skipping invalid URL in %s: %s", path, exc)
@@ -1095,9 +1066,7 @@ class FileDownloader(BasePlugin):
                 source="download",
             )
             response.raise_for_status()
-            content_length = maybe_parse_content_length(
-                response.headers.get("Content-Length")
-            )
+            content_length = maybe_parse_content_length(response.headers.get("Content-Length"))
             if content_length > MAX_DOWNLOAD_RESPONSE_BYTES:
                 raise ValueError(
                     "Upstream list exceeds max allowed size "
@@ -1114,9 +1083,7 @@ class FileDownloader(BasePlugin):
                     f.write(b"\n")
                 downloaded_bytes = 0
                 assert response is not None
-                for chunk in response.iter_content(
-                    chunk_size=DOWNLOAD_STREAM_CHUNK_BYTES
-                ):
+                for chunk in response.iter_content(chunk_size=DOWNLOAD_STREAM_CHUNK_BYTES):
                     if not chunk:
                         continue
                     downloaded_bytes += len(chunk)
@@ -1176,9 +1143,7 @@ class FileDownloader(BasePlugin):
                     line = line.split("#", 1)[0].split("!", 1)[0].strip()
                     if not line:
                         continue
-                    adguard_token, adguard_matched = self._extract_adguard_domain_token(
-                        line
-                    )
+                    adguard_token, adguard_matched = self._extract_adguard_domain_token(line)
                     if adguard_matched:
                         if not adguard_token:
                             # Recognized AdGuard syntax that does not encode a
@@ -1252,9 +1217,7 @@ class FileDownloader(BasePlugin):
         if parsed.scheme not in ("http", "https"):
             raise ValueError(f"{source} entry has invalid scheme: {candidate}")
         if self._https_only and parsed.scheme != "https":
-            raise ValueError(
-                f"{source} entry must use https:// when https_only=true: {candidate}"
-            )
+            raise ValueError(f"{source} entry must use https:// when https_only=true: {candidate}")
         hostname = parsed.hostname
         if not hostname:
             raise ValueError(f"{source} entry missing hostname: {candidate}")
@@ -1263,8 +1226,7 @@ class FileDownloader(BasePlugin):
             self._warn_plaintext_url(candidate, parsed.scheme, host_lc)
             return candidate
         if not self._allow_private_hosts and (
-            self._is_private_host(host_lc)
-            or self._host_resolves_to_private_address(host_lc)
+            self._is_private_host(host_lc) or self._host_resolves_to_private_address(host_lc)
         ):
             raise ValueError(f"{source} entry points to private host: {candidate}")
         self._warn_plaintext_url(candidate, parsed.scheme, host_lc)
@@ -1336,9 +1298,7 @@ class FileDownloader(BasePlugin):
             or ip.is_unspecified
         )
 
-    def _pin_url_to_validated_ip(
-        self, url: str, *, source: str
-    ) -> tuple[str, str | None]:
+    def _pin_url_to_validated_ip(self, url: str, *, source: str) -> tuple[str, str | None]:
         """Brief: Rewrite URL host to a resolve-time safe IP for connect pinning.
 
         Inputs:
@@ -1393,9 +1353,7 @@ class FileDownloader(BasePlugin):
         if chosen_ip is None:
             if saw_private and not self._allow_private_hosts:
                 raise ValueError(f"{source} entry points to private host: {url}")
-            raise ValueError(
-                f"{source} entry has no usable non-private address to pin: {url}"
-            )
+            raise ValueError(f"{source} entry has no usable non-private address to pin: {url}")
 
         # Final private check after selection (defense in depth).
         if not self._allow_private_hosts and self._is_private_host(chosen_ip):
@@ -1403,7 +1361,9 @@ class FileDownloader(BasePlugin):
 
         try:
             ip_obj = ipaddress.ip_address(chosen_ip)
-            netloc_host = f"[{chosen_ip}]" if isinstance(ip_obj, ipaddress.IPv6Address) else chosen_ip
+            netloc_host = (
+                f"[{chosen_ip}]" if isinstance(ip_obj, ipaddress.IPv6Address) else chosen_ip
+            )
         except ValueError:
             netloc_host = chosen_ip
 
@@ -1485,9 +1445,7 @@ class FileDownloader(BasePlugin):
         while True:
             # Pin the validated resolve-time IP for the TCP connect so a
             # DNS-rebinding TOCTOU cannot switch the peer after validation.
-            request_url, host_header = self._pin_url_to_validated_ip(
-                current_url, source=source
-            )
+            request_url, host_header = self._pin_url_to_validated_ip(current_url, source=source)
             headers = {"Host": host_header} if host_header else None
             if method_norm == "GET":
                 response = requests.get(
@@ -1706,17 +1664,15 @@ class FileDownloader(BasePlugin):
                 try:
                     st = os.stat(fpath)
                     row["size"] = int(st.st_size)
-                    row["updated"] = datetime.fromtimestamp(
-                        st.st_mtime, tz=timezone.utc
-                    ).strftime("%Y-%m-%d %H:%M:%S")
+                    row["updated"] = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    )
                     if self.interval_seconds is None:
                         row["status"] = "ok"
                     else:
                         age = now - float(st.st_mtime)
                         row["status"] = (
-                            "stale"
-                            if age >= max(0, int(self.interval_seconds))
-                            else "ok"
+                            "stale" if age >= max(0, int(self.interval_seconds)) else "ok"
                         )
                 except OSError:
                     pass
@@ -1725,9 +1681,7 @@ class FileDownloader(BasePlugin):
             lists.append(row)
 
         last_run = (
-            datetime.fromtimestamp(self._last_run, tz=timezone.utc).strftime(
-                "%Y-%m-%d %H:%M:%S"
-            )
+            datetime.fromtimestamp(self._last_run, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             if self._last_run
             else None
         )

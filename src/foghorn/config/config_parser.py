@@ -216,15 +216,11 @@ def parse_config_variables(
 
     for assignment in cli_vars or []:
         if "=" not in assignment:
-            raise ValueError(
-                "Invalid -v/--var value (expected KEY=YAML), got: %r" % assignment
-            )
+            raise ValueError("Invalid -v/--var value (expected KEY=YAML), got: %r" % assignment)
         k, raw = assignment.split("=", 1)
         k = str(k).strip()
         if not _is_var_key(k):
-            raise ValueError(
-                "Invalid variable name %r (must match [A-Za-z_][A-Za-z0-9_]*)" % k
-            )
+            raise ValueError("Invalid variable name %r (must match [A-Za-z_][A-Za-z0-9_]*)" % k)
         merged[k] = _parse_yaml_value(raw, name=k)
 
     # Store on both keys so that downstream helpers which look at cfg['vars']
@@ -492,9 +488,7 @@ def parse_config_file(
     except FileNotFoundError as exc:
         raise ValueError(f"Configuration file not found: {config_path}") from exc
     except OSError as exc:
-        raise ValueError(
-            f"Cannot read configuration file {config_path}: {exc}"
-        ) from exc
+        raise ValueError(f"Cannot read configuration file {config_path}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise ValueError(_format_yaml_load_error(config_path, exc)) from exc
 
@@ -543,9 +537,7 @@ def _normalize_url_form_upstream_entry(
         raise ValueError("upstream url must include a URL scheme")
     if scheme not in _UPSTREAM_URL_SCHEME_TO_TRANSPORT:
         supported = ", ".join(sorted(_UPSTREAM_URL_SCHEME_TO_TRANSPORT.keys()))
-        raise ValueError(
-            f"unsupported upstream url scheme {scheme!r}; supported: {supported}"
-        )
+        raise ValueError(f"unsupported upstream url scheme {scheme!r}; supported: {supported}")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("upstream url must not include userinfo credentials")
     if not str(parsed.hostname or "").strip():
@@ -562,14 +554,10 @@ def _normalize_url_form_upstream_entry(
             )
 
     if expected_transport == "doh":
-        canonical_url = (
-            parsed._replace(scheme="https").geturl() if scheme == "doh" else url_text
-        )
+        canonical_url = parsed._replace(scheme="https").geturl() if scheme == "doh" else url_text
         for disallowed_key in ("host", "port"):
             if disallowed_key in endpoint:
-                raise ValueError(
-                    f"url-form DoH upstream must not set {disallowed_key!r}"
-                )
+                raise ValueError(f"url-form DoH upstream must not set {disallowed_key!r}")
         rec: dict[str, str | int | dict] = {
             "transport": "doh",
             "url": canonical_url,
@@ -588,9 +576,7 @@ def _normalize_url_form_upstream_entry(
 
     for disallowed_key in ("host", "port"):
         if disallowed_key in endpoint:
-            raise ValueError(
-                f"url-form upstream must not set {disallowed_key!r} explicitly"
-            )
+            raise ValueError(f"url-form upstream must not set {disallowed_key!r} explicitly")
     if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
         raise ValueError(
             f"url-form upstream with scheme {scheme!r} must not include path, "
@@ -785,9 +771,7 @@ def normalize_upstream_backup_config(cfg: dict[str, Any]) -> list[dict[str, Any]
     if raw is None:
         return []
     if not isinstance(raw, list):
-        raise ValueError(
-            "config.upstreams.backup.endpoints must be a list when present"
-        )
+        raise ValueError("config.upstreams.backup.endpoints must be a list when present")
 
     return [dict(x) for x in _normalize_upstream_endpoints_list(raw)]
 
@@ -835,9 +819,7 @@ def _validate_plugin_config(plugin_cls: type[BasePlugin], config: dict | None) -
             # the same treatment "logging" gets above.
             base_keys = frozenset(getattr(plugin_cls, "BASE_CONFIG_KEYS", frozenset()))
             declared = set(getattr(model_cls, "model_fields", None) or {})
-            passthrough = {
-                k: cfg.pop(k) for k in base_keys if k in cfg and k not in declared
-            }
+            passthrough = {k: cfg.pop(k) for k in base_keys if k in cfg and k not in declared}
             try:
                 model_instance = model_cls(**cfg)
             except Exception as exc:  # pragma: no cover
@@ -920,9 +902,7 @@ def _derive_plugin_instance_name(
     if explicit_name is not None:
         base = str(explicit_name).strip()
         if not base:
-            raise ValueError(
-                "plugins[]: explicit 'name' must not be empty when provided"
-            )
+            raise ValueError("plugins[]: explicit 'name' must not be empty when provided")
         if base in used_names:
             raise ValueError(
                 "Duplicate plugin name '%s'. Each plugin must have a unique name; "
@@ -1076,9 +1056,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
             raw_config = {}
         elif isinstance(spec, dict):
             if "module" in spec:
-                raise ValueError(
-                    "plugins[]: 'module' is no longer supported; use 'type'"
-                )
+                raise ValueError("plugins[]: 'module' is no longer supported; use 'type'")
 
             module_path = spec.get("type")
             # Prefer explicit "name" when provided; otherwise fall back to the
@@ -1122,9 +1100,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
             spec_enabled = spec.get("enabled")
 
             if "Comment" in spec:
-                raise ValueError(
-                    "plugins[]: use 'comment' (lowercase) rather than 'Comment'"
-                )
+                raise ValueError("plugins[]: use 'comment' (lowercase) rather than 'Comment'")
             _ = spec.get("comment")
 
             cfg_obj = spec.get("config", {})
@@ -1147,9 +1123,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
                     f"plugins[].config: '{legacy_key}' is no longer supported; use hooks.* priorities"
                 )
         if "Comment" in raw_config:
-            raise ValueError(
-                "plugins[].config: use 'comment' (lowercase) rather than 'Comment'"
-            )
+            raise ValueError("plugins[].config: use 'comment' (lowercase) rather than 'Comment'")
         _ = raw_config.get("comment")
 
         enabled_obj = cfg_enabled if cfg_enabled is not None else spec_enabled
@@ -1187,9 +1161,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
         # closed instead (their default is abort_on_failure=true) so a security
         # protection can never vanish silently (security audit #57).
         security_critical = _is_security_critical_plugin(module_path)
-        import_abort_on_failure = bool(
-            raw_config.get("abort_on_failure", security_critical)
-        )
+        import_abort_on_failure = bool(raw_config.get("abort_on_failure", security_critical))
         try:
             plugin_cls = get_plugin_class(module_path, alias_registry)
         except Exception as exc:
@@ -1246,9 +1218,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
                     break
             if not profile_plugin_type:
                 profile_plugin_type = (
-                    str(getattr(plugin_cls, "__module__", "") or "")
-                    .split(".")[-1]
-                    .strip()
+                    str(getattr(plugin_cls, "__module__", "") or "").split(".")[-1].strip()
                 )
             if not profile_plugin_type:
                 profile_plugin_type = str(module_path)
@@ -1257,9 +1227,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
                 profile_name=profile_name,
                 explicit_cfg=plugin_specific_config,
                 profiles_files=[],
-                abort_on_failure=bool(
-                    plugin_specific_config.get("abort_on_failure", False)
-                ),
+                abort_on_failure=bool(plugin_specific_config.get("abort_on_failure", False)),
             )
 
         # Per-plugin cache selection.
@@ -1278,9 +1246,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
             from foghorn.plugins.resolve import base as plugin_base
 
             global_cache = getattr(plugin_base, "DNS_CACHE", None)
-        except (
-            Exception
-        ):  # pragma: nocover defensive: import failure falls back to no global cache
+        except Exception:  # pragma: nocover defensive: import failure falls back to no global cache
             global_cache = None
 
         cache_instance = global_cache
