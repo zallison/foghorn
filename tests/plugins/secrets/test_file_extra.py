@@ -195,9 +195,7 @@ def test_file_legacy_kind_entry_rejected(tmp_path):
     with pytest.raises(ValueError, match="legacy 'kind'"):
         FileSecrets(entries=[{"id": "a", "kind": "token", "path": str(tok)}])
 
-    store = FileSecrets(
-        entries=[{"id": "b", "kind": "gnupg", "type": "token", "path": str(tok)}]
-    )
+    store = FileSecrets(entries=[{"id": "b", "kind": "gnupg", "type": "token", "path": str(tok)}])
     assert store.get("b").type == "token"
 
 

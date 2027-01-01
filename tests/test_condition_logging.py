@@ -15,9 +15,7 @@ import types
 import foghorn.utils.condition_logging as condition_log
 
 
-def test_condition_logging_module_functions_throttle_and_recover(
-    monkeypatch, caplog
-) -> None:
+def test_condition_logging_module_functions_throttle_and_recover(monkeypatch, caplog) -> None:
     """Brief: Module helpers warn once, re-warn hourly, recover once.
 
     Inputs:
@@ -37,21 +35,15 @@ def test_condition_logging_module_functions_throttle_and_recover(
     condition_log.note_condition_failure(owner, "k", "down %s", "x")
 
     warnings = [
-        r
-        for r in caplog.records
-        if r.levelno >= logging.WARNING and "down x" in r.getMessage()
+        r for r in caplog.records if r.levelno >= logging.WARNING and "down x" in r.getMessage()
     ]
     assert len(warnings) == 1
-    assert any(
-        "suppressed repeated condition" in r.getMessage() for r in caplog.records
-    )
+    assert any("suppressed repeated condition" in r.getMessage() for r in caplog.records)
 
     caplog.clear()
     condition_log.note_condition_failure(owner, "k", "down %s", "x")
     warnings = [
-        r
-        for r in caplog.records
-        if r.levelno >= logging.WARNING and "down x" in r.getMessage()
+        r for r in caplog.records if r.levelno >= logging.WARNING and "down x" in r.getMessage()
     ]
     assert len(warnings) == 1
     assert any("still failing" in r.getMessage() for r in warnings)

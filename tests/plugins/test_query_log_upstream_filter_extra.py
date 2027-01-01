@@ -149,13 +149,9 @@ def test_normalize_args_strips_and_nulls_blank_upstream() -> None:
         "page_size": 10,
         "qname_normalizer": lambda s: s,
     }
-    stripped = BaseStatsStore._normalize_query_log_select_args(
-        **base_kwargs, upstream="  Up-1  "
-    )
+    stripped = BaseStatsStore._normalize_query_log_select_args(**base_kwargs, upstream="  Up-1  ")
     assert stripped["upstream"] == "Up-1"
-    blank = BaseStatsStore._normalize_query_log_select_args(
-        **base_kwargs, upstream="   "
-    )
+    blank = BaseStatsStore._normalize_query_log_select_args(**base_kwargs, upstream="   ")
     assert blank["upstream"] is None
 
 

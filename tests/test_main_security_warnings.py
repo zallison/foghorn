@@ -49,9 +49,7 @@ def test_log_startup_security_warnings_emits_expected_messages(caplog) -> None:
 
     messages = [record.getMessage() for record in caplog.records]
     assert any("DoH listener is enabled on non-loopback host" in m for m in messages)
-    assert any(
-        "AXFR/IXFR is enabled without server.axfr.allow_clients" in m for m in messages
-    )
+    assert any("AXFR/IXFR is enabled without server.axfr.allow_clients" in m for m in messages)
     assert any("has tls.verify=false" in m for m in messages)
     assert any("ACL plugin at plugins[0] uses default=allow" in m for m in messages)
 
@@ -99,21 +97,15 @@ def test_log_startup_security_warnings_tsig(caplog) -> None:
             axfr_allow_clients=[],
             tsig_enabled=True,
             tsig_mode="require",
-            tsig_keys=[
-                {"name": "k.example.", "secret": "x", "algorithm": "hmac-sha256"}
-            ],
+            tsig_keys=[{"name": "k.example.", "secret": "x", "algorithm": "hmac-sha256"}],
             tsig_allow_clients=[],
             udp_cfg={"enabled": True, "host": "127.0.0.1"},
         )
     assert not any("no TSIG keys resolved" in r.getMessage() for r in caplog.records)
-    assert not any(
-        "mode=require on non-loopback UDP" in r.getMessage() for r in caplog.records
-    )
+    assert not any("mode=require on non-loopback UDP" in r.getMessage() for r in caplog.records)
 
 
-def test_configure_dnssec_validation_resolver_warns_when_deps_missing(
-    monkeypatch, caplog
-) -> None:
+def test_configure_dnssec_validation_resolver_warns_when_deps_missing(monkeypatch, caplog) -> None:
     """Brief: Local DNSSEC validation logs warning/error when imports fail.
 
     Inputs:
@@ -127,9 +119,7 @@ def test_configure_dnssec_validation_resolver_warns_when_deps_missing(
 
     original_import = builtins.__import__
 
-    def fake_import(
-        name, globals=None, locals=None, fromlist=(), level=0
-    ):  # noqa: ANN001, ANN201
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: ANN001, ANN201
         if name == "foghorn.dnssec.dnssec_validate":
             raise ImportError("missing dependency")
         return original_import(name, globals, locals, fromlist, level)
@@ -147,8 +137,7 @@ def test_configure_dnssec_validation_resolver_warns_when_deps_missing(
 
     assert ok is False
     assert any(
-        "DNSSEC local validation requested but dependencies are unavailable"
-        in rec.getMessage()
+        "DNSSEC local validation requested but dependencies are unavailable" in rec.getMessage()
         for rec in caplog.records
     )
 
@@ -220,21 +209,18 @@ def test_initialize_statistics_subsystem_warns_without_retention_limits(
     args = argparse.Namespace(rebuild=False)
 
     with caplog.at_level("WARNING", logger="foghorn.main"):
-        stats_collector, stats_reporter, stats_store = (
-            main_mod._initialize_statistics_subsystem(
-                cfg=cfg,
-                logging_cfg=cfg["logging"],
-                args=args,
-                logger=main_mod.logging.getLogger("foghorn.main"),
-            )
+        stats_collector, stats_reporter, stats_store = main_mod._initialize_statistics_subsystem(
+            cfg=cfg,
+            logging_cfg=cfg["logging"],
+            args=args,
+            logger=main_mod.logging.getLogger("foghorn.main"),
         )
 
     assert stats_collector is not None
     assert stats_reporter is not None
     assert stats_store is not None
     assert any(
-        "Statistics persistence is enabled without query_log retention limits"
-        in rec.getMessage()
+        "Statistics persistence is enabled without query_log retention limits" in rec.getMessage()
         for rec in caplog.records
     )
 
@@ -273,9 +259,7 @@ def test_log_startup_security_warnings_warns_when_data_root_unset(caplog) -> Non
     assert any("Set server.data_root" in m for m in messages)
 
 
-def test_log_startup_security_warnings_silent_when_data_root_set(
-    caplog, tmp_path
-) -> None:
+def test_log_startup_security_warnings_silent_when_data_root_set(caplog, tmp_path) -> None:
     """Brief: Startup helper stays silent about containment when data_root is set.
 
     Inputs:

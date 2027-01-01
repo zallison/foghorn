@@ -52,9 +52,7 @@ class ResolvePluginContract:
     def test_basic_interface(self):
         """Ensure all expected hooks are present."""
         assert hasattr(self.plugin, "pre_resolve"), "Plugin must implement pre_resolve"
-        assert hasattr(
-            self.plugin, "post_resolve"
-        ), "Plugin must implement post_resolve"
+        assert hasattr(self.plugin, "post_resolve"), "Plugin must implement post_resolve"
         assert hasattr(self.plugin, "targets"), "Plugin must implement targets"
 
     def test_priority_bounds(self):
@@ -73,9 +71,7 @@ class ResolvePluginContract:
         """Ensure targets() always returns a boolean."""
         ctx = PluginContext(client_ip="1.1.1.1")
         result = self.plugin.targets(ctx)
-        assert isinstance(
-            result, bool
-        ), f"targets() should return bool, got {type(result)}"
+        assert isinstance(result, bool), f"targets() should return bool, got {type(result)}"
 
     def test_pre_resolve_return_type(self):
         """Ensure pre_resolve returns Optional[PluginDecision]."""
@@ -161,9 +157,7 @@ class StatsStoreContract:
         ), f"aggregate_query_log_counts must return a mapping, got {type(result)}"
         expected_keys = set(QueryLogAggregateResult.__annotations__)
         missing = expected_keys - set(result.keys())
-        assert (
-            not missing
-        ), f"aggregate_query_log_counts result missing keys: {sorted(missing)}"
+        assert not missing, f"aggregate_query_log_counts result missing keys: {sorted(missing)}"
 
     def test_metrics_keys(self):
         """Ensure get_async_queue_metrics returns expected keys."""

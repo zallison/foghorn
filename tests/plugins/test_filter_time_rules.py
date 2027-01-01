@@ -121,9 +121,7 @@ def test_config_model_accepts_single_domain_string():
       - None: Asserts it normalizes to a one-element list
     """
     cfg = FilterConfig(
-        time_rules=[
-            {"domains": "example.com", "windows": [{"start": "00:00", "end": "01:00"}]}
-        ]
+        time_rules=[{"domains": "example.com", "windows": [{"start": "00:00", "end": "01:00"}]}]
     )
     assert cfg.time_rules[0].domains == ["example.com"]
 
@@ -162,11 +160,7 @@ def test_config_model_requires_domains():
       - None: Asserts ValidationError for empty domains and full-day default windows
     """
     with pytest.raises(ValidationError):
-        FilterConfig(
-            time_rules=[
-                {"domains": [], "windows": [{"start": "09:00", "end": "17:00"}]}
-            ]
-        )
+        FilterConfig(time_rules=[{"domains": [], "windows": [{"start": "09:00", "end": "17:00"}]}])
     cfg = FilterConfig(time_rules=[{"domains": ["example.com"], "windows": []}])
     assert cfg.time_rules[0].windows[0].start == 0
     assert cfg.time_rules[0].windows[0].end == 0
@@ -186,9 +180,7 @@ def test_setup_without_time_rules_is_inert():
     plugin.setup()
     assert plugin._time_tz is not None
     assert plugin._time_rules == []
-    assert _is_pass(
-        plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_setup_rejects_unknown_timezone():
@@ -340,9 +332,7 @@ def test_setup_accepts_model_instances():
         ],
     )
     plugin.setup()
-    assert plugin._time_rules == [
-        (("example.com",), ((540, 1020),), frozenset(), "deny")
-    ]
+    assert plugin._time_rules == [(("example.com",), ((540, 1020),), frozenset(), "deny")]
 
 
 def test_deny_inside_window():
@@ -392,9 +382,7 @@ def test_allow_outside_window():
             }
         ],
     )
-    assert _is_pass(
-        plugin.pre_resolve("ads.example.com.", QTYPE.A, _question(), _ctx())
-    )
+    assert _is_pass(plugin.pre_resolve("ads.example.com.", QTYPE.A, _question(), _ctx()))
 
 
 def test_window_boundaries_start_inclusive_end_exclusive():
@@ -417,17 +405,13 @@ def test_window_boundaries_start_inclusive_end_exclusive():
     at_start = _make_plugin(
         datetime(2026, 11, 1, 9, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    decision = at_start.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = at_start.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     at_end = _make_plugin(
         datetime(2026, 11, 1, 17, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    assert _is_pass(
-        at_end.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(at_end.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_wraparound_window_across_midnight():
@@ -453,17 +437,11 @@ def test_wraparound_window_across_midnight():
             timezone="UTC",
             time_rules=rules,
         )
-        decision = plugin.pre_resolve(
-            "example.com.", QTYPE.A, _question("example.com."), _ctx()
-        )
+        decision = plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
         assert decision is not None and decision.action == "deny"
 
-    noon = _make_plugin(
-        datetime(2026, 11, 1, 12, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
-    )
-    assert _is_pass(
-        noon.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    noon = _make_plugin(datetime(2026, 11, 1, 12, 0, tzinfo=UTC), timezone="UTC", time_rules=rules)
+    assert _is_pass(noon.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_full_day_window_when_start_equals_end():
@@ -489,9 +467,7 @@ def test_full_day_window_when_start_equals_end():
             timezone="UTC",
             time_rules=rules,
         )
-        decision = plugin.pre_resolve(
-            "example.com.", QTYPE.A, _question("example.com."), _ctx()
-        )
+        decision = plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
         assert decision is not None and decision.action == "deny"
 
 
@@ -518,17 +494,13 @@ def test_any_window_matches():
     lunch = _make_plugin(
         datetime(2026, 11, 1, 12, 30, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    decision = lunch.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = lunch.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     between = _make_plugin(
         datetime(2026, 11, 1, 10, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    assert _is_pass(
-        between.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(between.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_domain_suffix_matching():
@@ -552,9 +524,7 @@ def test_domain_suffix_matching():
             }
         ],
     )
-    assert (
-        plugin.pre_resolve("ads.example.com.", QTYPE.A, _question(), _ctx()) is not None
-    )
+    assert plugin.pre_resolve("ads.example.com.", QTYPE.A, _question(), _ctx()) is not None
     assert (
         plugin.pre_resolve(
             "sub.ads.example.com.", QTYPE.A, _question("sub.ads.example.com."), _ctx()
@@ -563,14 +533,10 @@ def test_domain_suffix_matching():
     )
     # "notads.example.com" shares a label suffix but is a different host.
     assert _is_pass(
-        plugin.pre_resolve(
-            "notads.example.com.", QTYPE.A, _question("notads.example.com."), _ctx()
-        )
+        plugin.pre_resolve("notads.example.com.", QTYPE.A, _question("notads.example.com."), _ctx())
     )
     # The parent domain is not covered by the rule.
-    assert _is_pass(
-        plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_qname_case_and_trailing_dot_normalization():
@@ -595,15 +561,11 @@ def test_qname_case_and_trailing_dot_normalization():
         ],
     )
     assert (
-        plugin.pre_resolve(
-            "ADS.Example.COM.", QTYPE.A, _question("ADS.Example.COM."), _ctx()
-        )
+        plugin.pre_resolve("ADS.Example.COM.", QTYPE.A, _question("ADS.Example.COM."), _ctx())
         is not None
     )
     assert (
-        plugin.pre_resolve(
-            "ads.example.com", QTYPE.A, _question("ads.example.com"), _ctx()
-        )
+        plugin.pre_resolve("ads.example.com", QTYPE.A, _question("ads.example.com"), _ctx())
         is not None
     )
 
@@ -629,9 +591,7 @@ def test_drop_action():
             }
         ],
     )
-    decision = plugin.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None
     assert decision.action == "drop"
 
@@ -685,15 +645,11 @@ def test_timezone_conversion_uses_configured_zone():
         }
     ]
     ny = _make_plugin(FIXED_INSTANT_UTC, timezone="America/New_York", time_rules=rules)
-    decision = ny.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = ny.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     utc = _make_plugin(FIXED_INSTANT_UTC, timezone="UTC", time_rules=rules)
-    assert _is_pass(
-        utc.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(utc.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_empty_qname_returns_no_decision():
@@ -742,9 +698,7 @@ def test_time_rule_deny_respects_deny_response_policy():
             }
         ],
     )
-    decision = plugin.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None
     assert decision.action == "override"
     reply = DNSRecord.parse(decision.response)
@@ -772,18 +726,14 @@ def test_time_rules_not_served_from_decision_cache():
         datetime(2026, 11, 1, 18, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
     # Outside the window: allowed and cached as such.
-    assert _is_pass(
-        plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
     def _pinned_noon():
         return datetime(2026, 11, 1, 12, 0, tzinfo=UTC).astimezone(plugin._time_tz)
 
     plugin._now = _pinned_noon
     # Inside the window: denied even though an allow decision is cached.
-    decision = plugin.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     def _pinned_evening():
@@ -791,9 +741,7 @@ def test_time_rules_not_served_from_decision_cache():
 
     plugin._now = _pinned_evening
     # After the window closes: allowed again (the deny was never cached).
-    assert _is_pass(
-        plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_time_rule_takes_precedence_over_allowlist():
@@ -819,18 +767,14 @@ def test_time_rule_takes_precedence_over_allowlist():
             }
         ],
     )
-    decision = plugin.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     def _pinned_evening():
         return datetime(2026, 11, 1, 18, 0, tzinfo=UTC).astimezone(plugin._time_tz)
 
     plugin._now = _pinned_evening
-    assert _is_pass(
-        plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(plugin.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_config_model_parses_days_aliases_and_groups():
@@ -911,9 +855,7 @@ def test_days_filter_allows_only_selected_weekdays():
     monday = _make_plugin(
         datetime(2026, 11, 2, 12, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    decision = monday.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = monday.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     saturday = _make_plugin(
@@ -946,18 +888,14 @@ def test_overnight_window_owned_by_start_day():
     mon_night = _make_plugin(
         datetime(2026, 11, 2, 23, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    decision = mon_night.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = mon_night.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     # Tuesday 2026-11-03 03:00 still owned by Monday start day
     tue_morning = _make_plugin(
         datetime(2026, 11, 3, 3, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    decision = tue_morning.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = tue_morning.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     # Tuesday night is not Monday-owned
@@ -965,9 +903,7 @@ def test_overnight_window_owned_by_start_day():
         datetime(2026, 11, 3, 23, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
     assert _is_pass(
-        tue_night.pre_resolve(
-            "example.com.", QTYPE.A, _question("example.com."), _ctx()
-        )
+        tue_night.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     )
 
     # Sunday night is not Monday-owned
@@ -975,9 +911,7 @@ def test_overnight_window_owned_by_start_day():
         datetime(2026, 11, 1, 23, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
     assert _is_pass(
-        sun_night.pre_resolve(
-            "example.com.", QTYPE.A, _question("example.com."), _ctx()
-        )
+        sun_night.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     )
 
 
@@ -996,17 +930,13 @@ def test_days_only_rule_defaults_to_full_day_window():
     saturday = _make_plugin(
         datetime(2026, 11, 7, 12, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    decision = saturday.pre_resolve(
-        "example.com.", QTYPE.A, _question("example.com."), _ctx()
-    )
+    decision = saturday.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
     assert decision is not None and decision.action == "deny"
 
     friday = _make_plugin(
         datetime(2026, 11, 6, 12, 0, tzinfo=UTC), timezone="UTC", time_rules=rules
     )
-    assert _is_pass(
-        friday.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx())
-    )
+    assert _is_pass(friday.pre_resolve("example.com.", QTYPE.A, _question("example.com."), _ctx()))
 
 
 def test_window_matches_helper_unit():

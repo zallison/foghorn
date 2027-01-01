@@ -716,33 +716,19 @@ def test_admin_validate_record_mutation_policies(monkeypatch) -> None:
     assert result["qtype"] == 1
 
     plugin._dns_update_config = {"zones": [{"zone": "example."}]}
-    monkeypatch.setattr(
-        update_processor, "verify_name_authorization", lambda *a, **k: False
-    )
-    result = plugin.admin_validate_record_mutation(
-        owner="host.example", qtype="A", value="1.2.3.4"
-    )
+    monkeypatch.setattr(update_processor, "verify_name_authorization", lambda *a, **k: False)
+    result = plugin.admin_validate_record_mutation(owner="host.example", qtype="A", value="1.2.3.4")
     assert result["allowed"] is False
     assert "owner blocked" in result["reason"]
 
-    monkeypatch.setattr(
-        update_processor, "verify_name_authorization", lambda *a, **k: True
-    )
-    monkeypatch.setattr(
-        update_processor, "verify_value_authorization", lambda *a, **k: False
-    )
-    result = plugin.admin_validate_record_mutation(
-        owner="host.example", qtype="A", value="1.2.3.4"
-    )
+    monkeypatch.setattr(update_processor, "verify_name_authorization", lambda *a, **k: True)
+    monkeypatch.setattr(update_processor, "verify_value_authorization", lambda *a, **k: False)
+    result = plugin.admin_validate_record_mutation(owner="host.example", qtype="A", value="1.2.3.4")
     assert result["allowed"] is False
     assert "value blocked" in result["reason"]
 
-    monkeypatch.setattr(
-        update_processor, "verify_value_authorization", lambda *a, **k: True
-    )
-    result = plugin.admin_validate_record_mutation(
-        owner="host.example", qtype="A", value="1.2.3.4"
-    )
+    monkeypatch.setattr(update_processor, "verify_value_authorization", lambda *a, **k: True)
+    result = plugin.admin_validate_record_mutation(owner="host.example", qtype="A", value="1.2.3.4")
     assert result["allowed"] is True
 
 
@@ -781,9 +767,7 @@ def test_admin_optional_journal_writer_branches(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(journal, "JournalWriter", _FakeWriter)
 
-    plugin._dns_update_config = {
-        "persistence": {"enabled": True, "state_dir": str(tmp_path)}
-    }
+    plugin._dns_update_config = {"persistence": {"enabled": True, "state_dir": str(tmp_path)}}
     writer = plugin._admin_optional_journal_writer("example.")
     assert writer.base_dir == str(tmp_path)
 

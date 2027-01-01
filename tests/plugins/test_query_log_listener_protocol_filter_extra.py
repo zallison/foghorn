@@ -330,9 +330,7 @@ def test_clear_filter_normalizer_blank_listener_and_protocol_dropped() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _insert_row(
-    store: SqliteStatsStore, *, protocol: str, listener_id: str = "0.0.0.0:53"
-) -> None:
+def _insert_row(store: SqliteStatsStore, *, protocol: str, listener_id: str = "0.0.0.0:53") -> None:
     """Insert one query_log row with the given protocol/listener_id."""
 
     store._conn.execute(
@@ -502,9 +500,7 @@ def test_sqlite_clear_listener_id_exact() -> None:
     _insert_row(store, protocol="udp", listener_id="0.0.0.0:53")
     _insert_row(store, protocol="udp", listener_id="127.0.0.1:5353")
 
-    result = store.clear_query_log(
-        filters={"listener_id": "127.0.0.1:5353"}, dry_run=False
-    )
+    result = store.clear_query_log(filters={"listener_id": "127.0.0.1:5353"}, dry_run=False)
     assert result["matched"] == 1
     assert result["deleted"] == 1
 
@@ -792,9 +788,6 @@ def test_aggregate_params_protocol_and_listener_validation() -> None:
         "end": "2026-01-01T01:00:00Z",
     }
     assert QueryLogAggregateParams(**base, protocol="Secure").protocol == "secure"
-    assert (
-        QueryLogAggregateParams(**base, listener_id=" 0.0.0.0:53 ").listener_id
-        == "0.0.0.0:53"
-    )
+    assert QueryLogAggregateParams(**base, listener_id=" 0.0.0.0:53 ").listener_id == "0.0.0.0:53"
     with pytest.raises(ValidationError):
         QueryLogAggregateParams(**base, protocol="p" * 17)

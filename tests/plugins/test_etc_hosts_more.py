@@ -104,9 +104,7 @@ def test_admin_validate_name_and_ip_branches() -> None:
     """
 
     plugin = EtcHosts()
-    name, value = plugin._admin_validate_name_and_ip(
-        name="HOST.example.", value=" 10.0.0.5 "
-    )
+    name, value = plugin._admin_validate_name_and_ip(name="HOST.example.", value=" 10.0.0.5 ")
     assert name == "host.example"
     assert value == "10.0.0.5"
 
@@ -147,16 +145,12 @@ def test_admin_policy_allows_branches() -> None:
     allow_ips = EtcHosts(admin_allow_update_ips=["10.0.0.0/24"])
     ok4, reason4 = allow_ips._admin_policy_allows(name="host.example", value="10.0.0.9")
     assert ok4 is True
-    ok5, reason5 = allow_ips._admin_policy_allows(
-        name="host.example", value="192.168.1.1"
-    )
+    ok5, reason5 = allow_ips._admin_policy_allows(name="host.example", value="192.168.1.1")
     assert ok5 is False
     assert reason5 == "value not allowed by admin_allow_update_ips"
 
     block_ips = EtcHosts(admin_block_update_ips=["192.168.0.0/16"])
-    ok6, reason6 = block_ips._admin_policy_allows(
-        name="host.example", value="192.168.5.5"
-    )
+    ok6, reason6 = block_ips._admin_policy_allows(name="host.example", value="192.168.5.5")
     assert ok6 is False
     assert reason6 == "value blocked by admin_block_update_ips"
     ok7, _ = block_ips._admin_policy_allows(name="host.example", value="10.0.0.1")
@@ -182,9 +176,7 @@ def test_admin_validate_record_mutation(tmp_path) -> None:
         "reason": None,
     }
 
-    blocked = plugin.admin_validate_record_mutation(
-        name="blocked.example", value="10.0.0.8"
-    )
+    blocked = plugin.admin_validate_record_mutation(name="blocked.example", value="10.0.0.8")
     assert blocked["allowed"] is False
     assert blocked["reason"] == "name blocked by admin_block_names"
 
@@ -225,13 +217,9 @@ def test_admin_apply_record_mutation_persist_and_memory(tmp_path) -> None:
         name="new.example", value="10.0.0.10", persist=True
     )
     assert appended["file_path"] == str(hosts_file)
-    assert "10.0.0.10 new.example # foghorn-admin" in hosts_file.read_text(
-        encoding="utf-8"
-    )
+    assert "10.0.0.10 new.example # foghorn-admin" in hosts_file.read_text(encoding="utf-8")
 
-    temporary = plugin.admin_apply_record_mutation(
-        name="temp.example", value="10.0.0.11"
-    )
+    temporary = plugin.admin_apply_record_mutation(name="temp.example", value="10.0.0.11")
     assert temporary["persisted"] is False
     assert temporary["file_path"] is None
     assert plugin.hosts["temp.example"] == "10.0.0.11"
@@ -268,9 +256,7 @@ def test_admin_apply_record_mutation_error_paths(tmp_path) -> None:
     )
     no_paths.file_paths = [str(hosts_file)]
     with pytest.raises(ValueError, match="no editable file paths"):
-        no_paths.admin_apply_record_mutation(
-            name="ok.example", value="10.0.0.1", persist=True
-        )
+        no_paths.admin_apply_record_mutation(name="ok.example", value="10.0.0.1", persist=True)
 
     with pytest.raises(ValueError, match="not allowed by admin_editable_file_paths"):
         plugin.admin_apply_record_mutation(
@@ -292,9 +278,7 @@ def test_admin_delete_record_mutation(tmp_path) -> None:
     """
 
     hosts_file = tmp_path / "editable"
-    hosts_file.write_text(
-        "10.0.0.1 gone.example\n10.0.0.2 stay.example\n", encoding="utf-8"
-    )
+    hosts_file.write_text("10.0.0.1 gone.example\n10.0.0.2 stay.example\n", encoding="utf-8")
     plugin = EtcHosts(
         file_paths=[str(hosts_file)],
         admin_editable_file_paths=[str(hosts_file)],

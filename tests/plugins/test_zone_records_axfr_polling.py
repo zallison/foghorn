@@ -107,9 +107,7 @@ def test_start_axfr_polling_no_zones_noop(monkeypatch) -> None:
       - None: Asserts _axfr_poll_thread is not created.
     """
     monkeypatch.setattr(axfr_polling.threading, "Thread", _FakeThread, raising=True)
-    monkeypatch.setattr(
-        axfr_polling.threading, "Event", lambda: _FakeEvent([]), raising=True
-    )
+    monkeypatch.setattr(axfr_polling.threading, "Event", lambda: _FakeEvent([]), raising=True)
 
     plugin = _Plugin([])
     axfr_polling.start_axfr_polling(plugin)
@@ -127,9 +125,7 @@ def test_start_axfr_polling_no_intervals_noop(monkeypatch) -> None:
       - None: Asserts _axfr_poll_thread is not created.
     """
     monkeypatch.setattr(axfr_polling.threading, "Thread", _FakeThread, raising=True)
-    monkeypatch.setattr(
-        axfr_polling.threading, "Event", lambda: _FakeEvent([]), raising=True
-    )
+    monkeypatch.setattr(axfr_polling.threading, "Event", lambda: _FakeEvent([]), raising=True)
 
     plugin = _Plugin(
         [
@@ -328,9 +324,7 @@ def test_start_axfr_polling_requires_load_records(monkeypatch) -> None:
             self._axfr_zones = [{"zone": "example.com", "poll_interval_seconds": 2}]
 
     monkeypatch.setattr(axfr_polling.threading, "Thread", _FakeThread, raising=True)
-    monkeypatch.setattr(
-        axfr_polling.threading, "Event", lambda: _FakeEvent([]), raising=True
-    )
+    monkeypatch.setattr(axfr_polling.threading, "Event", lambda: _FakeEvent([]), raising=True)
 
     with pytest.raises(ValueError, match="plugin._load_records"):
         axfr_polling.start_axfr_polling(_NoLoader())

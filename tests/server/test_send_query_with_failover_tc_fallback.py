@@ -31,9 +31,7 @@ def test_tc_bit_udp_fallbacks_to_tcp(monkeypatch):
     r2.header.tc = 0
     good = r2.pack()
 
-    def fake_tcp_query(
-        host, port, query_bytes, connect_timeout_ms=0, read_timeout_ms=0
-    ):
+    def fake_tcp_query(host, port, query_bytes, connect_timeout_ms=0, read_timeout_ms=0):
         return good
 
     # udp_query is imported locally inside send_query_with_failover, so patch the transport function
@@ -45,9 +43,7 @@ def test_tc_bit_udp_fallbacks_to_tcp(monkeypatch):
 
     upstreams = [{"host": "1.1.1.1", "port": 53, "transport": "udp"}]
 
-    resp, used, reason = srv.send_query_with_failover(
-        q, upstreams, 500, "example.com", QTYPE.A
-    )
+    resp, used, reason = srv.send_query_with_failover(q, upstreams, 500, "example.com", QTYPE.A)
 
     # We expect TCP fallback to be used and a successful response
     assert used["transport"] == "tcp"

@@ -373,9 +373,7 @@ def test_pve_client_ensure_ticket_post_and_cache() -> None:
 
     mod = _mod()
     sess = _FakeSession(
-        post_responses=[
-            _FakeResp(body={"data": {"ticket": "T1", "CSRFPreventionToken": "C1"}})
-        ]
+        post_responses=[_FakeResp(body={"data": {"ticket": "T1", "CSRFPreventionToken": "C1"}})]
     )
     client = mod._PveClient(
         base_url="https://pve.example:8006",
@@ -464,9 +462,7 @@ def test_pve_client_get_json_ticket_csrf_header() -> None:
 
     mod = _mod()
     sess = _FakeSession(
-        post_responses=[
-            _FakeResp(body={"data": {"ticket": "T", "CSRFPreventionToken": "C"}})
-        ],
+        post_responses=[_FakeResp(body={"data": {"ticket": "T", "CSRFPreventionToken": "C"}})],
         get_responses=[_FakeResp(body={"data": "ok"})],
     )
     client = mod._PveClient(
@@ -557,15 +553,11 @@ def test_setup_include_types_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     """
 
     assert _setup_plugin(monkeypatch, include_types="qemu")._include_types == ["qemu"]
-    assert _setup_plugin(
-        monkeypatch, include_types=["vm", "ct", "bogus"]
-    )._include_types == [
+    assert _setup_plugin(monkeypatch, include_types=["vm", "ct", "bogus"])._include_types == [
         "qemu",
         "lxc",
     ]
-    assert _setup_plugin(
-        monkeypatch, include_types=["kvm", "container"]
-    )._include_types == [
+    assert _setup_plugin(monkeypatch, include_types=["kvm", "container"])._include_types == [
         "qemu",
         "lxc",
     ]
@@ -875,9 +867,7 @@ def test_extract_lxc_interface_ips_all_shapes(monkeypatch: pytest.MonkeyPatch) -
     assert v6 == [V6]
 
     # Dict with "result" key.
-    v4b, _ = plugin._extract_lxc_interface_ips(
-        {"result": [{"name": "eth0", "inet": V4}]}
-    )
+    v4b, _ = plugin._extract_lxc_interface_ips({"result": [{"name": "eth0", "inet": V4}]})
     assert v4b == [V4]
 
     # Non-list, non-dict -> empty.
@@ -1024,9 +1014,7 @@ def test_resolve_guest_agent_fail_falls_to_status(
         "nodes/pve1/qemu/100/status/current": {"ip": V4B},
         "nodes/pve1/qemu/100/config": {"ipconfig0": f"ip={V4B}/24"},
     }
-    client = _RouteClient(
-        routes, raises={"nodes/pve1/qemu/100/agent/network-get-interfaces"}
-    )
+    client = _RouteClient(routes, raises={"nodes/pve1/qemu/100/agent/network-get-interfaces"})
     v4, v6, hostname = plugin._resolve_guest_addresses(client, _guest())
     assert v4 == [V4B]
     assert v6 == []
@@ -1058,9 +1046,7 @@ def test_resolve_guest_lxc_interfaces_and_config_fallback(
         ],
     }
     client = _RouteClient(routes)
-    v4, _, _ = plugin._resolve_guest_addresses(
-        client, _guest(vmid=200, type="lxc", name="ct")
-    )
+    v4, _, _ = plugin._resolve_guest_addresses(client, _guest(vmid=200, type="lxc", name="ct"))
     assert v4 == [V4]
 
     # No interfaces anywhere -> config fallback supplies the address.
@@ -1068,9 +1054,7 @@ def test_resolve_guest_lxc_interfaces_and_config_fallback(
         "nodes/pve1/lxc/200/config": {"ipconfig0": f"ip={V4B}/24,gw=192.0.2.1"},
     }
     client2 = _RouteClient(routes2)
-    v4b, _, _ = plugin._resolve_guest_addresses(
-        client2, _guest(vmid=200, type="lxc", name="ct")
-    )
+    v4b, _, _ = plugin._resolve_guest_addresses(client2, _guest(vmid=200, type="lxc", name="ct"))
     assert v4b == [V4B]
 
 
@@ -1168,9 +1152,7 @@ def test_names_for_guest_variants(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # publish_vmid adds vm<N> / ct<N> candidates.
     plugin_vmid = _bare_with_attrs(publish_vmid=True)
-    _, published2 = plugin_vmid._names_for_guest(
-        _guest(name="web", vmid=101), None, "pve.example"
-    )
+    _, published2 = plugin_vmid._names_for_guest(_guest(name="web", vmid=101), None, "pve.example")
     assert "vm101.pve.example" in published2
     _, published2b = plugin_vmid._names_for_guest(
         _guest(name="ct", vmid=105, type="lxc"), None, "pve.example"
@@ -1178,9 +1160,7 @@ def test_names_for_guest_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "ct105.pve.example" in published2b
 
     # Guest name empty -> vmid-only names (vm for qemu, ct for lxc).
-    _, published3 = plugin._names_for_guest(
-        _guest(name="", vmid=102), None, "pve.example"
-    )
+    _, published3 = plugin._names_for_guest(_guest(name="", vmid=102), None, "pve.example")
     assert published3 == ["vm102.pve.example"]
     _, published3b = plugin._names_for_guest(
         _guest(name="", vmid=103, type="lxc"), None, "pve.example"
@@ -1194,9 +1174,7 @@ def test_names_for_guest_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "web-agent.pve.example" in published4
 
     # Empty guest name falls back to the agent hostname.
-    _, published4b = plugin._names_for_guest(
-        _guest(name="", vmid=106), "agenthost", "pve.example"
-    )
+    _, published4b = plugin._names_for_guest(_guest(name="", vmid=106), "agenthost", "pve.example")
     assert published4b[0] == "agenthost.pve.example"
 
     # publish_tags appends tag-derived names (str and list forms).
@@ -1368,9 +1346,7 @@ def test_fetch_cluster_nodes_exception_and_shapes(
 
     assert plugin._fetch_cluster_nodes(_C(None, raises=True)) == []
     assert plugin._fetch_cluster_nodes(_C({"data": []})) == []
-    assert plugin._fetch_cluster_nodes(_C([{"node": "pve1"}, "junk"])) == [
-        {"node": "pve1"}
-    ]
+    assert plugin._fetch_cluster_nodes(_C([{"node": "pve1"}, "junk"])) == [{"node": "pve1"}]
 
 
 def test_reload_no_endpoints_and_client_none(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1463,9 +1439,7 @@ def test_reload_filters_and_ttl_override(monkeypatch: pytest.MonkeyPatch) -> Non
         ],
         "nodes/pve1/qemu/4/agent/network-get-interfaces": _agent_payload(V4),
     }
-    plugin = _reload_plugin(
-        monkeypatch, _endpoints=[_ep(ttl=999)], _include_types=["qemu"]
-    )
+    plugin = _reload_plugin(monkeypatch, _endpoints=[_ep(ttl=999)], _include_types=["qemu"])
     client = _RouteClient(routes)
     monkeypatch.setattr(plugin, "_get_client", lambda ep: client)
     plugin._reload_from_proxmox()
@@ -1475,9 +1449,7 @@ def test_reload_filters_and_ttl_override(monkeypatch: pytest.MonkeyPatch) -> Non
     assert [g["vmid"] for g in plugin._guests_meta] == [4]
 
     # Unparsable endpoint TTL falls back to the plugin-level TTL.
-    plugin2 = _reload_plugin(
-        monkeypatch, _endpoints=[_ep(ttl="abc")], _include_types=["qemu"]
-    )
+    plugin2 = _reload_plugin(monkeypatch, _endpoints=[_ep(ttl="abc")], _include_types=["qemu"])
     monkeypatch.setattr(plugin2, "_get_client", lambda ep: client)
     plugin2._reload_from_proxmox()
     assert plugin2._ttl_v4 == {"keep.pve.example": 300}
@@ -1617,17 +1589,13 @@ def test_get_admin_pages_and_descriptor(monkeypatch: pytest.MonkeyPatch) -> None
     assert descriptor["name"] == "proxmox"
     assert descriptor["title"] == "Proxmox (proxmox)"
     assert descriptor["kind"] == "proxmox_hosts"
-    assert (
-        descriptor["endpoints"]["snapshot"] == "/api/v1/plugins/proxmox/proxmox_hosts"
-    )
+    assert descriptor["endpoints"]["snapshot"] == "/api/v1/plugins/proxmox/proxmox_hosts"
 
     # Explicit plugin name flows into title and snapshot URL.
     plugin.name = "my-pve"
     descriptor2 = plugin.get_admin_ui_descriptor()
     assert descriptor2["title"] == "Proxmox (my-pve)"
-    assert (
-        descriptor2["endpoints"]["snapshot"] == "/api/v1/plugins/my-pve/proxmox_hosts"
-    )
+    assert descriptor2["endpoints"]["snapshot"] == "/api/v1/plugins/my-pve/proxmox_hosts"
 
     # Empty name falls back to the plain title.
     plugin3 = _reload_plugin(monkeypatch)
@@ -1711,9 +1679,7 @@ def test_setup_token_secret_resolution_failure_skips_endpoint(
     monkeypatch.setattr(secrets_resolve, "resolve_secret_string", fake_resolve)
     plugin = _setup_plugin(
         monkeypatch,
-        endpoints=[
-            {"url": "https://a:8006", "token_id": "u", "token_secret": {"boom": True}}
-        ],
+        endpoints=[{"url": "https://a:8006", "token_id": "u", "token_secret": {"boom": True}}],
     )
     assert plugin._endpoints == []
 

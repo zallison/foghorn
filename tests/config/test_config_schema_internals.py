@@ -18,9 +18,7 @@ import pytest
 from foghorn.config import config_schema as config_schema_mod
 
 
-def test_normalize_cache_config_treats_null_module_as_none_alias_and_strips_null_config() -> (
-    None
-):
+def test_normalize_cache_config_treats_null_module_as_none_alias_and_strips_null_config() -> None:
     """Brief: _normalize_cache_config_for_validation handles null module/config.
 
     Inputs:
@@ -361,9 +359,7 @@ def test_normalize_plugin_entries_strips_disabled_only() -> None:
     plugins = cfg["plugins"]
     assert len(plugins) == 3
     assert "a" not in {
-        getattr(p, "get", lambda *_: None)("module")
-        for p in plugins
-        if isinstance(p, dict)
+        getattr(p, "get", lambda *_: None)("module") for p in plugins if isinstance(p, dict)
     }
     # Entry "c" keeps explicit priority untouched; only comment is stripped.
     entry_c = next(p for p in plugins if isinstance(p, dict) and p.get("module") == "c")
@@ -412,9 +408,7 @@ def test_normalize_plugin_entries_rejects_unsupported_hooks_keys() -> None:
         ]
     }
 
-    with pytest.raises(
-        ValueError, match=r"plugins\[0\]\.hooks contains unsupported key"
-    ):
+    with pytest.raises(ValueError, match=r"plugins\[0\]\.hooks contains unsupported key"):
         config_schema_mod._normalize_plugin_entries_for_validation(cfg)
 
 
@@ -497,9 +491,7 @@ def test_format_errors_includes_paths_and_schema_paths() -> None:
     """
 
     errors: List[Any] = [
-        SimpleNamespace(
-            path=["foo"], schema_path=["properties", "foo"], message="is bad"
-        ),
+        SimpleNamespace(path=["foo"], schema_path=["properties", "foo"], message="is bad"),
         SimpleNamespace(path=[], schema_path=["root"], message="root error"),
     ]
 
@@ -565,9 +557,7 @@ def test_validate_config_raises_when_schema_file_missing(tmp_path: Path) -> None
         config_schema_mod.validate_config(cfg, schema_path=missing)
 
 
-def test_validate_config_raises_when_schema_load_fails(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_validate_config_raises_when_schema_load_fails(tmp_path: Path, monkeypatch) -> None:
     """Brief: validate_config raises when _load_schema fails.
 
     Inputs:
@@ -587,15 +577,11 @@ def test_validate_config_raises_when_schema_load_fails(
     monkeypatch.setattr(config_schema_mod, "_load_schema", _boom)
 
     cfg: Dict[str, Any] = {"listen": {"host": "127.0.0.1", "port": 5353}}
-    with pytest.raises(
-        ValueError, match=r"Failed to load or parse configuration schema"
-    ):
+    with pytest.raises(ValueError, match=r"Failed to load or parse configuration schema"):
         config_schema_mod.validate_config(cfg, schema_path=path)
 
 
-def test_validate_config_raises_when_jsonschema_not_installed(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_validate_config_raises_when_jsonschema_not_installed(tmp_path: Path, monkeypatch) -> None:
     """Brief: validate_config raises when Draft202012Validator is None.
 
     Inputs:
@@ -616,9 +602,7 @@ def test_validate_config_raises_when_jsonschema_not_installed(
         config_schema_mod.validate_config(cfg, schema_path=path)
 
 
-def test_validate_config_handles_non_extra_and_extra_errors(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_validate_config_handles_non_extra_and_extra_errors(monkeypatch, tmp_path: Path) -> None:
     """Brief: validate_config treats non-extra errors as fatal regardless of unknown_keys.
 
     Inputs:
@@ -661,9 +645,7 @@ def test_validate_config_handles_non_extra_and_extra_errors(
     assert "foo" in msg and "bar" in msg
 
 
-def test_validate_config_extra_property_policy_variants(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_validate_config_extra_property_policy_variants(monkeypatch, tmp_path: Path) -> None:
     """Brief: validate_config honors ignore/warn/error for extra-property errors.
 
     Inputs:

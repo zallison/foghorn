@@ -42,8 +42,7 @@ def test_normalize_generate_policy_warning_redacts_raw_value(
 
     assert normalized == "maybe"
     assert any(
-        "unsupported dnssec_signing.generate value" in rec.getMessage()
-        for rec in caplog.records
+        "unsupported dnssec_signing.generate value" in rec.getMessage() for rec in caplog.records
     )
     assert all(secret_value not in rec.getMessage() for rec in caplog.records)
 
@@ -104,8 +103,5 @@ def test_auto_sign_skip_warning_redacts_exception_text(
         )
 
     messages = [rec.getMessage() for rec in caplog.records]
-    assert any(
-        "ZoneRecords DNSSEC auto-sign skipped for example.com" in msg
-        for msg in messages
-    )
+    assert any("ZoneRecords DNSSEC auto-sign skipped for example.com" in msg for msg in messages)
     assert all(secret_value not in msg for msg in messages)

@@ -100,9 +100,7 @@ def test_enforce_ceiling_empty_response_passes_through() -> None:
     """
 
     req = DNSRecord.question("example.com", "A")
-    out = udp_server.enforce_udp_response_size_ceiling(
-        req.pack(), b"", server_max_bytes=1232
-    )
+    out = udp_server.enforce_udp_response_size_ceiling(req.pack(), b"", server_max_bytes=1232)
     assert out == b""
 
 
@@ -122,9 +120,7 @@ def test_enforce_ceiling_non_bytes_response_passes_through() -> None:
 
     req = DNSRecord.question("example.com", "A")
     sentinel = NoBytes()
-    out = udp_server.enforce_udp_response_size_ceiling(
-        req.pack(), sentinel, server_max_bytes=1232
-    )
+    out = udp_server.enforce_udp_response_size_ceiling(req.pack(), sentinel, server_max_bytes=1232)
     assert out is sentinel
 
 
@@ -182,9 +178,7 @@ def test_enforce_ceiling_truncated_response_gets_tc_header() -> None:
 
     req = DNSRecord.question("example.com", "A")
     truncated = req.pack()[:-2]
-    out = udp_server.enforce_udp_response_size_ceiling(
-        req.pack(), truncated, server_max_bytes=10
-    )
+    out = udp_server.enforce_udp_response_size_ceiling(req.pack(), truncated, server_max_bytes=10)
     assert len(out) == 12
     flags = int.from_bytes(out[2:4], "big")
     assert flags & 0x8000  # QR

@@ -87,9 +87,7 @@ def test_schedule_cache_refresh_clears_inflight_when_submit_rejected(
         srv._BG_CACHE_INFLIGHT.discard(key)
 
 
-def test_schedule_notify_axfr_refresh_coalesces(
-    monkeypatch, set_runtime_snapshot
-) -> None:
+def test_schedule_notify_axfr_refresh_coalesces(monkeypatch, set_runtime_snapshot) -> None:
     """Brief: _schedule_notify_axfr_refresh submits at most one task per zone.
 
     Inputs:

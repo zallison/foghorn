@@ -135,9 +135,7 @@ def test_send_notify_for_zones_blocks_private_targets_by_default(monkeypatch) ->
             self._axfr_notify_min_interval_seconds = 0.0
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "send_notify_to_target",
@@ -163,9 +161,7 @@ def test_send_notify_for_zones_throttles_repeated_sends(monkeypatch) -> None:
             ]
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "send_notify_to_target",
@@ -235,9 +231,7 @@ def test_send_notify_for_zones_blocks_mixed_public_private_resolution(
             self._axfr_notify_min_interval_seconds = 0.0
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "_resolve_target_ips",
@@ -311,9 +305,7 @@ def test_send_notify_for_zones_allows_target_when_hostname_is_allowlisted(
             self._axfr_notify_target_allowlist_hosts = {"notify.example.com"}
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "send_notify_to_target",
@@ -346,9 +338,7 @@ def test_send_notify_for_zones_allows_target_when_ip_matches_allowlist_cidr(
             ]
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "_resolve_target_ips",
@@ -387,9 +377,7 @@ def test_send_notify_for_zones_blocks_target_when_resolution_mixes_allowlisted_a
             ]
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "_resolve_target_ips",
@@ -420,9 +408,7 @@ def test_send_notify_for_zones_allows_target_when_allowlist_unset(monkeypatch) -
             self._axfr_notify_allow_private_targets = True
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "send_notify_to_target",
@@ -513,9 +499,7 @@ def test_send_notify_for_zones_blocks_ipv6_ula_targets_by_default(monkeypatch) -
             self._axfr_notify_min_interval_seconds = 0.0
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "send_notify_to_target",
@@ -539,9 +523,7 @@ def test_send_notify_for_zones_allows_ipv6_global_target(monkeypatch) -> None:
             self._axfr_notify_min_interval_seconds = 0.0
 
     calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        notify, "_is_local_notify_target", lambda _t: False, raising=True
-    )
+    monkeypatch.setattr(notify, "_is_local_notify_target", lambda _t: False, raising=True)
     monkeypatch.setattr(
         notify,
         "send_notify_to_target",

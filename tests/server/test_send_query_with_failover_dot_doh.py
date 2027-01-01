@@ -158,9 +158,7 @@ def test_failover_dot_branch(dot_echo):
             "tls": {"verify": False},
         }
     ]
-    resp, used, reason = srv.send_query_with_failover(
-        q, upstreams, 800, "example.com", 1
-    )
+    resp, used, reason = srv.send_query_with_failover(q, upstreams, 800, "example.com", 1)
     assert resp is not None and reason == "ok"
 
 
@@ -173,7 +171,5 @@ def test_failover_doh_branch(doh_server):
             "method": "POST",
         }
     ]
-    resp, used, reason = srv.send_query_with_failover(
-        q, upstreams, 800, "example.com", 1
-    )
+    resp, used, reason = srv.send_query_with_failover(q, upstreams, 800, "example.com", 1)
     assert resp is not None and reason == "ok"

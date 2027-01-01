@@ -144,8 +144,6 @@ def test_sigusr1_resets_stats_and_notifies_plugins(monkeypatch, caplog):
 
     assert rc == 0
     # Ensure statistics were reset via SIGUSR1
-    assert any(
-        "SIGUSR1: statistics reset completed" in r.message for r in caplog.records
-    )
+    assert any("SIGUSR1: statistics reset completed" in r.message for r in caplog.records)
     # Ensure plugins were invoked via SIGUSR1 path (unified hook)
     assert all(p.seen == ["SIGUSR1"] for p in plugins)

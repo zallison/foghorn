@@ -108,14 +108,8 @@ def test_rr_builders() -> None:
 def test_format_exception_brief_handles_empty_message() -> None:
     """Brief: bare NotImplementedError still yields a useful type name."""
 
-    assert (
-        hosts_common.format_exception_brief(NotImplementedError())
-        == "NotImplementedError"
-    )
-    assert (
-        hosts_common.format_exception_brief(RuntimeError("boom"))
-        == "RuntimeError: boom"
-    )
+    assert hosts_common.format_exception_brief(NotImplementedError()) == "NotImplementedError"
+    assert hosts_common.format_exception_brief(RuntimeError("boom")) == "RuntimeError: boom"
 
 
 def test_dns_names_from_labels_parses_and_validates() -> None:
@@ -132,9 +126,9 @@ def test_dns_names_from_labels_parses_and_validates() -> None:
         "api",
         "web",
     ]
-    assert hosts_common.dns_names_from_labels(
-        {"DNS_NAME": "Api.Internal"}, "dns_name"
-    ) == ["api.internal"]
+    assert hosts_common.dns_names_from_labels({"DNS_NAME": "Api.Internal"}, "dns_name") == [
+        "api.internal"
+    ]
     assert hosts_common.dns_names_from_labels({"dns_name": "_bad,ok"}) == ["ok"]
     assert hosts_common.dns_names_from_labels({}, "dns_name") == []
     assert hosts_common.is_valid_dns_hostname("api.internal") is True
@@ -188,9 +182,7 @@ def test_endpoint_label_and_min_positive_interval() -> None:
     assert hosts_common.endpoint_label({}, default="endpoint") == "endpoint"
 
     assert (
-        hosts_common.min_positive_interval(
-            [{"interval": 0}, {"interval": 30}, {"interval": 10}]
-        )
+        hosts_common.min_positive_interval([{"interval": 0}, {"interval": 30}, {"interval": 10}])
         == 10.0
     )
     assert hosts_common.min_positive_interval([{"interval": 0}]) is None

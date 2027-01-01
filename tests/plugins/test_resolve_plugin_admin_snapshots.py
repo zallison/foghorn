@@ -57,9 +57,7 @@ def _maybe_setup(plugin: object) -> None:
     "factory",
     [
         lambda tmp: Echo(name="echo"),
-        lambda tmp: AccessControl(
-            name="access_control", default="allow", allow=[], deny=[]
-        ),
+        lambda tmp: AccessControl(name="access_control", default="allow", allow=[], deny=[]),
         lambda tmp: FileDownloader(
             name="file_downloader",
             download_path=str(tmp / "lists"),
@@ -71,9 +69,7 @@ def _maybe_setup(plugin: object) -> None:
             name="flaky_server", seed=123, servfail_percent=0.0, nxdomain_percent=0.0
         ),
         lambda tmp: RateLimit(name="rate_limit", db_path=str(tmp / "rate_limit.db")),
-        lambda tmp: SshKeys(
-            name="ssh_keys", db_path=str(tmp / "ssh_keys.db"), targets=[]
-        ),
+        lambda tmp: SshKeys(name="ssh_keys", db_path=str(tmp / "ssh_keys.db"), targets=[]),
         lambda tmp: UpstreamRouter(
             name="upstream_router",
             routes=[

@@ -425,15 +425,11 @@ def test_load_list_from_file_warns_only_when_no_supported_entries(tmp_path, capl
     caplog.set_level("WARNING")
     with closing(p.conn):
         p.load_list_from_file(str(unsupported_only), mode="deny")
-        assert any(
-            "unsupported list format" in rec.getMessage() for rec in caplog.records
-        )
+        assert any("unsupported list format" in rec.getMessage() for rec in caplog.records)
 
         caplog.clear()
         p.load_list_from_file(str(mixed), mode="deny")
-        assert not any(
-            "unsupported list format" in rec.getMessage() for rec in caplog.records
-        )
+        assert not any("unsupported list format" in rec.getMessage() for rec in caplog.records)
         assert p.is_allowed("ok.example") is False
 
 
@@ -651,9 +647,7 @@ def test_load_list_from_file_json_non_object_line(monkeypatch, tmp_path, caplog)
     with closing(p.conn):
         p.load_list_from_file(str(f), mode="allow")
 
-    assert any(
-        "JSON domain line not an object" in r.getMessage() for r in caplog.records
-    )
+    assert any("JSON domain line not an object" in r.getMessage() for r in caplog.records)
 
 
 def test_blocked_ips_file_json_non_object_line(monkeypatch, tmp_path, caplog):

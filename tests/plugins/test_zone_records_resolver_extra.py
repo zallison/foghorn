@@ -84,9 +84,7 @@ def test_get_any_query_policy_bad_limit_values() -> None:
     assert rrset_limit == resolver._DEFAULT_ANY_ANSWER_RRSET_LIMIT
     assert record_limit == resolver._DEFAULT_ANY_ANSWER_RECORD_LIMIT
 
-    plugin_ok = SimpleNamespace(
-        config={"any_query_enabled": True, "any_answer_rrset_limit": 5}
-    )
+    plugin_ok = SimpleNamespace(config={"any_query_enabled": True, "any_answer_rrset_limit": 5})
     enabled_ok, rrset_ok, record_ok = resolver._get_any_query_policy(plugin_ok)
     assert enabled_ok is True
     assert rrset_ok == 5
@@ -120,15 +118,10 @@ def test_search_alias_applies_excluded_and_empty_names() -> None:
       - None; asserts False for excluded qtype and empty owner names.
     """
 
-    assert (
-        resolver._search_alias_applies("a.example", "b.example", int(QTYPE.ANY))
-        is False
-    )
+    assert resolver._search_alias_applies("a.example", "b.example", int(QTYPE.ANY)) is False
     assert resolver._search_alias_applies("", "b.example", int(QTYPE.A)) is False
     assert resolver._search_alias_applies("a.example", "", int(QTYPE.A)) is False
-    assert (
-        resolver._search_alias_applies("a.example", "b.example", int(QTYPE.A)) is True
-    )
+    assert resolver._search_alias_applies("a.example", "b.example", int(QTYPE.A)) is True
 
 
 def test_min_rrset_ttl_bad_and_nonpositive_entries() -> None:
@@ -175,17 +168,13 @@ def test_get_reverse_ptr_values_variants() -> None:
         _records_lock=threading.Lock(),
         records={(owner, ptr_code): (300, ("h3.example",), {"dns"})},
     )
-    assert resolver._get_reverse_ptr_values(plugin_with_lock, owner, ptr_code) == [
-        "h3.example"
-    ]
+    assert resolver._get_reverse_ptr_values(plugin_with_lock, owner, ptr_code) == ["h3.example"]
 
     plugin_missing = SimpleNamespace(records={})
     assert resolver._get_reverse_ptr_values(plugin_missing, owner, ptr_code) == []
 
     plugin_two_tuple = SimpleNamespace(records={(owner, ptr_code): (300, "h4.example")})
-    assert resolver._get_reverse_ptr_values(plugin_two_tuple, owner, ptr_code) == [
-        "h4.example"
-    ]
+    assert resolver._get_reverse_ptr_values(plugin_two_tuple, owner, ptr_code) == ["h4.example"]
 
     plugin_overlong = SimpleNamespace(records={(owner, ptr_code): (1, 2, 3, 4)})
     assert resolver._get_reverse_ptr_values(plugin_overlong, owner, ptr_code) == []
@@ -210,17 +199,13 @@ def test_targets_match_reverse_ptr_hostname_variants() -> None:
 
     plugin_a = _TargetsPlugin()
     assert (
-        resolver._targets_match_reverse_ptr_hostname(
-            plugin_a, ctx, reverse_owner, int(QTYPE.A)
-        )
+        resolver._targets_match_reverse_ptr_hostname(plugin_a, ctx, reverse_owner, int(QTYPE.A))
         is False
     )
 
     plugin_b = _TargetsPlugin()
     assert (
-        resolver._targets_match_reverse_ptr_hostname(
-            plugin_b, ctx, "example.com", ptr_code
-        )
+        resolver._targets_match_reverse_ptr_hostname(plugin_b, ctx, "example.com", ptr_code)
         is False
     )
 
@@ -234,17 +219,13 @@ def test_targets_match_reverse_ptr_hostname_variants() -> None:
 
     plugin_any_mode = _TargetsPlugin(domains=["x.example"])
     assert (
-        resolver._targets_match_reverse_ptr_hostname(
-            plugin_any_mode, ctx, reverse_owner, ptr_code
-        )
+        resolver._targets_match_reverse_ptr_hostname(plugin_any_mode, ctx, reverse_owner, ptr_code)
         is False
     )
 
     plugin_no_ptrs = _TargetsPlugin(domains=["x.example"], mode="exact")
     assert (
-        resolver._targets_match_reverse_ptr_hostname(
-            plugin_no_ptrs, ctx, reverse_owner, ptr_code
-        )
+        resolver._targets_match_reverse_ptr_hostname(plugin_no_ptrs, ctx, reverse_owner, ptr_code)
         is False
     )
 
@@ -257,9 +238,7 @@ def test_targets_match_reverse_ptr_hostname_variants() -> None:
         match_result=True,
     )
     assert (
-        resolver._targets_match_reverse_ptr_hostname(
-            plugin_match, ctx, reverse_owner, ptr_code
-        )
+        resolver._targets_match_reverse_ptr_hostname(plugin_match, ctx, reverse_owner, ptr_code)
         is True
     )
 
@@ -270,9 +249,7 @@ def test_targets_match_reverse_ptr_hostname_variants() -> None:
         raise_targets=True,
     )
     assert (
-        resolver._targets_match_reverse_ptr_hostname(
-            plugin_raise, ctx, reverse_owner, ptr_code
-        )
+        resolver._targets_match_reverse_ptr_hostname(plugin_raise, ctx, reverse_owner, ptr_code)
         is False
     )
     assert ctx.qname == "orig.example"
@@ -284,9 +261,7 @@ def test_targets_match_reverse_ptr_hostname_variants() -> None:
         match_result=False,
     )
     assert (
-        resolver._targets_match_reverse_ptr_hostname(
-            plugin_no_match, ctx, reverse_owner, ptr_code
-        )
+        resolver._targets_match_reverse_ptr_hostname(plugin_no_match, ctx, reverse_owner, ptr_code)
         is False
     )
 

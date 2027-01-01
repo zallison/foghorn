@@ -157,9 +157,7 @@ def test_aggregate_batched_flushes_pending_before_read() -> None:
     now = time.time()
     _insert(store, ts=now)
     assert len(store._pending_ops) == 1
-    result = store.aggregate_query_log_counts(
-        start_ts=now - 5, end_ts=now + 5, interval_seconds=5
-    )
+    result = store.aggregate_query_log_counts(start_ts=now - 5, end_ts=now + 5, interval_seconds=5)
     assert sum(item["count"] for item in result["items"]) == 1
     assert store._pending_ops == []
 

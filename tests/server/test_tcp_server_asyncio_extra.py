@@ -337,9 +337,7 @@ def test_handle_conn_empty_resolver_response_breaks() -> None:
         query = DNSRecord.question("example.com").pack()
         reader = _fed_queryReader(query)
         writer = _FakeWriter()
-        await tcp_server_mod._handle_conn(
-            reader, writer, lambda q, ip: b"", idle_timeout=1.0
-        )
+        await tcp_server_mod._handle_conn(reader, writer, lambda q, ip: b"", idle_timeout=1.0)
         assert writer.closed is True
 
     asyncio.run(_run())
@@ -364,9 +362,7 @@ def test_handle_conn_write_failure_breaks(monkeypatch: pytest.MonkeyPatch) -> No
         query = DNSRecord.question("example.com").pack()
         reader = _fed_queryReader(query)
         writer = _FakeWriter()
-        await tcp_server_mod._handle_conn(
-            reader, writer, lambda q, ip: b"resp", idle_timeout=1.0
-        )
+        await tcp_server_mod._handle_conn(reader, writer, lambda q, ip: b"resp", idle_timeout=1.0)
         assert writer.closed is True
 
     asyncio.run(_run())

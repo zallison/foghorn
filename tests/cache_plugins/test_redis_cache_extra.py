@@ -26,9 +26,7 @@ def _fake_redis_module(client: Any) -> object:
       - Object with a Redis attribute callable returning client.
     """
 
-    return type(
-        "FakeRedisModule", (), {"Redis": staticmethod(lambda *a, **k: client)}
-    )()
+    return type("FakeRedisModule", (), {"Redis": staticmethod(lambda *a, **k: client)})()
 
 
 class _BaseFakeClient:

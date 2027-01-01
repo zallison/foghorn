@@ -156,9 +156,7 @@ def test_timeout_formerr_and_noerror_empty_decisions():
         noerror_empty_percent=0.0,
         seed=1,
     )
-    dec_t = p_timeout.pre_resolve(
-        "example.com", QTYPE.A, wire, PluginContext("192.0.2.55")
-    )
+    dec_t = p_timeout.pre_resolve("example.com", QTYPE.A, wire, PluginContext("192.0.2.55"))
     assert dec_t is not None
     assert dec_t.action == "drop"
 
@@ -172,9 +170,7 @@ def test_timeout_formerr_and_noerror_empty_decisions():
         noerror_empty_percent=0.0,
         seed=1,
     )
-    dec_f = p_formerr.pre_resolve(
-        "example.com", QTYPE.A, wire, PluginContext("192.0.2.55")
-    )
+    dec_f = p_formerr.pre_resolve("example.com", QTYPE.A, wire, PluginContext("192.0.2.55"))
     assert dec_f is not None
     resp_f = DNSRecord.parse(dec_f.response)
     assert resp_f.header.rcode == RCODE.FORMERR
@@ -282,9 +278,7 @@ def test_fuzz_wire_empty_and_bit_flip_only():
       - None; asserts empty input returns None and bit_flip path mutates bytes.
     """
 
-    p = FlakyServer(
-        min_fuzz_bytes=1, max_fuzz_bytes=4, seed=1, fuzz_actions=["bit_flip"]
-    )
+    p = FlakyServer(min_fuzz_bytes=1, max_fuzz_bytes=4, seed=1, fuzz_actions=["bit_flip"])
     assert p._fuzz_wire(b"") is None
 
     q, wire = _mk_query()
@@ -323,27 +317,21 @@ def test_post_resolve_early_exits_and_truncate_and_no_mutation():
     # No targets configured -> no-op.
     p_no_targets = FlakyServer()
     assert (
-        p_no_targets.post_resolve(
-            "example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55")
-        )
+        p_no_targets.post_resolve("example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55"))
         is None
     )
 
     # Targets configured but ctx not targeted -> no-op.
     p_targets = FlakyServer(targets=["192.0.2.55"])
     assert (
-        p_targets.post_resolve(
-            "example.com", QTYPE.A, base_resp, PluginContext("192.0.2.56")
-        )
+        p_targets.post_resolve("example.com", QTYPE.A, base_resp, PluginContext("192.0.2.56"))
         is None
     )
 
     # Qtype filter blocks post_resolve when qtype excluded.
     p_qfilter = FlakyServer(targets=["192.0.2.55"], apply_to_qtypes=["AAAA"])
     assert (
-        p_qfilter.post_resolve(
-            "example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55")
-        )
+        p_qfilter.post_resolve("example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55"))
         is None
     )
 
@@ -357,18 +345,14 @@ def test_post_resolve_early_exits_and_truncate_and_no_mutation():
         wrong_qtype_percent=0.0,
         seed=1,
     )
-    dec_t = p_trunc.post_resolve(
-        "example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55")
-    )
+    dec_t = p_trunc.post_resolve("example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55"))
     assert dec_t is not None
     trunc_rec = DNSRecord.parse(dec_t.response)
     assert trunc_rec.header.tc == 1
 
     # When all probabilities are zero but plugin is targeted, no mutation occurs.
     p_none = FlakyServer(targets=["192.0.2.55"], seed=1)
-    dec_none = p_none.post_resolve(
-        "example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55")
-    )
+    dec_none = p_none.post_resolve("example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55"))
     assert dec_none is None
 
 
@@ -393,9 +377,7 @@ def test_post_resolve_fuzz_and_wrong_qtype():
         max_fuzz_bytes=4,
         seed=1,
     )
-    dec_fuzz = p_fuzz.post_resolve(
-        "example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55")
-    )
+    dec_fuzz = p_fuzz.post_resolve("example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55"))
     assert dec_fuzz is not None
     assert dec_fuzz.action == "override"
     assert dec_fuzz.response != base_resp
@@ -409,9 +391,7 @@ def test_post_resolve_fuzz_and_wrong_qtype():
         wrong_qtype_percent=100.0,
         seed=2,
     )
-    dec_q = p_qtype.post_resolve(
-        "example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55")
-    )
+    dec_q = p_qtype.post_resolve("example.com", QTYPE.A, base_resp, PluginContext("192.0.2.55"))
     assert dec_q is not None
     mutated = DNSRecord.parse(dec_q.response)
     assert mutated.questions

@@ -69,9 +69,7 @@ def test_provider_stamps_client_host() -> None:
     store = _CaptureStore()
     collector = StatsCollector(
         stats_store=store,
-        client_host_provider=lambda ip: (
-            "lemur.zaa" if ip == "192.168.88.30" else None
-        ),
+        client_host_provider=lambda ip: ("lemur.zaa" if ip == "192.168.88.30" else None),
     )
     _record(collector)
 
@@ -193,9 +191,7 @@ def test_collector_stamp_end_to_end_sqlite(tmp_path) -> None:
     store = SqliteStatsStore(db_path=str(db_path), batch_writes=False)
     collector = StatsCollector(
         stats_store=store,
-        client_host_provider=lambda ip: (
-            "lemur.zaa" if ip == "192.168.88.30" else None
-        ),
+        client_host_provider=lambda ip: ("lemur.zaa" if ip == "192.168.88.30" else None),
     )
     _record(collector)
     _record(collector, client_ip="192.168.88.99")
@@ -207,9 +203,7 @@ def test_collector_stamp_end_to_end_sqlite(tmp_path) -> None:
 
     conn = sqlite3.connect(db_path)
     try:
-        rows = conn.execute(
-            "SELECT client_ip, client_host FROM query_log ORDER BY id"
-        ).fetchall()
+        rows = conn.execute("SELECT client_ip, client_host FROM query_log ORDER BY id").fetchall()
     finally:
         conn.close()
 

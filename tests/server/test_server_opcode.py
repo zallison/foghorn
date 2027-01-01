@@ -789,9 +789,7 @@ def test_dnspython_missing_returns_notimp(monkeypatch) -> None:
 
     real_import = builtins.__import__
 
-    def _fake_import(
-        name, globals=None, locals=None, fromlist=(), level=0
-    ):  # noqa: ANN001
+    def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: ANN001
         if name == "dns" or name.startswith("dns."):
             raise ImportError("dnspython missing")
         return real_import(name, globals, locals, fromlist, level)

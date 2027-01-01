@@ -73,9 +73,7 @@ def test_recursive_resolver_default_parameter_is_true() -> None:
         the audit remediation (finding #75 is documentation-only).
     """
 
-    param = inspect.signature(RecursiveResolver.__init__).parameters[
-        "allow_private_destinations"
-    ]
+    param = inspect.signature(RecursiveResolver.__init__).parameters["allow_private_destinations"]
     assert param.default is True
 
 
@@ -90,9 +88,7 @@ def test_private_glue_policy_still_skips_when_disabled() -> None:
         disabled, so public recursive deployments can opt in cleanly.
     """
 
-    resolver = RecursiveResolver(
-        cache=None, stats=None, allow_private_destinations=False
-    )
+    resolver = RecursiveResolver(cache=None, stats=None, allow_private_destinations=False)
     resolver._stage_qname_context = "www.example.com."
     resp = _referral_with_private_and_public_glue()
     hosts = {s.host for s in resolver._extract_next_servers(resp)}

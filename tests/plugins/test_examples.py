@@ -312,9 +312,7 @@ def test_examples_plugin_post_resolve_with_rewrite():
     from dnslib import RR, DNSHeader
 
     query_v6 = DNSRecord.question("example.com", "AAAA")
-    response_v6 = DNSRecord(
-        DNSHeader(id=query_v6.header.id, qr=1, aa=1, ra=1), q=query_v6.q
-    )
+    response_v6 = DNSRecord(DNSHeader(id=query_v6.header.id, qr=1, aa=1, ra=1), q=query_v6.q)
     response_v6.add_answer(
         RR(
             rname="example.com",
@@ -324,9 +322,7 @@ def test_examples_plugin_post_resolve_with_rewrite():
             rdata=AAAA_RDATA("2001:db8::1"),
         )
     )
-    decision_v6 = plugin_v6.post_resolve(
-        "example.com", QTYPE.AAAA, response_v6.pack(), ctx
-    )
+    decision_v6 = plugin_v6.post_resolve("example.com", QTYPE.AAAA, response_v6.pack(), ctx)
     assert decision_v6 is not None
 
     modified_v6 = DNSRecord.parse(decision_v6.response)

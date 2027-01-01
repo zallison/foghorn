@@ -474,9 +474,7 @@ class TestBuildUpstreamStatusPayload:
         assert len(payload["items"]) == 2
         assert {it.get("role") for it in payload["items"]} == {"primary"}
 
-    def test_upstream_payload_includes_run_query_counts(
-        self, set_runtime_snapshot
-    ) -> None:
+    def test_upstream_payload_includes_run_query_counts(self, set_runtime_snapshot) -> None:
         """Brief: Include run query/failure counts from StatsCollector snapshot.
 
         Inputs:
@@ -781,9 +779,7 @@ class TestFindAdminPageDetail:
 
         mock_plugin = Mock()
         mock_plugin.name = "plugin"
-        mock_plugin.get_admin_pages.return_value = [
-            AdminPageSpec(slug="page1", title="Page 1")
-        ]
+        mock_plugin.get_admin_pages.return_value = [AdminPageSpec(slug="page1", title="Page 1")]
 
         result = find_admin_page_detail([mock_plugin], "plugin", "missing_slug")
         assert result is None
@@ -1079,15 +1075,10 @@ class TestBuildNamedPluginSnapshot:
         mock_plugin.get_http_snapshot.side_effect = ValueError("snapshot error")
 
         with pytest.raises(AdminLogicHttpError) as exc_info:
-            build_named_plugin_snapshot(
-                [mock_plugin], "failing_plugin", label="Failing"
-            )
+            build_named_plugin_snapshot([mock_plugin], "failing_plugin", label="Failing")
 
         assert exc_info.value.status_code == 500
-        assert (
-            "snapshot error" in exc_info.value.detail
-            or "Failing" in exc_info.value.detail
-        )
+        assert "snapshot error" in exc_info.value.detail or "Failing" in exc_info.value.detail
 
 
 class TestZoneRecordsAdminHelpers:
@@ -1109,9 +1100,7 @@ class TestZoneRecordsAdminHelpers:
                 return {"ok": True, "reloaded": self.reloaded}
 
         plugin = _Plugin()
-        payload = build_plugin_reload_payload(
-            [plugin], "zr", plugin_kind="zone_records"
-        )
+        payload = build_plugin_reload_payload([plugin], "zr", plugin_kind="zone_records")
         assert payload["plugin"] == "zr"
         assert payload["action"] == "reload"
         assert payload["data"]["reloaded"] is True
@@ -1122,15 +1111,11 @@ class TestZoneRecordsAdminHelpers:
         class _Plugin:
             name = "zr"
 
-            def compact_dns_update_journals(
-                self, zone_apex: str | None = None
-            ) -> dict[str, bool]:
+            def compact_dns_update_journals(self, zone_apex: str | None = None) -> dict[str, bool]:
                 assert zone_apex == "example.com"
                 return {"example.com": True}
 
-        payload = build_plugin_zone_records_compact_payload(
-            [_Plugin()], "zr", zone="example.com."
-        )
+        payload = build_plugin_zone_records_compact_payload([_Plugin()], "zr", zone="example.com.")
         assert payload["plugin"] == "zr"
         assert payload["action"] == "compact_journals"
         assert payload["zone"] == "example.com"
@@ -1145,9 +1130,7 @@ class TestZoneRecordsAdminHelpers:
         class _Plugin:
             name = "zr"
 
-            def compact_dns_update_journals(
-                self, zone_apex: str | None = None
-            ) -> dict[str, bool]:
+            def compact_dns_update_journals(self, zone_apex: str | None = None) -> dict[str, bool]:
                 return {}
 
         payload = build_plugin_zone_records_compact_payload([_Plugin()], "zr", zone=" ")

@@ -124,9 +124,7 @@ def test_clamp_positive_int_raises_when_minimum_is_not_int_castable() -> None:
         (" 42 ", 42),
     ],
 )
-def test_maybe_parse_content_length_branch_coverage(
-    value: str | None, expected: int
-) -> None:
+def test_maybe_parse_content_length_branch_coverage(value: str | None, expected: int) -> None:
     """Brief: maybe_parse_content_length covers none/invalid/non-positive/positive paths.
 
     Inputs:

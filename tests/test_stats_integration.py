@@ -41,13 +41,9 @@ def test_stats_collected_on_query(set_runtime_snapshot):
     # Verify stats were collected
     snapshot = collector.snapshot()
 
-    assert (
-        snapshot.totals["total_queries"] >= 1
-    ), "Should have recorded at least 1 query"
+    assert snapshot.totals["total_queries"] >= 1, "Should have recorded at least 1 query"
     assert "A" in snapshot.qtypes, "Should have recorded query type"
-    assert (
-        snapshot.totals.get("cache_misses", 0) >= 1
-    ), "Should have recorded cache miss"
+    assert snapshot.totals.get("cache_misses", 0) >= 1, "Should have recorded cache miss"
 
     # Verify latency was recorded
     if snapshot.latency_stats:

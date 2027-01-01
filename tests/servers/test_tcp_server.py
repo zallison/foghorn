@@ -536,9 +536,7 @@ def test__handle_conn_uses_default_client_ip_when_peer_not_tuple() -> None:
 
     class _Writer:
         def __init__(self) -> None:
-            self.transport = type(
-                "T", (), {"set_write_buffer_limits": lambda self, n: None}
-            )()
+            self.transport = type("T", (), {"set_write_buffer_limits": lambda self, n: None})()
             self.written: list[bytes] = []
             self.closed = False
 
@@ -582,7 +580,6 @@ def test__handle_conn_uses_default_client_ip_when_peer_not_tuple() -> None:
 
     assert seen["ip"] == "0.0.0.0"
     assert seen["n"] == 1
-
 
 
 def test__handle_conn_streams_axfr(monkeypatch) -> None:
@@ -639,9 +636,7 @@ def test__handle_conn_streams_axfr(monkeypatch) -> None:
 
     class _Writer:
         def __init__(self) -> None:
-            self.transport = type(
-                "T", (), {"set_write_buffer_limits": lambda self, n: None}
-            )()
+            self.transport = type("T", (), {"set_write_buffer_limits": lambda self, n: None})()
             self.closed = False
 
         def get_extra_info(self, key: str):

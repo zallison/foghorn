@@ -50,15 +50,11 @@ def test_validate_config_schema_corrupt_is_fatal(tmp_path: Path) -> None:
 
     cfg: Dict[str, Any] = {}
 
-    with pytest.raises(
-        ValueError, match="Failed to load or parse configuration schema"
-    ):
+    with pytest.raises(ValueError, match="Failed to load or parse configuration schema"):
         cs.validate_config(cfg, schema_path=corrupt, config_path="cfg.yaml")
 
 
-def test_validate_config_missing_jsonschema_is_fatal(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_validate_config_missing_jsonschema_is_fatal(tmp_path: Path, monkeypatch) -> None:
     """Brief: validate_config hard-fails when jsonschema is unavailable.
 
     Inputs:

@@ -173,9 +173,7 @@ def test_mark_upstream_ok_resets_health():
     assert entry["down_until"] == 0.0
 
 
-def test_pre_plugin_unknown_action_continues_resolution(
-    monkeypatch, set_runtime_snapshot
-):
+def test_pre_plugin_unknown_action_continues_resolution(monkeypatch, set_runtime_snapshot):
     """Brief: Pre-plugins returning an unrecognized action do not short-circuit.
 
     Inputs:
@@ -219,9 +217,7 @@ def test_pre_plugin_unknown_action_continues_resolution(
     assert DNSRecord.parse(out).header.rcode == RCODE.NOERROR
 
 
-def test_resolve_udp_non_edns_large_response_sets_tc(
-    monkeypatch, set_runtime_snapshot
-):
+def test_resolve_udp_non_edns_large_response_sets_tc(monkeypatch, set_runtime_snapshot):
     """Brief: _resolve_udp applies the UDP size ceiling, setting TC=1.
 
     Inputs:

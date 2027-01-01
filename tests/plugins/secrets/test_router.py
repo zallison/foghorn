@@ -1084,9 +1084,7 @@ def test_load_router_single_backend_shorthand(fake_backend_class):
 
     install = fake_backend_class
     install(factory)
-    rt = load_secrets_router(
-        {"module": "inline", "id": "solo", "config": {"entries": []}}
-    )
+    rt = load_secrets_router({"module": "inline", "id": "solo", "config": {"entries": []}})
     assert rt is not None and rt.backend_ids == ["solo"]
     assert configs[0] == {"entries": []}
 
@@ -1131,9 +1129,7 @@ def test_load_router_shorthand_non_dict_config_becomes_empty(fake_backend_class)
     assert configs[0] == {}
 
 
-def test_load_router_backends_list_skips_non_dicts_and_moduleless(
-    fake_backend_class, caplog
-):
+def test_load_router_backends_list_skips_non_dicts_and_moduleless(fake_backend_class, caplog):
     """Brief: Malformed entries are skipped; missing module logs a warning.
 
     Inputs:
@@ -1235,9 +1231,7 @@ def test_load_router_init_failure_aborts_by_default(fake_backend_class):
         load_secrets_router({"backends": [{"id": "b", "module": "inline"}]})
 
 
-def test_load_router_init_failure_continues_when_abort_false(
-    fake_backend_class, caplog
-):
+def test_load_router_init_failure_continues_when_abort_false(fake_backend_class, caplog):
     """Brief: abort_on_failure=false skips a failing backend with a warning.
 
     Inputs:
@@ -1296,16 +1290,12 @@ def test_load_router_validate_raise_aborts(fake_backend_class):
       - Asserts RuntimeError chained from the probe failure.
     """
 
-    fake_backend_class(
-        lambda config: FakeStore(probe_raises=RuntimeError("unreachable"))
-    )
+    fake_backend_class(lambda config: FakeStore(probe_raises=RuntimeError("unreachable")))
     with pytest.raises(RuntimeError, match="validate_connection failed"):
         load_secrets_router({"backends": [{"id": "b", "module": "inline"}]})
 
 
-def test_load_router_validate_raise_continues_when_abort_false(
-    fake_backend_class, caplog
-):
+def test_load_router_validate_raise_continues_when_abort_false(fake_backend_class, caplog):
     """Brief: Probe exception with abort off keeps the backend and warns.
 
     Inputs:
@@ -1315,9 +1305,7 @@ def test_load_router_validate_raise_continues_when_abort_false(
       - Asserts backend retained and a continuing warning was logged.
     """
 
-    fake_backend_class(
-        lambda config: FakeStore(probe_raises=RuntimeError("unreachable"))
-    )
+    fake_backend_class(lambda config: FakeStore(probe_raises=RuntimeError("unreachable")))
     with caplog.at_level(logging.WARNING, logger=router_mod.logger.name):
         rt = load_secrets_router(
             {"backends": [{"id": "b", "module": "inline", "abort_on_failure": False}]}
@@ -1326,9 +1314,7 @@ def test_load_router_validate_raise_continues_when_abort_false(
     assert "validate_connection failed; continuing" in caplog.text
 
 
-def test_load_router_validate_failure_continues_when_abort_false(
-    fake_backend_class, caplog
-):
+def test_load_router_validate_failure_continues_when_abort_false(fake_backend_class, caplog):
     """Brief: Failed probe with abort off keeps the backend and warns.
 
     Inputs:
@@ -1416,9 +1402,7 @@ def _install_security_backend(monkeypatch, security):
 
             return True
 
-    monkeypatch.setattr(
-        router_mod, "get_secrets_backend_class", lambda _ident: _SecurityBackend
-    )
+    monkeypatch.setattr(router_mod, "get_secrets_backend_class", lambda _ident: _SecurityBackend)
     return _SecurityBackend
 
 
@@ -1434,14 +1418,10 @@ def test_load_router_plaintext_backend_raises(monkeypatch):
 
     _install_security_backend(monkeypatch, "plaintext")
     with pytest.raises(ValueError, match="allow_insecure"):
-        load_secrets_router(
-            {"backends": [{"id": "db", "module": "mysql", "config": {}}]}
-        )
+        load_secrets_router({"backends": [{"id": "db", "module": "mysql", "config": {}}]})
 
 
-def test_load_router_plaintext_backend_allowed_with_allow_insecure(
-    monkeypatch, caplog
-):
+def test_load_router_plaintext_backend_allowed_with_allow_insecure(monkeypatch, caplog):
     """Brief: allow_insecure downgrades the plaintext rejection to a warning.
 
     Inputs:
@@ -1461,8 +1441,7 @@ def test_load_router_plaintext_backend_allowed_with_allow_insecure(
         )
     assert rt is not None and rt.backend_ids == ["db"]
     assert any(
-        r.levelno == logging.WARNING and "allow_insecure" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "allow_insecure" in r.getMessage() for r in caplog.records
     )
 
 
@@ -1516,9 +1495,7 @@ def test_load_router_encrypted_backend_loads_silently(monkeypatch, caplog):
             }
         )
     assert rt is not None and rt.backend_ids == ["kc"]
-    assert not any(
-        "without encryption" in r.getMessage() for r in caplog.records
-    )
+    assert not any("without encryption" in r.getMessage() for r in caplog.records)
 
 
 def test_load_router_shorthand_plaintext_raises(monkeypatch):
@@ -1584,10 +1561,6 @@ def test_load_router_classification_failure_fails_closed(monkeypatch):
 
             return True
 
-    monkeypatch.setattr(
-        router_mod, "get_secrets_backend_class", lambda _ident: _BrokenClassifier
-    )
+    monkeypatch.setattr(router_mod, "get_secrets_backend_class", lambda _ident: _BrokenClassifier)
     with pytest.raises(ValueError, match="allow_insecure"):
-        load_secrets_router(
-            {"backends": [{"id": "x", "module": "custom.x", "config": {}}]}
-        )
+        load_secrets_router({"backends": [{"id": "x", "module": "custom.x", "config": {}}]})

@@ -124,9 +124,7 @@ def test_normalize_interval_args_variants(
       - None; asserts the normalized (start_f, end_f, interval_i) triple.
     """
 
-    start_f, end_f, interval_i = BaseStatsStore._normalize_interval_args(
-        start_ts, end_ts, interval
-    )
+    start_f, end_f, interval_i = BaseStatsStore._normalize_interval_args(start_ts, end_ts, interval)
     assert start_f == pytest.approx(exp_start)
     assert end_f == pytest.approx(exp_end)
     assert interval_i == exp_interval

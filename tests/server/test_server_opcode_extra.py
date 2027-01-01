@@ -184,9 +184,7 @@ def test_oversized_exotic_bytes_uses_zero_id() -> None:
       - None; asserts the mid-except branch (lines 134-135) still refuses.
     """
 
-    data = _ExplodingBytes(
-        b"\x12\x34" + b"x" * (int(opcode_mod.MAX_NON_QUERY_BYTES) - 1)
-    )
+    data = _ExplodingBytes(b"\x12\x34" + b"x" * (int(opcode_mod.MAX_NON_QUERY_BYTES) - 1))
 
     result = _handle_non_query_opcode(
         opcode=int(dns.opcode.NOTIFY),
@@ -389,9 +387,7 @@ def test_dnspython_missing_with_exotic_bytes_uses_zero_id(
 
     real_import = builtins.__import__
 
-    def _fake_import(
-        name, globals=None, locals=None, fromlist=(), level=0
-    ):  # noqa: ANN001
+    def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: ANN001
         if name == "dns" or name.startswith("dns."):
             raise ImportError("dnspython missing")
         return real_import(name, globals, locals, fromlist, level)
@@ -553,9 +549,7 @@ def _real_response_wire() -> bytes:
       - bytes: Parsed-by-dnslib response wire with QR set.
     """
 
-    return dns.message.make_response(
-        dns.message.make_query("example.com", "A")
-    ).to_wire()
+    return dns.message.make_response(dns.message.make_query("example.com", "A")).to_wire()
 
 
 class _OverridePlugin:
@@ -589,9 +583,7 @@ def test_override_response_passes_through_resign_seam(
         calls.append(wire)
         return wire
 
-    monkeypatch.setattr(
-        "foghorn.servers.tsig_utils.apply_client_tsig_to_response", _apply_recorder
-    )
+    monkeypatch.setattr("foghorn.servers.tsig_utils.apply_client_tsig_to_response", _apply_recorder)
     override_wire = _real_response_wire()
 
     result = _handle_non_query_opcode(
@@ -648,9 +640,7 @@ def test_sort_cache_overflow_clears() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_override_set_response_id_failure_warns(
-    monkeypatch: pytest.MonkeyPatch, caplog
-) -> None:
+def test_override_set_response_id_failure_warns(monkeypatch: pytest.MonkeyPatch, caplog) -> None:
     """Brief: A failing ID rewrite warns and keeps the override wire.
 
     Inputs:
@@ -679,9 +669,7 @@ def test_override_set_response_id_failure_warns(
 
     assert result is not None
     assert result.rcode_name == "NOERROR"
-    assert any(
-        "best-effort operation failed" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("best-effort operation failed" in rec.getMessage() for rec in caplog.records)
 
 
 def test_override_qr_fix_failure_yields_override_label(
@@ -749,9 +737,7 @@ def test_deny_with_exotic_bytes_warns_and_refuses(
     resp = DNSRecord.parse(result.wire)
     assert resp.header.id == 0
     assert resp.header.rcode == RCODE.REFUSED
-    assert any(
-        "best-effort operation failed" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("best-effort operation failed" in rec.getMessage() for rec in caplog.records)
 
 
 def test_notimp_with_exotic_bytes_uses_zero_id() -> None:

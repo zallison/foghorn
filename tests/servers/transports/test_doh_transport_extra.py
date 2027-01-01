@@ -125,9 +125,7 @@ def test_read_body_rejects_actual_oversize() -> None:
     """
 
     with pytest.raises(doh_mod.DoHError, match="exceeds max_response_bytes=10"):
-        doh_mod._read_response_body_with_limit(
-            _FakeResp(body=b"x" * 11), max_response_bytes=10
-        )
+        doh_mod._read_response_body_with_limit(_FakeResp(body=b"x" * 11), max_response_bytes=10)
 
 
 def test_read_body_accepts_within_limit() -> None:
@@ -140,9 +138,7 @@ def test_read_body_accepts_within_limit() -> None:
       - None (assertions on the returned bytes).
     """
 
-    data = doh_mod._read_response_body_with_limit(
-        _FakeResp(body=b"hello"), max_response_bytes=10
-    )
+    data = doh_mod._read_response_body_with_limit(_FakeResp(body=b"hello"), max_response_bytes=10)
     assert data == b"hello"
 
 

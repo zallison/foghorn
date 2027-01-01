@@ -58,9 +58,7 @@ class _GapCursor:
         self._idx = 0
         self.rowcount = 0
 
-    def execute(
-        self, sql: str, params: tuple[Any, ...] | list[Any] | None = None
-    ) -> None:
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] | None = None) -> None:
         """Brief: Route the statement to the matching fake handler.
 
         Inputs:
@@ -109,9 +107,7 @@ class _GapCursor:
             return
 
         if s.startswith("select scope, key, value from counts"):
-            self._rows = [
-                (scope, key, value) for (scope, key), value in self._conn.counts.items()
-            ]
+            self._rows = [(scope, key, value) for (scope, key), value in self._conn.counts.items()]
             return
 
         if s.startswith("insert into query_log"):

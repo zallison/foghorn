@@ -140,9 +140,7 @@ def test_observer_pre_override() -> None:
             qtype_label="A",
             plugin_label="etc_hosts",
             rcode_name="NOERROR",
-            answers=[
-                {"name": "local.example", "type": "A", "ttl": 60, "rdata": "127.0.0.1"}
-            ],
+            answers=[{"name": "local.example", "type": "A", "ttl": 60, "rdata": "127.0.0.1"}],
             first="127.0.0.1",
         )
     )
@@ -256,9 +254,7 @@ def test_observer_errors_do_not_raise() -> None:
         def on_event(self, event):
             raise RuntimeError("boom")
 
-    ResolveTelemetry((Boom(),)).emit(
-        ResolveEvent(kind=ResolveEventKind.QUERY_RECEIVED, qname="x")
-    )
+    ResolveTelemetry((Boom(),)).emit(ResolveEvent(kind=ResolveEventKind.QUERY_RECEIVED, qname="x"))
 
 
 def test_gate_short_circuit() -> None:

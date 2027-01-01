@@ -169,9 +169,7 @@ def _bare_plugin(**config):
     plugin._exclude_cidrs = hosts_common.parse_cidr_list(
         config.get("exclude_cidrs"), option_name="exclude_cidrs"
     )
-    plugin._include_interfaces = hosts_common.parse_str_list(
-        config.get("include_interfaces")
-    )
+    plugin._include_interfaces = hosts_common.parse_str_list(config.get("include_interfaces"))
     try:
         plugin._address_limit = max(0, int(config.get("address_limit", 0)))
     except (TypeError, ValueError):
@@ -263,9 +261,7 @@ def test_apply_address_limit_per_family():
     assert v6 == [WEB_V6]
 
     plugin = _bare_plugin(address_limit=0)
-    v4, v6 = hosts_common.apply_address_limit(
-        [WEB_V4, DB_V4], [WEB_V6], int(plugin._address_limit)
-    )
+    v4, v6 = hosts_common.apply_address_limit([WEB_V4, DB_V4], [WEB_V6], int(plugin._address_limit))
     assert v4 == [WEB_V4, DB_V4]
     assert v6 == [WEB_V6]
 
@@ -284,9 +280,7 @@ def test_proxmox_hosts_builds_maps_and_answers(monkeypatch):
 
     routes = {
         "cluster/resources?type=vm": _guest_rows(),
-        "nodes/pve1/qemu/100/agent/network-get-interfaces": _agent_payload(
-            WEB_V4, WEB_V6
-        ),
+        "nodes/pve1/qemu/100/agent/network-get-interfaces": _agent_payload(WEB_V4, WEB_V6),
         "nodes/pve2/qemu/101/agent/network-get-interfaces": _agent_payload(DB_V4),
     }
     fake = _FakeClient(routes)
@@ -650,11 +644,7 @@ def test_pve_client_suppresses_insecure_tls_warning(caplog):
         c1.close()
         c2.close()
 
-    msgs = [
-        r.getMessage()
-        for r in caplog.records
-        if "TLS verify disabled" in r.getMessage()
-    ]
+    msgs = [r.getMessage() for r in caplog.records if "TLS verify disabled" in r.getMessage()]
     assert len(msgs) == 1
     assert "pve-insecure.example" in msgs[0]
 
@@ -931,11 +921,7 @@ def test_insecure_tls_notice_prefers_endpoint_id(caplog):
             }
         )
     try:
-        msgs = [
-            r.getMessage()
-            for r in caplog.records
-            if "TLS verify disabled" in r.getMessage()
-        ]
+        msgs = [r.getMessage() for r in caplog.records if "TLS verify disabled" in r.getMessage()]
         assert msgs == ["TLS verify disabled for pve-main"]
     finally:
         if client is not None:
@@ -973,11 +959,7 @@ def test_insecure_tls_notice_falls_back_to_url_without_id(caplog):
             }
         )
     try:
-        msgs = [
-            r.getMessage()
-            for r in caplog.records
-            if "TLS verify disabled" in r.getMessage()
-        ]
+        msgs = [r.getMessage() for r in caplog.records if "TLS verify disabled" in r.getMessage()]
         assert msgs == ["TLS verify disabled for https://pve-insecure.example:8006"]
     finally:
         if client is not None:
@@ -997,9 +979,7 @@ def test_snapshot_and_admin_ui_include_endpoint_id(monkeypatch):
     mod = importlib.import_module("foghorn.plugins.resolve.proxmox_hosts")
     routes = {
         "cluster/resources?type=vm": _guest_rows(),
-        "nodes/pve1/qemu/100/agent/network-get-interfaces": _agent_payload(
-            WEB_V4, WEB_V6
-        ),
+        "nodes/pve1/qemu/100/agent/network-get-interfaces": _agent_payload(WEB_V4, WEB_V6),
         "nodes/pve2/qemu/101/agent/network-get-interfaces": _agent_payload(DB_V4),
     }
     fake = _FakeClient(routes)

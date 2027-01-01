@@ -109,10 +109,7 @@ def test_invalid_config_raises_value_error(caplog) -> None:
     # If no ValueError was raised, schema loading must have failed and
     # validation was skipped. Assert that the skip was logged.
     joined = "\n".join(r.getMessage() for r in caplog.records)
-    assert (
-        "Failed to load or parse configuration schema" in joined
-        or "schema file" in joined
-    )
+    assert "Failed to load or parse configuration schema" in joined or "schema file" in joined
 
 
 def test_server_listen_host_port_are_rejected_as_obsolete() -> None:
@@ -301,9 +298,7 @@ def test_validate_config_schema_loading_errors_are_fatal(monkeypatch, caplog) ->
     fake_schema_path = config_schema_mod.Path("/nonexistent/schema.json")
 
     with caplog.at_level("ERROR", logger="foghorn.config.config_schema"):
-        with pytest.raises(
-            ValueError, match=r"Failed to load or parse configuration schema"
-        ):
+        with pytest.raises(ValueError, match=r"Failed to load or parse configuration schema"):
             validate_config({}, schema_path=fake_schema_path, config_path="cfg.yaml")
 
     joined = "\n".join(r.getMessage() for r in caplog.records)

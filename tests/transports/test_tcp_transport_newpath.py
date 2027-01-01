@@ -94,9 +94,7 @@ class _TCPEchoNewPath:
                 if len(body) != ln:
                     return
                 conn.sendall(hdr + body)
-            except (
-                Exception
-            ):  # pragma: nocover defensive: safety net around test helper
+            except Exception:  # pragma: nocover defensive: safety net around test helper
                 return
 
     def close(self):
@@ -112,9 +110,7 @@ class _TCPEchoNewPath:
         self._stop = True
         try:
             self.sock.close()
-        except (
-            Exception
-        ):  # pragma: nocover defensive: close failure here is low-value for tests
+        except Exception:  # pragma: nocover defensive: close failure here is low-value for tests
             pass
 
 
@@ -175,9 +171,7 @@ def test_tcp_query_network_error_newpath(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", _boom_create_connection)
 
     with pytest.raises(TCPError):
-        tcp_query(
-            "127.0.0.1", 9, b"\x12\x34", connect_timeout_ms=10, read_timeout_ms=10
-        )
+        tcp_query("127.0.0.1", 9, b"\x12\x34", connect_timeout_ms=10, read_timeout_ms=10)
 
 
 def test_recv_exact_helper_newpath(tcp_echo_newpath):

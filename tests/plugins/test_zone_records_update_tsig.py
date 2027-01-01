@@ -32,9 +32,7 @@ def _make_update_with_tsig(
     if fudge is None:
         msg.use_tsig(keyring=keyring, keyname=key_name, algorithm=algorithm)
     else:
-        msg.use_tsig(
-            keyring=keyring, keyname=key_name, algorithm=algorithm, fudge=fudge
-        )
+        msg.use_tsig(keyring=keyring, keyname=key_name, algorithm=algorithm, fudge=fudge)
     msg.add("host", 60, "A", "192.0.2.123")
     return msg.to_wire()
 

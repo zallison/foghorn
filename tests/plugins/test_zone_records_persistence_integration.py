@@ -274,9 +274,7 @@ def test_axfr_export_reflects_replayed_dynamic_state_after_restart(
         _apply_update_with_journal(
             plugin=plugin,
             zone=zone,
-            mutate_cb=lambda m: m.add(
-                "axfr-dyn.example.com.", 60, "A", "198.51.100.77"
-            ),
+            mutate_cb=lambda m: m.add("axfr-dyn.example.com.", 60, "A", "198.51.100.77"),
         )
     finally:
         plugin.close()
@@ -286,10 +284,7 @@ def test_axfr_export_reflects_replayed_dynamic_state_after_restart(
     try:
         rrs = plugin2.iter_zone_rrs_for_transfer(zone)
         assert rrs is not None
-        rendered = {
-            (str(rr.rname).rstrip(".").lower(), int(rr.rtype), str(rr.rdata))
-            for rr in rrs
-        }
+        rendered = {(str(rr.rname).rstrip(".").lower(), int(rr.rtype), str(rr.rdata)) for rr in rrs}
         assert ("axfr-dyn.example.com", int(QTYPE.A), "198.51.100.77") in rendered
     finally:
         plugin2.close()
@@ -332,9 +327,7 @@ def test_setup_logs_info_when_replaying_journals(tmp_path: Path, caplog) -> None
     try:
         with caplog.at_level(logging.INFO):
             plugin.setup()
-        info_messages = [
-            rec.getMessage() for rec in caplog.records if rec.levelno == logging.INFO
-        ]
+        info_messages = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.INFO]
         assert any(
             "DNS UPDATE journal replay" in message and str(state_dir) in message
             for message in info_messages

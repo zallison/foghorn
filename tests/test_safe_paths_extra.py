@@ -127,6 +127,4 @@ def test_enforce_data_root_path_escape_still_rejected(tmp_path) -> None:
     """
 
     with pytest.raises(ValueError, match="must be under data_root"):
-        safe_paths.enforce_data_root_path(
-            "../outside.json", data_root=str(tmp_path), kind="x"
-        )
+        safe_paths.enforce_data_root_path("../outside.json", data_root=str(tmp_path), kind="x")

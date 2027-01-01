@@ -35,9 +35,7 @@ def _make_referral_with_glue(*, ns_count: int, glue_rrs: list[RR]) -> DNSRecord:
     resp = q.reply()
 
     for i in range(1, ns_count + 1):
-        resp.add_auth(
-            RR("example.com.", QTYPE.NS, rdata=NS(f"ns{i}.example.com."), ttl=60)
-        )
+        resp.add_auth(RR("example.com.", QTYPE.NS, rdata=NS(f"ns{i}.example.com."), ttl=60))
 
     for rr in glue_rrs:
         resp.add_ar(rr)
@@ -83,9 +81,7 @@ def test_extract_next_servers_caps_glue_records_processed() -> None:
     glue: list[RR] = []
 
     for i in range(1, 11):
-        glue.append(
-            RR(f"ns{i}.example.com.", QTYPE.A, rdata=A(f"198.51.100.{i}"), ttl=60)
-        )
+        glue.append(RR(f"ns{i}.example.com.", QTYPE.A, rdata=A(f"198.51.100.{i}"), ttl=60))
 
     for i in range(1, 60):
         glue.append(
@@ -98,9 +94,7 @@ def test_extract_next_servers_caps_glue_records_processed() -> None:
         )
 
     for i in range(11, 21):
-        glue.append(
-            RR(f"ns{i}.example.com.", QTYPE.A, rdata=A(f"198.51.100.{i}"), ttl=60)
-        )
+        glue.append(RR(f"ns{i}.example.com.", QTYPE.A, rdata=A(f"198.51.100.{i}"), ttl=60))
 
     resp = _make_referral_with_glue(ns_count=20, glue_rrs=glue)
 

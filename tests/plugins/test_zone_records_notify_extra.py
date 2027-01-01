@@ -48,9 +48,7 @@ def test_target_key_bad_port_and_transport(monkeypatch) -> None:
       - None; asserts port 53 and tcp defaults for malformed target fields.
     """
 
-    key = notify._target_key(
-        {"host": "NS1.Example.", "port": "abc", "transport": "udp"}
-    )
+    key = notify._target_key({"host": "NS1.Example.", "port": "abc", "transport": "udp"})
     assert key == "ns1.example.:53/tcp"
 
 
@@ -229,9 +227,7 @@ def test_is_local_notify_target_bad_port_and_blank_host(monkeypatch) -> None:
       - None; asserts False for blank host despite bad port config.
     """
 
-    monkeypatch.setattr(
-        notify, "_get_local_dns_listener_endpoints", lambda: {("0.0.0.0", 53)}
-    )
+    monkeypatch.setattr(notify, "_get_local_dns_listener_endpoints", lambda: {("0.0.0.0", 53)})
     assert notify._is_local_notify_target({"host": "", "port": "abc"}) is False
 
 
@@ -245,9 +241,7 @@ def test_is_local_notify_target_wildcard_endpoint_match(monkeypatch) -> None:
       - None; asserts True when a wildcard listener port matches.
     """
 
-    monkeypatch.setattr(
-        notify, "_get_local_dns_listener_endpoints", lambda: {("0.0.0.0", 53)}
-    )
+    monkeypatch.setattr(notify, "_get_local_dns_listener_endpoints", lambda: {("0.0.0.0", 53)})
     monkeypatch.setattr(notify, "_get_local_interface_ips", lambda: set())
     monkeypatch.setattr(notify, "_resolve_target_ips", lambda host: {"203.0.113.5"})
     assert notify._is_local_notify_target({"host": "ns1.example.", "port": 53}) is True
@@ -448,6 +442,4 @@ def test_schedule_delayed_notify_cancel_failure_swallowed(monkeypatch) -> None:
     assert len(created) == 2
     assert created[1].started is True
     with notify._PENDING_NOTIFY_TIMERS_LOCK:
-        notify._PENDING_NOTIFY_TIMERS.pop(
-            ("example.com", notify._target_key(target)), None
-        )
+        notify._PENDING_NOTIFY_TIMERS.pop(("example.com", notify._target_key(target)), None)

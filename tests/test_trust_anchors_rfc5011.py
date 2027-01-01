@@ -40,9 +40,7 @@ def test_trust_anchors_bootstrap_and_anchors_for_zone(tmp_path):
     """
 
     k = _make_dnskey(257, 8, "AAAA")
-    rrset = dns.rrset.RRset(
-        dns.name.from_text("."), dns.rdataclass.IN, dns.rdatatype.DNSKEY
-    )
+    rrset = dns.rrset.RRset(dns.name.from_text("."), dns.rdataclass.IN, dns.rdatatype.DNSKEY)
     rrset.add(k)
 
     store = {}
@@ -68,18 +66,14 @@ def test_trust_anchors_rfc5011_add_and_promote():
     base_key = _make_dnskey(257, 8, "AAAA")
     new_key = _make_dnskey(257, 8, "AQAB")
 
-    base_rrset = dns.rrset.RRset(
-        dns.name.from_text(zone), dns.rdataclass.IN, dns.rdatatype.DNSKEY
-    )
+    base_rrset = dns.rrset.RRset(dns.name.from_text(zone), dns.rdataclass.IN, dns.rdatatype.DNSKEY)
     base_rrset.add(base_key)
 
     store = {}
     store = ta.bootstrap_from_rrset(store, zone, base_rrset)
 
     # Day 0: introduce new_key alongside base_key.
-    rrset = dns.rrset.RRset(
-        dns.name.from_text(zone), dns.rdataclass.IN, dns.rdatatype.DNSKEY
-    )
+    rrset = dns.rrset.RRset(dns.name.from_text(zone), dns.rdataclass.IN, dns.rdatatype.DNSKEY)
     rrset.add(base_key)
     rrset.add(new_key)
 
@@ -124,9 +118,7 @@ def test_trust_anchors_rfc5011_removal_after_hold_down():
     zone = "."
     key = _make_dnskey(257, 8, "AQAB")
 
-    rrset = dns.rrset.RRset(
-        dns.name.from_text(zone), dns.rdataclass.IN, dns.rdatatype.DNSKEY
-    )
+    rrset = dns.rrset.RRset(dns.name.from_text(zone), dns.rdataclass.IN, dns.rdatatype.DNSKEY)
     rrset.add(key)
 
     store = {}
@@ -137,9 +129,7 @@ def test_trust_anchors_rfc5011_removal_after_hold_down():
     assert any(e["key_tag"] == tag and e["status"] == "trusted" for e in bucket["keys"])
 
     # Day 0: key disappears from live rrset.
-    empty_rrset = dns.rrset.RRset(
-        dns.name.from_text(zone), dns.rdataclass.IN, dns.rdatatype.DNSKEY
-    )
+    empty_rrset = dns.rrset.RRset(dns.name.from_text(zone), dns.rdataclass.IN, dns.rdatatype.DNSKEY)
     day0 = datetime(2025, 1, 1, tzinfo=timezone.utc)
     ta.update_from_dnskey_rrset(
         store,

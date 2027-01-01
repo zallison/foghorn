@@ -18,9 +18,7 @@ import pytest
 
 try:  # FastAPI is an optional dependency; skip these tests if unavailable.
     from fastapi.testclient import TestClient
-except (
-    ModuleNotFoundError
-):  # pragma: no cover - environment-dependent optional dependency
+except ModuleNotFoundError:  # pragma: no cover - environment-dependent optional dependency
     TestClient = None
     pytest.skip(
         "fastapi not installed; skipping DoH saturation tests",

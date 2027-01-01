@@ -87,9 +87,7 @@ def test_all_upstreams_failed_warning_is_throttled_until_success(caplog):
 
         def send(self, *args, **kwargs):
             reply = q.reply()
-            reply.add_answer(
-                RR("example.com", QTYPE.A, rdata=A("203.0.113.10"), ttl=60)
-            )
+            reply.add_answer(RR("example.com", QTYPE.A, rdata=A("203.0.113.10"), ttl=60))
             return reply.pack()
 
     def _refusing_pool(host: str, port: int):

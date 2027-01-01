@@ -97,9 +97,9 @@ def _make_soa(zone: str) -> RR:
       - SOA RR instance.
     """
 
-    return RR.fromZone(
-        f"{zone}. 300 IN SOA ns1.{zone}. hostmaster.{zone}. 1 3600 600 604800 300"
-    )[0]
+    return RR.fromZone(f"{zone}. 300 IN SOA ns1.{zone}. hostmaster.{zone}. 1 3600 600 604800 300")[
+        0
+    ]
 
 
 def _make_a(owner: str, ip: str) -> RR:
@@ -328,9 +328,7 @@ def test_prepare_axfr_tsig_signer_handles_keyring_and_verify_errors(
     assert signer is None
     assert "failed to build AXFR TSIG keyring" in str(err)
 
-    monkeypatch.setattr(
-        transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True}
-    )
+    monkeypatch.setattr(transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True})
 
     monkeypatch.setattr(
         transfer.dns.message,
@@ -339,17 +337,12 @@ def test_prepare_axfr_tsig_signer_handles_keyring_and_verify_errors(
             dns.tsig.PeerBadKey("missing")
         ),
     )
-    assert (
-        transfer._prepare_axfr_tsig_signer(b"wire", policy)[1]
-        == "unknown TSIG key: missing"
-    )
+    assert transfer._prepare_axfr_tsig_signer(b"wire", policy)[1] == "unknown TSIG key: missing"
 
     monkeypatch.setattr(
         transfer.dns.message,
         "from_wire",
-        lambda _wire, keyring=None: (_ for _ in ()).throw(
-            dns.tsig.BadSignature()
-        ),  # noqa: ARG005
+        lambda _wire, keyring=None: (_ for _ in ()).throw(dns.tsig.BadSignature()),  # noqa: ARG005
     )
     assert (
         transfer._prepare_axfr_tsig_signer(b"wire", policy)[1]
@@ -363,10 +356,7 @@ def test_prepare_axfr_tsig_signer_handles_keyring_and_verify_errors(
             dns.exception.FormError("bad")
         ),  # noqa: ARG005
     )
-    assert (
-        transfer._prepare_axfr_tsig_signer(b"wire", policy)[1]
-        == "TSIG verification error: bad"
-    )
+    assert transfer._prepare_axfr_tsig_signer(b"wire", policy)[1] == "TSIG verification error: bad"
 
 
 def test_prepare_axfr_tsig_signer_missing_mismatch_and_success(
@@ -392,9 +382,7 @@ def test_prepare_axfr_tsig_signer_missing_mismatch_and_success(
         "require_tsig": True,
         "tsig_keys": [{"name": "k1", "secret": "s1", "algorithm": "hmac-sha256"}],
     }
-    monkeypatch.setattr(
-        transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True}
-    )
+    monkeypatch.setattr(transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True})
 
     monkeypatch.setattr(
         transfer.dns.message,
@@ -458,9 +446,7 @@ def test_prepare_axfr_tsig_signer_skips_mismatched_key_then_selects_match(
             {"name": "k2", "secret": "s2", "algorithm": "hmac-sha256"},
         ],
     }
-    monkeypatch.setattr(
-        transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True}
-    )
+    monkeypatch.setattr(transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True})
     monkeypatch.setattr(
         transfer.dns.message,
         "from_wire",
@@ -654,29 +640,19 @@ def test_iter_axfr_messages_refused_for_tsig_rate_limit_and_slot(
     req = DNSRecord.question("example.com.", qtype="AXFR")
     monkeypatch.setattr(transfer, "_get_axfr_policy", lambda: {"plugins": []})
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, "bad-tsig")
-    )
-    tsig_refused = DNSRecord.parse(
-        list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0]
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, "bad-tsig"))
+    tsig_refused = DNSRecord.parse(list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0])
     assert tsig_refused.header.rcode == RCODE.REFUSED
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: True)
-    rate_refused = DNSRecord.parse(
-        list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0]
-    )
+    rate_refused = DNSRecord.parse(list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0])
     assert rate_refused.header.rcode == RCODE.REFUSED
 
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: False)
-    slot_refused = DNSRecord.parse(
-        list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0]
-    )
+    slot_refused = DNSRecord.parse(list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0])
     assert slot_refused.header.rcode == RCODE.REFUSED
 
 
@@ -693,17 +669,13 @@ def test_iter_axfr_messages_refused_for_plugin_and_zone_validation(
     """
 
     req = DNSRecord.question("example.com.", qtype="AXFR")
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
 
     monkeypatch.setattr(transfer, "_get_axfr_policy", lambda: {"plugins": [object()]})
-    no_export = DNSRecord.parse(
-        list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0]
-    )
+    no_export = DNSRecord.parse(list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0])
     assert no_export.header.rcode == RCODE.REFUSED
 
     class _BigZonePlugin:
@@ -723,9 +695,7 @@ def test_iter_axfr_messages_refused_for_plugin_and_zone_validation(
             "message_max_bytes": 64000,
         },
     )
-    oversized = DNSRecord.parse(
-        list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0]
-    )
+    oversized = DNSRecord.parse(list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0])
     assert oversized.header.rcode == RCODE.REFUSED
 
     class _NoSoaPlugin:
@@ -741,9 +711,7 @@ def test_iter_axfr_messages_refused_for_plugin_and_zone_validation(
         "_get_axfr_policy",
         lambda: {"plugins": [_NoSoaPlugin()], "message_max_bytes": 64000},
     )
-    no_soa = DNSRecord.parse(
-        list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0]
-    )
+    no_soa = DNSRecord.parse(list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0])
     assert no_soa.header.rcode == RCODE.REFUSED
 
 
@@ -769,9 +737,7 @@ def test_iter_axfr_messages_success_with_legacy_exporter_and_rate_sleep(
                 _make_a(zone_apex, "192.0.2.10"),
             ]
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
@@ -789,9 +755,7 @@ def test_iter_axfr_messages_success_with_legacy_exporter_and_rate_sleep(
     perf_ticks = itertools.chain([100.0] * 32, itertools.repeat(100.0))
     monkeypatch.setattr(transfer.time, "perf_counter", lambda: next(perf_ticks))
     sleeps: list[float] = []
-    monkeypatch.setattr(
-        transfer.time, "sleep", lambda duration: sleeps.append(float(duration))
-    )
+    monkeypatch.setattr(transfer.time, "sleep", lambda duration: sleeps.append(float(duration)))
 
     wires = list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))
     assert wires
@@ -826,9 +790,7 @@ def test_iter_axfr_messages_final_pack_failure_falls_back_to_refused(
         ):  # noqa: ARG002
             return [_make_soa(zone_apex), _make_a(zone_apex, "192.0.2.99")]
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
@@ -875,20 +837,13 @@ def test_prepare_axfr_tsig_signer_optional_and_additional_error_paths(
         "require_tsig": True,
         "tsig_keys": [{"name": "k1", "secret": "s1", "algorithm": "hmac-sha256"}],
     }
-    monkeypatch.setattr(
-        transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True}
-    )
+    monkeypatch.setattr(transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True})
     monkeypatch.setattr(
         transfer.dns.message,
         "from_wire",
-        lambda _wire, keyring=None: (_ for _ in ()).throw(
-            dns.tsig.PeerBadTime()
-        ),  # noqa: ARG005
+        lambda _wire, keyring=None: (_ for _ in ()).throw(dns.tsig.PeerBadTime()),  # noqa: ARG005
     )
-    assert (
-        transfer._prepare_axfr_tsig_signer(b"wire", policy)[1]
-        == "TSIG time verification failed"
-    )
+    assert transfer._prepare_axfr_tsig_signer(b"wire", policy)[1] == "TSIG time verification failed"
 
     monkeypatch.setattr(
         transfer.dns.message,
@@ -957,9 +912,7 @@ def test_iter_axfr_messages_unauthorized_client_refused(
 
     req = DNSRecord.question("example.com.", qtype="AXFR")
     monkeypatch.setattr(transfer, "_get_axfr_policy", lambda: {"plugins": []})
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: False)
 
     first_wire = list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))[0]
@@ -1011,9 +964,7 @@ def test_iter_axfr_messages_handles_probe_failures_and_empty_iterables(
         ):  # noqa: ARG002
             return _BadIter()
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
@@ -1073,9 +1024,7 @@ def test_iter_axfr_messages_handles_exporter_second_pass_errors(
             return None
 
     for plugin in (_TogglePlugin(), _NoneOnSecondPassPlugin()):
-        monkeypatch.setattr(
-            transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-        )
+        monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
         monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
         monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
         monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
@@ -1129,9 +1078,7 @@ def test_prepare_axfr_tsig_signer_algorithm_mismatch_then_match_additional(
             {"name": "k1", "secret": "s1", "algorithm": "hmac-sha256"},
         ],
     }
-    monkeypatch.setattr(
-        transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True}
-    )
+    monkeypatch.setattr(transfer.dns.tsigkeyring, "from_text", lambda _keys: {"ok": True})
     monkeypatch.setattr(
         transfer.dns.message,
         "from_wire",
@@ -1165,9 +1112,7 @@ def test_iter_axfr_messages_skips_none_rr_and_streams_without_rate_limit_additio
         ):  # noqa: ARG002
             return [_make_soa(zone_apex), None, _make_a(zone_apex, "192.0.2.77")]
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
@@ -1205,9 +1150,7 @@ def test_iter_axfr_messages_rate_limit_branch_can_skip_sleep_additional(
         ):  # noqa: ARG002
             return [_make_soa(zone_apex), _make_a(zone_apex, "192.0.2.88")]
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
@@ -1223,9 +1166,7 @@ def test_iter_axfr_messages_rate_limit_branch_can_skip_sleep_additional(
     perf_ticks = itertools.chain([0.0, 1000.0], itertools.repeat(1000.0))
     monkeypatch.setattr(transfer.time, "perf_counter", lambda: next(perf_ticks))
     sleeps: list[float] = []
-    monkeypatch.setattr(
-        transfer.time, "sleep", lambda seconds: sleeps.append(float(seconds))
-    )
+    monkeypatch.setattr(transfer.time, "sleep", lambda seconds: sleeps.append(float(seconds)))
 
     wires = list(transfer.iter_axfr_messages(req, client_ip="127.0.0.1"))
     assert wires
@@ -1254,9 +1195,7 @@ def test_iter_axfr_messages_flush_pack_failure_and_final_failure_after_message_a
         ):  # noqa: ARG002
             return [_make_soa(zone_apex), _make_a(zone_apex, "192.0.2.99")]
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
@@ -1311,9 +1250,7 @@ def test_iter_axfr_messages_keeps_non_apex_soa_records_additional(
         ):  # noqa: ARG002
             return [sub_soa, _make_soa(zone_apex), _make_a(zone_apex, "192.0.2.44")]
 
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)
@@ -1370,9 +1307,7 @@ def test_iter_axfr_messages_forced_identity_match_non_apex_branch_arc_additional
         return real_soa_identity(rr)
 
     monkeypatch.setattr(transfer, "_soa_identity", _forced_identity)
-    monkeypatch.setattr(
-        transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None)
-    )
+    monkeypatch.setattr(transfer, "_prepare_axfr_tsig_signer", lambda _rw, _p: (None, None))
     monkeypatch.setattr(transfer, "_client_allowed_for_axfr", lambda _ip: True)
     monkeypatch.setattr(transfer, "_axfr_rate_limited", lambda _ip, _p: False)
     monkeypatch.setattr(transfer, "_axfr_try_acquire_slot", lambda _p: True)

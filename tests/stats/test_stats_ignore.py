@@ -33,9 +33,7 @@ def _snapshot_dict(collector: StatsCollector) -> Dict[str, object]:
     }
 
 
-def test_include_ignored_in_stats_default_true_counts_totals_but_hides_top_lists() -> (
-    None
-):
+def test_include_ignored_in_stats_default_true_counts_totals_but_hides_top_lists() -> None:
     """Brief: Default include_ignored_in_stats=True keeps totals but hides ignored entries from top lists.
 
     Inputs:

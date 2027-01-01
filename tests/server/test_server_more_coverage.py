@@ -259,9 +259,7 @@ def test_handle_pre_deny_sends_nxdomain_and_returns(monkeypatch, set_runtime_sna
     q = DNSRecord.question("predeny.example", "A")
 
     def _forbidden_send(*_a, **_kw):
-        raise AssertionError(
-            "send_query_with_failover should not be called for pre-plugin deny"
-        )
+        raise AssertionError("send_query_with_failover should not be called for pre-plugin deny")
 
     monkeypatch.setattr(srv, "send_query_with_failover", _forbidden_send)
 

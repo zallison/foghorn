@@ -85,9 +85,7 @@ class _UDPStubNewPath:
         self._stop = True
         try:
             self.sock.close()
-        except (
-            Exception
-        ):  # pragma: nocover defensive: close failure here is low-value to test
+        except Exception:  # pragma: nocover defensive: close failure here is low-value to test
             pass
 
 
@@ -121,9 +119,7 @@ def test_udp_query_roundtrip_newpath(udp_stub_newpath):
     """
 
     q = b"\x12\x34hello"
-    resp = udp_query(
-        udp_stub_newpath.addr[0], udp_stub_newpath.addr[1], q, timeout_ms=500
-    )
+    resp = udp_query(udp_stub_newpath.addr[0], udp_stub_newpath.addr[1], q, timeout_ms=500)
     assert resp == q
 
 
@@ -156,9 +152,7 @@ def test_udp_timeout_raises_newpath(monkeypatch):
         def sendto(self, *_):
             raise OSError("boom")
 
-        def recvfrom(
-            self, *_
-        ):  # pragma: nocover safety: never reached because sendto always fails
+        def recvfrom(self, *_):  # pragma: nocover safety: never reached because sendto always fails
             raise AssertionError("should not be reached")
 
         def close(self):
@@ -209,7 +203,5 @@ def test_udp_query_source_ip_bind_newpath():
         stopped["v"] = True
         try:
             srv.close()
-        except (
-            Exception
-        ):  # pragma: nocover defensive: close failure is non-essential to behaviour
+        except Exception:  # pragma: nocover defensive: close failure is non-essential to behaviour
             pass

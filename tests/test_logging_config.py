@@ -216,9 +216,7 @@ def test_bracket_formatter_color_highlights_tokens():
     Outputs:
       - None: Asserts ANSI escapes are present in formatted output
     """
-    fmt = BracketLevelFormatter(
-        fmt="%(asctime)s %(level_tag)s %(name)s: %(message)s", color=True
-    )
+    fmt = BracketLevelFormatter(fmt="%(asctime)s %(level_tag)s %(name)s: %(message)s", color=True)
     rec = logging.LogRecord(
         "foghorn.main",
         logging.ERROR,
@@ -283,18 +281,13 @@ def test_bracket_formatter_color_highlights_tokens():
     assert container_id_colored_no_space in out or container_id_colored_space in out
     assert f"{COLOR_DARK_GREY}[\033[0m" in out
     assert f"{COLOR_DARK_GREY}]\033[0m" in out
-    assert (
-        f"bracketed {COLOR_DARK_GREY}[\033[0mdocker-host{COLOR_DARK_GREY}]\033[0m"
-        in out
-    )
+    assert f"bracketed {COLOR_DARK_GREY}[\033[0mdocker-host{COLOR_DARK_GREY}]\033[0m" in out
     assert f"running setup for plugin {COLOR_PLUGIN}filter\033[0m" in out
     assert "host=api.example.com" in out_without_ansi
     assert "state: ready" in out_without_ansi
     assert "upstream=10.10.0.1:5335" in out_without_ansi
     assert "peer 10.20.30.40:9000" in out_without_ansi
-    assert (
-        "wrapped (inner_key=10.30.40.50:8053) [inner2=10.9.8.7:53]" in out_without_ansi
-    )
+    assert "wrapped (inner_key=10.30.40.50:8053) [inner2=10.9.8.7:53]" in out_without_ansi
     assert "bracketed [docker-host]" in out_without_ansi
     assert "running setup for plugin filter" in out_without_ansi
     assert "meta=a(b)[c]" in out_without_ansi

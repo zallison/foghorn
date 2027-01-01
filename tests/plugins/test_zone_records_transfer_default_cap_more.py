@@ -25,9 +25,9 @@ def _make_soa(zone: str) -> RR:
     Outputs:
       - SOA RR instance.
     """
-    return RR.fromZone(
-        f"{zone}. 300 IN SOA ns1.{zone}. hostmaster.{zone}. 1 3600 600 604800 300"
-    )[0]
+    return RR.fromZone(f"{zone}. 300 IN SOA ns1.{zone}. hostmaster.{zone}. 1 3600 600 604800 300")[
+        0
+    ]
 
 
 def _make_a(owner: str, ip: str) -> RR:

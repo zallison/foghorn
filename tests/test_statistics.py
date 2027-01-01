@@ -160,9 +160,7 @@ class TestStatsCollector:
     def test_plugin_decisions(self):
         """Plugin decisions tracked with action and reason."""
         collector = StatsCollector()
-        collector.record_plugin_decision(
-            "Filter", "block", reason="blocklist", domain="bad.com"
-        )
+        collector.record_plugin_decision("Filter", "block", reason="blocklist", domain="bad.com")
         collector.record_plugin_decision("Filter", "allow", reason="allowlist")
         snapshot = collector.snapshot()
         assert snapshot.totals["blocked"] == 1
@@ -493,9 +491,7 @@ class TestStatsCollector:
 
     def test_domain_normalization_in_queries(self):
         """Domains are normalized when recording queries."""
-        collector = StatsCollector(
-            track_uniques=True, include_top_domains=True, top_n=5
-        )
+        collector = StatsCollector(track_uniques=True, include_top_domains=True, top_n=5)
         collector.record_query("192.0.2.1", "Example.COM.", "A")
         collector.record_query("192.0.2.1", "example.com", "A")
         snapshot = collector.snapshot()
@@ -628,9 +624,7 @@ class TestFormatSnapshotJson:
 
     def test_json_includes_enabled_sections(self):
         """Enabled sections appear in JSON."""
-        collector = StatsCollector(
-            track_latency=True, include_top_clients=True, top_n=5
-        )
+        collector = StatsCollector(track_latency=True, include_top_clients=True, top_n=5)
         collector.record_query("192.0.2.1", "example.com", "A")
         collector.record_latency(0.005)
         snapshot = collector.snapshot()

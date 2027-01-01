@@ -63,9 +63,7 @@ def test_unparseable_content_reports_all_attempts(tmp_path: Path) -> None:
     """
 
     path = _write(tmp_path, "catalog.txt", "this is not any kind of catalog\n")
-    with pytest.raises(
-        ValueError, match="unable to parse as JSON, JSONL, JSONC, or YAML"
-    ):
+    with pytest.raises(ValueError, match="unable to parse as JSON, JSONL, JSONC, or YAML"):
         CatalogSecrets(files=[str(path)])
 
 
@@ -250,9 +248,7 @@ def test_comma_stripper_escape_safety() -> None:
     assert _strip_jsonc_trailing_commas(r'{"a": "x\", y",}') == r'{"a": "x\", y"}'
 
 
-def test_data_root_blocks_path_escape(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_data_root_blocks_path_escape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Brief: value_file paths must stay under server.data_root when set.
 
     Inputs:
@@ -360,9 +356,7 @@ def test_put_registers_scoped_keys_for_new_ids(tmp_path: Path) -> None:
     assert scoped is not None and scoped.token == "fresh"
 
 
-def test_duplicate_label_warns(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_duplicate_label_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Brief: Shared labels across files log a scoped-prefix warning.
 
     Inputs:
@@ -375,12 +369,8 @@ def test_duplicate_label_warns(
 
     a = tmp_path / "a.json"
     b = tmp_path / "b.json"
-    a.write_text(
-        json.dumps([{"id": "x", "type": "token", "value": "1"}]), encoding="utf-8"
-    )
-    b.write_text(
-        json.dumps([{"id": "x", "type": "token", "value": "2"}]), encoding="utf-8"
-    )
+    a.write_text(json.dumps([{"id": "x", "type": "token", "value": "1"}]), encoding="utf-8")
+    b.write_text(json.dumps([{"id": "x", "type": "token", "value": "2"}]), encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         store = CatalogSecrets(
             files=[
@@ -457,9 +447,7 @@ def test_unknown_type_meta_strips_secrets(tmp_path: Path) -> None:
     assert rec.token is None
 
 
-def test_dir_discovered_undecodable_file_warns_and_skips(
-    tmp_path: Path, caplog
-) -> None:
+def test_dir_discovered_undecodable_file_warns_and_skips(tmp_path: Path, caplog) -> None:
     """Brief: A dir-discovered file with invalid UTF-8 is skipped (#50).
 
     Inputs:
@@ -481,9 +469,7 @@ def test_dir_discovered_undecodable_file_warns_and_skips(
 
     assert store.get("ok") is not None
     assert store.get("bad") is None
-    assert any(
-        "bad.json" in r.message and "skipping" in r.message for r in caplog.records
-    )
+    assert any("bad.json" in r.message and "skipping" in r.message for r in caplog.records)
 
 
 def test_dir_discovered_unreadable_file_warns_and_skips(
@@ -524,9 +510,7 @@ def test_dir_discovered_unreadable_file_warns_and_skips(
 
     assert store.get("ok") is not None
     assert store.get("locked") is None
-    assert any(
-        "locked.json" in r.message and "skipping" in r.message for r in caplog.records
-    )
+    assert any("locked.json" in r.message and "skipping" in r.message for r in caplog.records)
 
 
 def test_explicit_undecodable_file_raises(tmp_path: Path) -> None:

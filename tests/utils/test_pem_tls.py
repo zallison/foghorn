@@ -8,21 +8,9 @@ import pytest
 
 from foghorn.utils import pem_tls
 
-_CERT_BLOCK = (
-    b"-----BEGIN CERTIFICATE-----\n"
-    b"MIIBcertPAYLOAD\n"
-    b"-----END CERTIFICATE-----\n"
-)
-_KEY_BLOCK = (
-    b"-----BEGIN PRIVATE KEY-----\n"
-    b"MIIBkeyPAYLOAD\n"
-    b"-----END PRIVATE KEY-----\n"
-)
-_EXTRA_CERT = (
-    b"-----BEGIN CERTIFICATE-----\n"
-    b"MIIBchainPAYLOAD\n"
-    b"-----END CERTIFICATE-----\n"
-)
+_CERT_BLOCK = b"-----BEGIN CERTIFICATE-----\n" b"MIIBcertPAYLOAD\n" b"-----END CERTIFICATE-----\n"
+_KEY_BLOCK = b"-----BEGIN PRIVATE KEY-----\n" b"MIIBkeyPAYLOAD\n" b"-----END PRIVATE KEY-----\n"
+_EXTRA_CERT = b"-----BEGIN CERTIFICATE-----\n" b"MIIBchainPAYLOAD\n" b"-----END CERTIFICATE-----\n"
 
 
 def test_classify_and_split_combined_pem() -> None:
@@ -96,9 +84,10 @@ def test_normalize_combined_cert_only(tmp_path: Path) -> None:
     path = tmp_path / "server.pem"
     path.write_bytes(_CERT_BLOCK + _KEY_BLOCK)
     assert pem_tls.normalize_tls_path_pair(str(path), None) == (str(path), str(path))
-    assert pem_tls.normalize_tls_path_pair(
-        str(path), None, require_material=True
-    ) == (str(path), str(path))
+    assert pem_tls.normalize_tls_path_pair(str(path), None, require_material=True) == (
+        str(path),
+        str(path),
+    )
 
 
 def test_normalize_combined_key_only(tmp_path: Path) -> None:
@@ -194,9 +183,10 @@ def test_resolve_admin_tls_files_allows_cert_only() -> None:
 
     assert tls_certs.resolve_admin_tls_files({"cert_file": "a.pem"}) == ("a.pem", None)
     assert tls_certs.resolve_admin_tls_files({"key_file": "a.key"}) == (None, "a.key")
-    assert tls_certs.resolve_admin_tls_files(
-        {"cert_file": "a.pem", "key_file": "a.key"}
-    ) == ("a.pem", "a.key")
+    assert tls_certs.resolve_admin_tls_files({"cert_file": "a.pem", "key_file": "a.key"}) == (
+        "a.pem",
+        "a.key",
+    )
 
 
 def test_ensure_admin_tls_files_combined_pem(tmp_path: Path) -> None:
@@ -217,9 +207,7 @@ def test_ensure_admin_tls_files_combined_pem(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text("server: {}\n", encoding="utf-8")
     web_cfg = {"cert_file": str(combined), "generate": "no"}
-    cert, key = ensure_admin_tls_files(
-        web_cfg, config_path=str(cfg_path), location="server.http"
-    )
+    cert, key = ensure_admin_tls_files(web_cfg, config_path=str(cfg_path), location="server.http")
     assert cert == str(combined)
     assert key == str(combined)
     assert web_cfg["cert_file"] == str(combined)

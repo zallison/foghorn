@@ -77,16 +77,12 @@ def test_warn_suppressed_exception_uses_logger_name_when_logger_omitted(
       - None; asserts the named-logger branch is exercised.
     """
 
-    with caplog.at_level(
-        logging.WARNING, logger="foghorn.test.exception_logging.named"
-    ):
+    with caplog.at_level(logging.WARNING, logger="foghorn.test.exception_logging.named"):
         warn_suppressed_exception(
             "named logger warning", logger_name="foghorn.test.exception_logging.named"
         )
 
-    assert any(
-        rec.name == "foghorn.test.exception_logging.named" for rec in caplog.records
-    )
+    assert any(rec.name == "foghorn.test.exception_logging.named" for rec in caplog.records)
 
 
 def test_call_warn_on_exception_returns_result_on_success() -> None:

@@ -201,9 +201,7 @@ def test_fetch_ssh_host_key_hex_tuple_delegates_to_dataclass(monkeypatch) -> Non
             key_hex="deadbeef",
         )
 
-    monkeypatch.setattr(
-        ssh_keys_mod, "fetch_ssh_host_key_hex", fake_fetch, raising=True
-    )
+    monkeypatch.setattr(ssh_keys_mod, "fetch_ssh_host_key_hex", fake_fetch, raising=True)
 
     host, key_type, key_hex = ssh_keys_mod.fetch_ssh_host_key_hex_tuple(
         "example.test",

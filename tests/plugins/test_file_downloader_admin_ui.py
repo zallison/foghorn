@@ -144,12 +144,8 @@ def test_descriptor_titles_disambiguated_for_multiple_instances(tmp_path):
       - None; assertions validate multi-instance title normalization.
     """
 
-    dl_a = FileDownloader(
-        name="ads_dl", download_path=str(tmp_path), urls=[], url_files=[]
-    )
-    dl_b = FileDownloader(
-        name="tracking_dl", download_path=str(tmp_path), urls=[], url_files=[]
-    )
+    dl_a = FileDownloader(name="ads_dl", download_path=str(tmp_path), urls=[], url_files=[])
+    dl_b = FileDownloader(name="tracking_dl", download_path=str(tmp_path), urls=[], url_files=[])
     items = collect_plugin_ui_descriptors([dl_a, dl_b])
     assert [it["title"] for it in items] == [
         "File Downloader (ads_dl)",
@@ -235,9 +231,7 @@ def test_snapshot_lists_row_present_and_updated(downloader, tmp_path):
     row = snap["lists"][0]
     assert row["status"] == "ok"
     assert row["size"] == fpath.stat().st_size
-    expected = datetime.fromtimestamp(FIXED_EPOCH, tz=timezone.utc).strftime(
-        "%Y-%m-%d %H:%M:%S"
-    )
+    expected = datetime.fromtimestamp(FIXED_EPOCH, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     assert row["updated"] == expected
     assert snap["downloader"]["files_present"] == 1
 
@@ -352,6 +346,4 @@ def test_admin_pages_shape(downloader):
     assert spec.description
 
     collected = collect_admin_pages_for_response([downloader])
-    assert any(
-        p["plugin"] == "lists_dl" and p["slug"] == "file-downloader" for p in collected
-    )
+    assert any(p["plugin"] == "lists_dl" and p["slug"] == "file-downloader" for p in collected)

@@ -161,17 +161,13 @@ def test_try_load_dnssec_from_secrets_handles_lookup_failure(monkeypatch) -> Non
     """
 
     class BrokenRouter:
-        def get_dnssec_keys(
-            self, *args: object, **kwargs: object
-        ) -> tuple[object, object]:
+        def get_dnssec_keys(self, *args: object, **kwargs: object) -> tuple[object, object]:
             raise RuntimeError("boom")
 
     monkeypatch.setattr(
         "foghorn.plugins.secrets.router.get_active_secrets_router",
         lambda: BrokenRouter(),
     )
-    ksk, zsk = zone_signer._try_load_dnssec_from_secrets(
-        "example.com.", secrets_cfg=None
-    )
+    ksk, zsk = zone_signer._try_load_dnssec_from_secrets("example.com.", secrets_cfg=None)
     assert ksk is None
     assert zsk is None

@@ -242,9 +242,7 @@ def test_download_all_uses_contained_paths(tmp_path, monkeypatch):
         for url in urls:
             hash_filenames, _ = dl._get_effective_url_options(url)
             fname = (
-                dl._make_hashed_filename(url)
-                if hash_filenames
-                else dl._make_plain_filename(url)
+                dl._make_hashed_filename(url) if hash_filenames else dl._make_plain_filename(url)
             )
             fpath = dl._resolved_download_path(fname)
             path_to_url[fpath] = url
@@ -279,9 +277,7 @@ def test_read_url_files_parses_and_logs_missing(tmp_path, caplog):
     caplog.set_level("WARNING")
     urls = dl._read_url_files([str(f1), str(missing)])
     assert urls == {"https://one.example", "https://two.example"}
-    assert any(
-        "url_files entry not found" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("url_files entry not found" in rec.getMessage() for rec in caplog.records)
 
 
 def test_init_merges_url_files_and_logs_debug(tmp_path, caplog):
@@ -406,9 +402,7 @@ def test_validate_and_normalize_url_allows_allowlisted_host(tmp_path):
     assert url == "http://localhost/list.txt"
 
 
-def test_validate_and_normalize_url_rejects_hostname_resolving_private(
-    monkeypatch, tmp_path
-):
+def test_validate_and_normalize_url_rejects_hostname_resolving_private(monkeypatch, tmp_path):
     """Brief: _validate_and_normalize_url rejects hostnames resolving to private IPs.
 
     Inputs:
@@ -443,9 +437,7 @@ def test_validate_and_normalize_url_rejects_hostname_resolving_private(
         )
 
 
-def test_request_with_safe_redirects_rejects_private_redirect_target(
-    monkeypatch, tmp_path
-):
+def test_request_with_safe_redirects_rejects_private_redirect_target(monkeypatch, tmp_path):
     """Brief: _request_with_safe_redirects rejects redirects into private targets.
 
     Inputs:
@@ -577,9 +569,7 @@ def test_read_url_files_skips_invalid_urls(tmp_path, caplog):
     dl = FileDownloader(download_path=str(tmp_path), urls=[], url_files=[])
     _setup_downloader_for_tests(dl)
     f1 = tmp_path / "urls1.txt"
-    f1.write_text(
-        "ftp://bad.example/list.txt\nhttp://127.0.0.1/list.txt\nhttps://ok.example\n"
-    )
+    f1.write_text("ftp://bad.example/list.txt\nhttp://127.0.0.1/list.txt\nhttps://ok.example\n")
 
     caplog.set_level("WARNING")
     urls = dl._read_url_files([str(f1)])
@@ -812,8 +802,8 @@ def test_needs_update_false_for_recent_file(monkeypatch, tmp_path):
     os.utime(f, (fresh_mtime, fresh_mtime))
 
     def fake_head(
-        url, timeout, allow_redirects=False
-    , headers=None):  # pragma: no cover - should not be called
+        url, timeout, allow_redirects=False, headers=None
+    ):  # pragma: no cover - should not be called
         assert allow_redirects is False
         raise AssertionError("requests.head should not be called for fresh files")
 
@@ -833,9 +823,7 @@ def test_needs_update_uses_interval_days_for_min_age(monkeypatch, tmp_path):
       - None; asserts False and avoids network when file is newer than interval.
     """
 
-    dl = FileDownloader(
-        download_path=str(tmp_path), urls=[], url_files=[], interval_days=7
-    )
+    dl = FileDownloader(download_path=str(tmp_path), urls=[], url_files=[], interval_days=7)
     _setup_downloader_for_tests(dl)
     f = tmp_path / "list.txt"
     f.write_text("# header\n")
@@ -847,8 +835,8 @@ def test_needs_update_uses_interval_days_for_min_age(monkeypatch, tmp_path):
     os.utime(f, (fresh_mtime, fresh_mtime))
 
     def fake_head(
-        url, timeout, allow_redirects=False
-    , headers=None):  # pragma: no cover - should not be called
+        url, timeout, allow_redirects=False, headers=None
+    ):  # pragma: no cover - should not be called
         assert allow_redirects is False
         raise AssertionError(
             "requests.head should not be called when file is newer than interval_days"
@@ -1030,9 +1018,7 @@ def test_fetch_rejects_response_with_oversized_content_length(monkeypatch, tmp_p
 
     class DummyResp:
         status_code = 200
-        headers = {
-            "Content-Length": str(file_downloader_mod.MAX_DOWNLOAD_RESPONSE_BYTES + 1)
-        }
+        headers = {"Content-Length": str(file_downloader_mod.MAX_DOWNLOAD_RESPONSE_BYTES + 1)}
 
         def raise_for_status(self) -> None:  # pragma: no cover - trivial
             return None
@@ -1130,9 +1116,7 @@ def test_download_all_fetches_and_validates(monkeypatch, tmp_path):
       - None; asserts fetch invocation and file validation succeeds.
     """
 
-    dl = FileDownloader(
-        download_path=str(tmp_path), urls=[], url_files=[], add_comment=True
-    )
+    dl = FileDownloader(download_path=str(tmp_path), urls=[], url_files=[], add_comment=True)
     _setup_downloader_for_tests(dl)
     url = "https://example.com/list.txt"
 
@@ -1168,9 +1152,7 @@ def test_download_all_skips_when_no_update_needed(monkeypatch, tmp_path):
       - None; asserts _fetch is not called and validation fails when file is missing.
     """
 
-    dl = FileDownloader(
-        download_path=str(tmp_path), urls=[], url_files=[], add_comment=True
-    )
+    dl = FileDownloader(download_path=str(tmp_path), urls=[], url_files=[], add_comment=True)
     _setup_downloader_for_tests(dl)
     url = "https://example.com/list.txt"
 
@@ -1207,9 +1189,7 @@ def test_download_all_raises_on_invalid_content(monkeypatch, tmp_path):
       - None; asserts ValueError when _validate_domain_list returns False.
     """
 
-    dl = FileDownloader(
-        download_path=str(tmp_path), urls=[], url_files=[], add_comment=True
-    )
+    dl = FileDownloader(download_path=str(tmp_path), urls=[], url_files=[], add_comment=True)
     _setup_downloader_for_tests(dl)
     url = "https://example.com/list.txt"
 
@@ -1448,9 +1428,7 @@ def test_init_invalid_interval_days_disables_periodic_refresh(tmp_path, caplog):
     assert any("interval_days" in rec.getMessage() for rec in caplog.records)
 
 
-def test_init_invalid_legacy_interval_seconds_disables_periodic_refresh(
-    tmp_path, caplog
-):
+def test_init_invalid_legacy_interval_seconds_disables_periodic_refresh(tmp_path, caplog):
     """Brief: Invalid legacy interval_seconds logs a warning and disables refresh.
 
     Inputs:
@@ -1493,9 +1471,7 @@ def test_merge_urls_from_files_returns_early_when_no_urls(tmp_path, monkeypatch)
         called["paths"] = list(paths)
         return set()
 
-    monkeypatch.setattr(
-        FileDownloader, "_read_url_files", fake_read_url_files, raising=False
-    )
+    monkeypatch.setattr(FileDownloader, "_read_url_files", fake_read_url_files, raising=False)
 
     dl = FileDownloader(
         download_path=str(tmp_path),
@@ -1531,9 +1507,7 @@ def test_setup_merges_url_files_and_logs_debug(monkeypatch, tmp_path, caplog):
 
     monkeypatch.setattr(file_downloader_mod.requests, "get", fake_get)
 
-    dl = FileDownloader(
-        download_path=str(tmp_path), urls=["https://base.example"], url_files=[]
-    )
+    dl = FileDownloader(download_path=str(tmp_path), urls=["https://base.example"], url_files=[])
     dl.url_files = ["urls1.txt"]
 
     read_calls = {"paths": None}
@@ -1560,9 +1534,7 @@ def test_setup_merges_url_files_and_logs_debug(monkeypatch, tmp_path, caplog):
     assert any("FileDownloader added" in rec.getMessage() for rec in caplog.records)
 
 
-def test_setup_invalid_interval_configuration_disables_refresh(
-    monkeypatch, tmp_path, caplog
-):
+def test_setup_invalid_interval_configuration_disables_refresh(monkeypatch, tmp_path, caplog):
     """Brief: setup logs a warning and skips refresh thread for bad interval_seconds.
 
     Inputs:
@@ -1729,6 +1701,7 @@ def test_needs_update_ignores_stat_oserror_and_uses_remote(monkeypatch, tmp_path
     monkeypatch.setattr(file_downloader_mod.requests, "head", fake_head)
 
     assert dl._needs_update("https://example.com/a.txt", str(f)) is True
+
 
 def test_https_only_rejects_http_by_default(tmp_path):
     """Brief: https_only defaults true and rejects plaintext list URLs.

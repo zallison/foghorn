@@ -126,9 +126,7 @@ def test_load_builtin_profiles_resource_missing_falls_through_to_empty(
     import foghorn.plugins.resolve as resolve_pkg
 
     monkeypatch.setattr(resolve_pkg, "__file__", str(tmp_path / "pkg" / "__init__.py"))
-    monkeypatch.setattr(
-        profiles_mod, "__file__", str(tmp_path / "cfg" / "plugin_profiles.py")
-    )
+    monkeypatch.setattr(profiles_mod, "__file__", str(tmp_path / "cfg" / "plugin_profiles.py"))
 
     assert load_builtin_profiles("no_such_type") == {}
 
@@ -232,9 +230,7 @@ def test_load_builtin_profiles_alt_dir_fallback_loads_yaml(
     import foghorn.plugins.resolve as resolve_pkg
 
     monkeypatch.setattr(resolve_pkg, "__file__", None)
-    monkeypatch.setattr(
-        profiles_mod, "__file__", str(tmp_path / "cfg" / "plugin_profiles.py")
-    )
+    monkeypatch.setattr(profiles_mod, "__file__", str(tmp_path / "cfg" / "plugin_profiles.py"))
     _write_yaml(
         tmp_path / "plugins" / "resolve" / "mytype_profiles.yaml",
         "default:\n  y: 2\n",
@@ -265,9 +261,7 @@ def test_load_builtin_profiles_alt_dir_yaml_error_reraises(
     import foghorn.plugins.resolve as resolve_pkg
 
     monkeypatch.setattr(resolve_pkg, "__file__", None)
-    monkeypatch.setattr(
-        profiles_mod, "__file__", str(tmp_path / "cfg" / "plugin_profiles.py")
-    )
+    monkeypatch.setattr(profiles_mod, "__file__", str(tmp_path / "cfg" / "plugin_profiles.py"))
     _write_yaml(tmp_path / "plugins" / "resolve" / "mytype_profiles.yaml", "a: [1\n")
 
     with pytest.raises(ValueError, match="Failed to parse built-in profile file"):
@@ -294,9 +288,7 @@ def test_load_builtin_profiles_alt_dir_not_mapping_raises(
     import foghorn.plugins.resolve as resolve_pkg
 
     monkeypatch.setattr(resolve_pkg, "__file__", None)
-    monkeypatch.setattr(
-        profiles_mod, "__file__", str(tmp_path / "cfg" / "plugin_profiles.py")
-    )
+    monkeypatch.setattr(profiles_mod, "__file__", str(tmp_path / "cfg" / "plugin_profiles.py"))
     _write_yaml(tmp_path / "plugins" / "resolve" / "mytype_profiles.yaml", "- 1\n")
 
     with pytest.raises(ValueError, match="is not a mapping"):
@@ -370,9 +362,7 @@ def test_resolve_plugin_profile_merges_builtin_with_user_profiles(
     assert cfg == {"a": 1, "b": 2}
 
 
-def test_resolve_plugin_profile_unknown_falls_back_to_user_default(
-    tmp_path: Path, caplog
-) -> None:
+def test_resolve_plugin_profile_unknown_falls_back_to_user_default(tmp_path: Path, caplog) -> None:
     """Brief: An unknown profile warns and uses the merged 'default' profile.
 
     Inputs:
@@ -389,9 +379,7 @@ def test_resolve_plugin_profile_unknown_falls_back_to_user_default(
     )
 
     with caplog.at_level("WARNING", logger=profiles_mod.logger.name):
-        cfg = resolve_plugin_profile(
-            "rate_limit", "nonexistent_profile", {}, [str(user_file)]
-        )
+        cfg = resolve_plugin_profile("rate_limit", "nonexistent_profile", {}, [str(user_file)])
 
     assert cfg == {"d": 1}
     assert any("Unknown profile" in rec.getMessage() for rec in caplog.records)

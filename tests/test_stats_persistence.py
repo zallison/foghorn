@@ -37,12 +37,8 @@ def _make_sample_snapshot() -> StatsSnapshot:
     collector.record_cache_miss("other.com")
     collector.record_response_rcode("NOERROR")
     collector.record_response_rcode("NXDOMAIN")
-    collector.record_plugin_decision(
-        "Filter", "block", reason="blocklist", domain="bad.com"
-    )
-    collector.record_plugin_decision(
-        "Filter", "allow", reason="allowlist", domain="good.com"
-    )
+    collector.record_plugin_decision("Filter", "block", reason="blocklist", domain="bad.com")
+    collector.record_plugin_decision("Filter", "allow", reason="allowlist", domain="good.com")
     collector.record_upstream_result("8.8.8.8:53", "success")
     collector.record_upstream_result("1.1.1.1:53", "timeout")
 
@@ -152,9 +148,7 @@ def test_sqlite_store_query_log_insert(tmp_path: Path) -> None:
 
         with closing(sqlite3.connect(str(db_path))) as conn:
             cur = conn.cursor()
-            cur.execute(
-                "SELECT client_ip, name, qtype, upstream_id, rcode, status FROM query_log"
-            )
+            cur.execute("SELECT client_ip, name, qtype, upstream_id, rcode, status FROM query_log")
             row = cur.fetchone()
     finally:
         store.close()

@@ -48,9 +48,7 @@ def test_post_resolve_denies_private_ipv4_for_non_allowlisted_name() -> None:
     plugin = DnsRebinding()
     plugin.setup()
     ctx = PluginContext(client_ip="192.0.2.10")
-    response_wire = _mk_response_with_answers(
-        "www.example.com", [("A", "192.168.1.10", 60)]
-    )
+    response_wire = _mk_response_with_answers("www.example.com", [("A", "192.168.1.10", 60)])
 
     decision = plugin.post_resolve("www.example.com", QTYPE.A, response_wire, ctx)
 
@@ -73,9 +71,7 @@ def test_post_resolve_denies_private_ipv6_for_non_allowlisted_name() -> None:
     plugin = DnsRebinding()
     plugin.setup()
     ctx = PluginContext(client_ip="192.0.2.10")
-    response_wire = _mk_response_with_answers(
-        "www.example.com", [("AAAA", "fd00::10", 60)]
-    )
+    response_wire = _mk_response_with_answers("www.example.com", [("AAAA", "fd00::10", 60)])
 
     decision = plugin.post_resolve("www.example.com", QTYPE.AAAA, response_wire, ctx)
 
@@ -105,16 +101,10 @@ def test_post_resolve_allowlist_suffix_and_exact_modes_skip() -> None:
     )
     exact_plugin.setup()
     ctx = PluginContext(client_ip="192.0.2.10")
-    response_wire = _mk_response_with_answers(
-        "login.example.com", [("A", "192.168.1.20", 60)]
-    )
+    response_wire = _mk_response_with_answers("login.example.com", [("A", "192.168.1.20", 60)])
 
-    suffix_decision = suffix_plugin.post_resolve(
-        "login.example.com", QTYPE.A, response_wire, ctx
-    )
-    exact_decision = exact_plugin.post_resolve(
-        "login.example.com", QTYPE.A, response_wire, ctx
-    )
+    suffix_decision = suffix_plugin.post_resolve("login.example.com", QTYPE.A, response_wire, ctx)
+    exact_decision = exact_plugin.post_resolve("login.example.com", QTYPE.A, response_wire, ctx)
 
     assert isinstance(suffix_decision, PluginDecision)
     assert suffix_decision.action == "skip"
@@ -135,9 +125,7 @@ def test_post_resolve_skips_when_no_private_answer_exists() -> None:
     plugin = DnsRebinding()
     plugin.setup()
     ctx = PluginContext(client_ip="192.0.2.10")
-    response_wire = _mk_response_with_answers(
-        "www.example.com", [("A", "93.184.216.34", 60)]
-    )
+    response_wire = _mk_response_with_answers("www.example.com", [("A", "93.184.216.34", 60)])
 
     decision = plugin.post_resolve("www.example.com", QTYPE.A, response_wire, ctx)
 
@@ -166,9 +154,7 @@ def test_post_resolve_respects_baseplugin_targeting_gates() -> None:
     )
     plugin.setup()
     ctx = PluginContext(client_ip="192.0.2.10")
-    response_wire = _mk_response_with_answers(
-        "www.example.com", [("A", "192.168.1.10", 60)]
-    )
+    response_wire = _mk_response_with_answers("www.example.com", [("A", "192.168.1.10", 60)])
 
     decision = plugin.post_resolve("www.example.com", QTYPE.A, response_wire, ctx)
 

@@ -164,9 +164,7 @@ def test_compute_bucket_count_valid_window() -> None:
         (0, "bad", 10),  # float(end) fails
     ],
 )
-def test_compute_bucket_count_invalid_timestamps_return_zero(
-    start, end, interval
-) -> None:
+def test_compute_bucket_count_invalid_timestamps_return_zero(start, end, interval) -> None:
     """Brief: compute_query_log_aggregate_bucket_count returns 0 for unparsable timestamps.
 
     Inputs:
@@ -203,9 +201,7 @@ def test_compute_bucket_count_invalid_interval_returns_zero() -> None:
         (200, 100, 10),  # inverted window
     ],
 )
-def test_compute_bucket_count_non_positive_window_returns_zero(
-    start, end, interval
-) -> None:
+def test_compute_bucket_count_non_positive_window_returns_zero(start, end, interval) -> None:
     """Brief: compute_query_log_aggregate_bucket_count returns 0 for empty or invalid windows.
 
     Inputs:
@@ -301,10 +297,7 @@ def test_enforce_grouped_limit_valid_returns_count() -> None:
       - None; asserts valid grouped count is returned unchanged.
     """
 
-    assert (
-        enforce_query_log_aggregate_grouped_result_limit(42, max_grouped_results=50)
-        == 42
-    )
+    assert enforce_query_log_aggregate_grouped_result_limit(42, max_grouped_results=50) == 42
 
 
 def test_enforce_grouped_limit_invalid_count_becomes_zero() -> None:
@@ -359,9 +352,7 @@ def test_enforce_grouped_limit_max_below_one_uses_default() -> None:
       - None; asserts small counts pass when max is reset upward.
     """
 
-    assert (
-        enforce_query_log_aggregate_grouped_result_limit(5, max_grouped_results=0) == 5
-    )
+    assert enforce_query_log_aggregate_grouped_result_limit(5, max_grouped_results=0) == 5
 
 
 def test_enforce_grouped_limit_raises_when_exceeding_cap() -> None:

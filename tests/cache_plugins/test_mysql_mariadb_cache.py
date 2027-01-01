@@ -168,9 +168,7 @@ def test_mysql_cache_plugin_initialization_defaults() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
 
@@ -198,9 +196,7 @@ def test_mysql_cache_plugin_initialization_custom_config() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
 
@@ -242,9 +238,7 @@ def test_mysql_cache_plugin_tls_config_passthrough() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
 
@@ -275,9 +269,7 @@ def test_mysql_cache_plugin_fallback_namespace_to_table() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
 
@@ -302,9 +294,7 @@ def test_mysql_cache_plugin_invalid_port_defaults() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
 
@@ -329,9 +319,7 @@ def test_mysql_cache_plugin_invalid_config_types() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
 
@@ -366,9 +354,7 @@ def test_mysql_cache_plugin_min_ttl_enforcement() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
 
@@ -391,9 +377,7 @@ def test_mysql_cache_plugin_methods_delegate() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
         mock_instance.get.return_value = b"cached_value"
@@ -440,9 +424,7 @@ def test_mysql_cache_plugin_close_handles_exceptions() -> None:
 
     from foghorn.plugins.cache.mysql_mariadb_cache import MySqlCache
 
-    with patch(
-        "foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache"
-    ) as mock_backend:
+    with patch("foghorn.plugins.cache.mysql_mariadb_cache.MySQLTTLCache") as mock_backend:
         mock_instance = MagicMock()
         mock_backend.return_value = mock_instance
         mock_instance.close.side_effect = RuntimeError("Connection failed")

@@ -353,9 +353,7 @@ def test_submit_bg_executor_task_ignores_release_errors_in_done_callback(
             return _ImmediateFuture()
 
     be._BG_EXECUTOR_CAPACITY_SEM = _ExplodingReleaseSemaphore()
-    monkeypatch.setattr(
-        be, "get_bg_executor", lambda: _ImmediateExecutor(), raising=True
-    )
+    monkeypatch.setattr(be, "get_bg_executor", lambda: _ImmediateExecutor(), raising=True)
 
     fut = be.submit_bg_executor_task(lambda: None)
     assert fut is not None

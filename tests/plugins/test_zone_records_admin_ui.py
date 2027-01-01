@@ -69,9 +69,7 @@ def test_descriptor_shape(tmp_path: Path) -> None:
         assert desc["title"] == "Zone Records (zone_records)"
         assert desc["kind"] == "zone_records"
         assert desc["order"] == 75
-        assert desc["endpoints"] == {
-            "snapshot": "/api/v1/plugins/zone_records/snapshot"
-        }
+        assert desc["endpoints"] == {"snapshot": "/api/v1/plugins/zone_records/snapshot"}
 
         sections = desc["layout"]["sections"]
         assert [sec["id"] for sec in sections] == ["summary", "records"]
@@ -207,9 +205,6 @@ def test_admin_pages_shape(tmp_path: Path) -> None:
         assert spec.description
 
         collected = collect_admin_pages_for_response([plugin])
-        assert any(
-            p["plugin"] == "zone_records" and p["slug"] == "zone-records"
-            for p in collected
-        )
+        assert any(p["plugin"] == "zone_records" and p["slug"] == "zone-records" for p in collected)
     finally:
         plugin.close()

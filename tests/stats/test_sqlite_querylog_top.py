@@ -189,6 +189,4 @@ def test_top_params_validate_kind_and_window() -> None:
     with pytest.raises(ValueError):
         QueryLogTopParams(kind="nope")
     with pytest.raises(ValueError):
-        QueryLogTopParams(
-            kind="slowest", start="2026-12-17T00:00:00Z", end="2026-12-01T00:00:00Z"
-        )
+        QueryLogTopParams(kind="slowest", start="2026-12-17T00:00:00Z", end="2026-12-01T00:00:00Z")

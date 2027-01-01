@@ -86,9 +86,7 @@ def test_main_udp_defaults_to_asyncio_and_stops_handle(monkeypatch: Any) -> None
 
     from foghorn.servers import udp_asyncio_server as udp_mod
 
-    monkeypatch.setattr(
-        udp_mod, "start_udp_asyncio_threaded", fake_start_udp_asyncio_threaded
-    )
+    monkeypatch.setattr(udp_mod, "start_udp_asyncio_threaded", fake_start_udp_asyncio_threaded)
 
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod, "start_webserver", lambda *a, **k: None)
@@ -159,9 +157,7 @@ def test_main_udp_listener_overload_response_honors_per_listener_override(
 
     from foghorn.servers import udp_asyncio_server as udp_mod
 
-    monkeypatch.setattr(
-        udp_mod, "start_udp_asyncio_threaded", fake_start_udp_asyncio_threaded
-    )
+    monkeypatch.setattr(udp_mod, "start_udp_asyncio_threaded", fake_start_udp_asyncio_threaded)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod, "start_webserver", lambda *a, **k: None)
 
@@ -173,9 +169,7 @@ def test_main_udp_listener_overload_response_honors_per_listener_override(
     assert called["stop"] == 1
 
 
-def test_main_udp_asyncio_permissionerror_returns_one(
-    monkeypatch: Any, caplog
-) -> None:
+def test_main_udp_asyncio_permissionerror_returns_one(monkeypatch: Any, caplog) -> None:
     """Brief: PermissionError during asyncio UDP startup hard-fails with exit 1.
 
     Inputs:
@@ -336,7 +330,4 @@ def test_main_udp_size_enforcement_exception_returns_original_wire(
     assert rc == 0
     assert called["resolver_result"] == b"original-wire"
     assert called["stop"] == 1
-    assert any(
-        "UDP response size ceiling enforcement failed" in r.message
-        for r in caplog.records
-    )
+    assert any("UDP response size ceiling enforcement failed" in r.message for r in caplog.records)

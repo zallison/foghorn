@@ -103,9 +103,7 @@ def test_upstream_id_prefers_config_id_field() -> None:
 
     # Config id takes precedence over everything.
     assert (
-        DNSRuntimeState._upstream_id(
-            {"id": "my-resolver", "host": "1.1.1.1", "port": 53}
-        )
+        DNSRuntimeState._upstream_id({"id": "my-resolver", "host": "1.1.1.1", "port": 53})
         == "my-resolver"
     )
     # URL is used as fallback when id is missing.
@@ -148,9 +146,7 @@ def test_upstream_id_prefers_dns_udp_handler_id(monkeypatch) -> None:
         ({}, ""),
     ],
 )
-def test_upstream_id_fallback_shapes(
-    monkeypatch, upstream: dict, expected: str
-) -> None:
+def test_upstream_id_fallback_shapes(monkeypatch, upstream: dict, expected: str) -> None:
     """Brief: upstream_id() fallback branches derive id from url/endpoint/host/port.
 
     Inputs:

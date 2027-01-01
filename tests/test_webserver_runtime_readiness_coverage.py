@@ -112,9 +112,7 @@ def test_get_package_build_info_env_pep610_and_exception(
             return None
 
     # Patch the module that _get_package_build_info actually imports from.
-    monkeypatch.setattr(
-        meta_helpers.importlib_metadata, "distribution", lambda _n: DummyDist()
-    )
+    monkeypatch.setattr(meta_helpers.importlib_metadata, "distribution", lambda _n: DummyDist())
 
     info = web_mod._get_package_build_info()
     # Env wins over PEP610.
@@ -173,9 +171,7 @@ def test_evaluate_readiness_covers_config_and_store_health_branches() -> None:
     }
 
     # 1) No store available.
-    ready1, reasons1, _details1 = evaluate_readiness(
-        stats=None, config=cfg, runtime_state=state
-    )
+    ready1, reasons1, _details1 = evaluate_readiness(stats=None, config=cfg, runtime_state=state)
     assert ready1 is False
     assert "startup not complete" in reasons1
     assert "no upstreams configured" in reasons1
@@ -188,9 +184,7 @@ def test_evaluate_readiness_covers_config_and_store_health_branches() -> None:
             return False
 
     stats2 = types.SimpleNamespace(_store=StoreBad())
-    ready2, reasons2, _details2 = evaluate_readiness(
-        stats=stats2, config=cfg, runtime_state=state
-    )
+    ready2, reasons2, _details2 = evaluate_readiness(stats=stats2, config=cfg, runtime_state=state)
     assert ready2 is False
     assert "statistics persistence store not healthy" in reasons2
 
@@ -200,24 +194,18 @@ def test_evaluate_readiness_covers_config_and_store_health_branches() -> None:
             raise RuntimeError("kaboom")
 
     stats3 = types.SimpleNamespace(_store=StoreBoom())
-    ready3, reasons3, _details3 = evaluate_readiness(
-        stats=stats3, config=cfg, runtime_state=state
-    )
+    ready3, reasons3, _details3 = evaluate_readiness(stats=stats3, config=cfg, runtime_state=state)
     assert ready3 is False
     assert any("statistics persistence store error:" in r for r in reasons3)
 
     # 4) Defensive: tolerate non-dict statistics/persistence config blocks.
     cfg2 = dict(cfg)
     cfg2["statistics"] = "not-a-dict"
-    ready4, reasons4, _details4 = evaluate_readiness(
-        stats=None, config=cfg2, runtime_state=state
-    )
+    ready4, reasons4, _details4 = evaluate_readiness(stats=None, config=cfg2, runtime_state=state)
     assert ready4 is False
     assert "statistics persistence store not available" not in reasons4
 
     cfg3 = dict(cfg)
     cfg3["statistics"] = {"enabled": True, "persistence": "not-a-dict"}
-    ready5, _reasons5, _details5 = evaluate_readiness(
-        stats=None, config=cfg3, runtime_state=state
-    )
+    ready5, _reasons5, _details5 = evaluate_readiness(stats=None, config=cfg3, runtime_state=state)
     assert ready5 is False

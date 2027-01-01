@@ -40,9 +40,7 @@ def _is_docker_available() -> bool:
       - True when the docker CLI answers, False otherwise.
     """
     try:
-        result = subprocess.run(
-            ["docker", "--version"], capture_output=True, text=True, timeout=10
-        )
+        result = subprocess.run(["docker", "--version"], capture_output=True, text=True, timeout=10)
         return result.returncode == 0
     except Exception:
         return False
@@ -280,9 +278,7 @@ def test_plugin_activity_buckets_totals_and_top(mariadb_container: dict) -> None
         _insert(backend, BASE + 3800, "good.example.com")
         _drain(backend)
 
-        res = backend.plugin_query_activity(
-            "malware_and_ads", BASE, BASE + 21600, 3600, 10
-        )
+        res = backend.plugin_query_activity("malware_and_ads", BASE, BASE + 21600, 3600, 10)
 
         assert res["window"] == {
             "start_ts": BASE,
@@ -362,9 +358,7 @@ def test_plugin_activity_attribution(mariadb_container: dict) -> None:
         )
         _drain(backend)
 
-        res = backend.plugin_query_activity(
-            "Malware_And_Ads", BASE, BASE + 3600, 3600, 10
-        )
+        res = backend.plugin_query_activity("Malware_And_Ads", BASE, BASE + 3600, 3600, 10)
         assert res["blocks"]["window"] == 2
         assert res["top_domains"][0]["name"] == "a.example.com"
 
@@ -402,15 +396,11 @@ def test_plugin_activity_out_of_window_not_counted(mariadb_container: dict) -> N
     backend = _make_backend(mariadb_container["port"])
     try:
         _insert(backend, BASE - 100, "old.example.com", plugin="malware_and_ads")
-        _insert(
-            backend, BASE + 21600 + 10, "future.example.com", plugin="malware_and_ads"
-        )
+        _insert(backend, BASE + 21600 + 10, "future.example.com", plugin="malware_and_ads")
         _insert(backend, BASE + 100, "in.example.com", plugin="malware_and_ads")
         _drain(backend)
 
-        res = backend.plugin_query_activity(
-            "malware_and_ads", BASE, BASE + 21600, 3600, 10
-        )
+        res = backend.plugin_query_activity("malware_and_ads", BASE, BASE + 21600, 3600, 10)
         assert res["blocks"]["window"] == 1
         assert res["blocks"]["all_time"] == 3
         assert res["queries"]["window"] == 1

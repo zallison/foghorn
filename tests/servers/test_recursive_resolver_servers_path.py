@@ -202,9 +202,7 @@ def test_servers_resolve_skips_mismatched_txid_response(
 
         return [rr_mod._Server(root_ip, 53)]
 
-    monkeypatch.setattr(
-        RecursiveResolver, "_choose_initial_servers", fake_choose_initial_servers
-    )
+    monkeypatch.setattr(RecursiveResolver, "_choose_initial_servers", fake_choose_initial_servers)
 
     def fake_udp_query(
         host: str, port: int, wire: bytes, timeout_ms: int = 0
@@ -246,9 +244,7 @@ def test_servers_resolve_skips_mismatched_question_response(
 
         return [rr_mod._Server(root_ip, 53)]
 
-    monkeypatch.setattr(
-        RecursiveResolver, "_choose_initial_servers", fake_choose_initial_servers
-    )
+    monkeypatch.setattr(RecursiveResolver, "_choose_initial_servers", fake_choose_initial_servers)
 
     def fake_udp_query(
         host: str, port: int, wire: bytes, timeout_ms: int = 0
@@ -309,9 +305,7 @@ def test_servers_query_single_udp_and_tcp_flow(monkeypatch: pytest.MonkeyPatch) 
         tcp_calls.append((host, port, wire, connect_timeout_ms, read_timeout_ms))
         q = DNSRecord.parse(wire)
         r = q.reply()
-        r.add_answer(
-            RR(str(q.questions[0].qname), QTYPE.A, rdata=A("198.51.100.10"), ttl=60)
-        )
+        r.add_answer(RR(str(q.questions[0].qname), QTYPE.A, rdata=A("198.51.100.10"), ttl=60))
         return r.pack()
 
     monkeypatch.setattr(rr_mod, "udp_query", fake_udp_query)
@@ -358,9 +352,7 @@ def test_servers_recursive_resolver_positive_referral_chain(
 
         return [rr_mod._Server(root_ip, 53)]
 
-    monkeypatch.setattr(
-        RecursiveResolver, "_choose_initial_servers", fake_choose_initial_servers
-    )
+    monkeypatch.setattr(RecursiveResolver, "_choose_initial_servers", fake_choose_initial_servers)
 
     def fake_udp_query(
         host: str, port: int, wire: bytes, timeout_ms: int = 0
@@ -380,9 +372,7 @@ def test_servers_recursive_resolver_positive_referral_chain(
         if host == tld_ip:
             # TLD: refer to example.com with NS and glue
             r = q.reply()
-            r.add_auth(
-                RR("example.com", QTYPE.NS, rdata=NS("ns1.example.com."), ttl=300)
-            )
+            r.add_auth(RR("example.com", QTYPE.NS, rdata=NS("ns1.example.com."), ttl=300))
             r.add_ar(RR("ns1.example.com.", QTYPE.A, rdata=A(auth_ip), ttl=300))
             return r.pack()
 
@@ -440,9 +430,7 @@ def test_servers_resolve_root_qname_no_servers_synthesizes_servfail(
 
         return []
 
-    monkeypatch.setattr(
-        RecursiveResolver, "_choose_initial_servers", fake_choose_initial_servers
-    )
+    monkeypatch.setattr(RecursiveResolver, "_choose_initial_servers", fake_choose_initial_servers)
 
     resolver = RecursiveResolver(
         cache=FoghornTTLCache(),

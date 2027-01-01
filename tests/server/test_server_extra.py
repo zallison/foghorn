@@ -220,9 +220,7 @@ def test_pre_override_signed_authoritative_promotes_to_zone_secure(
     assert resp.header.ad == 1
 
 
-def test_pre_override_dnssec_bogus_not_promoted_to_zone_secure(
-    monkeypatch, set_runtime_snapshot
-):
+def test_pre_override_dnssec_bogus_not_promoted_to_zone_secure(monkeypatch, set_runtime_snapshot):
     """Brief: dnssec_bogus must not be promoted to zone_secure / AD=1.
 
     Inputs:

@@ -56,9 +56,7 @@ def test_failover_rejects_mismatched_response(monkeypatch):
         {"host": "8.8.8.8", "port": 53, "transport": "udp"},
     ]
 
-    resp, used, reason = srv.send_query_with_failover(
-        q, upstreams, 500, "example.com", QTYPE.A
-    )
+    resp, used, reason = srv.send_query_with_failover(q, upstreams, 500, "example.com", QTYPE.A)
 
     assert reason == "ok"
     assert resp == good_wire

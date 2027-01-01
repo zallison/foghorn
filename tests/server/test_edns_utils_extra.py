@@ -102,9 +102,7 @@ class _BadDataOpt8(EDNSOption):
         raise RuntimeError("data down")
 
 
-def _ecs_payload_v4(
-    source: int = 24, scope: int = 0, addr: bytes = b"\x0a\x00\x00"
-) -> bytes:
+def _ecs_payload_v4(source: int = 24, scope: int = 0, addr: bytes = b"\x0a\x00\x00") -> bytes:
     """Brief: Build a minimal valid IPv4 ECS option payload.
 
     Inputs:
@@ -287,9 +285,7 @@ def test_parse_ecs_payload_address_class_raises(monkeypatch):
       - None from the address-class except branch.
     """
 
-    monkeypatch.setattr(
-        edns, "_mask_prefix_bytes", lambda raw, plen, bits: b"\x11" * 20
-    )
+    monkeypatch.setattr(edns, "_mask_prefix_bytes", lambda raw, plen, bits: b"\x11" * 20)
     payload = b"\x00\x02\x00\x00"
     assert edns.parse_ecs_option_payload(payload) is None
 
@@ -573,10 +569,7 @@ def test_synthesize_bad_client_ip():
       - None.
     """
 
-    assert (
-        edns.synthesize_ecs_from_client_ip("garbage", ipv4_prefix=24, ipv6_prefix=48)
-        is None
-    )
+    assert edns.synthesize_ecs_from_client_ip("garbage", ipv4_prefix=24, ipv6_prefix=48) is None
 
 
 def test_synthesize_v6():
@@ -612,10 +605,7 @@ def test_synthesize_network_raises(monkeypatch):
         raise ValueError("network down")
 
     monkeypatch.setattr(ipaddress, "ip_network", _boom)
-    assert (
-        edns.synthesize_ecs_from_client_ip("10.0.0.1", ipv4_prefix=24, ipv6_prefix=48)
-        is None
-    )
+    assert edns.synthesize_ecs_from_client_ip("10.0.0.1", ipv4_prefix=24, ipv6_prefix=48) is None
 
 
 def test_upsert_invalid_ecs_returns_false():
@@ -656,9 +646,7 @@ def test_upsert_no_opt_and_create_disabled():
     """
 
     req = DNSRecord.question("example.com", "A")
-    assert (
-        edns.upsert_ecs_option(req, _valid_ecs(), create_opt_if_missing=False) is False
-    )
+    assert edns.upsert_ecs_option(req, _valid_ecs(), create_opt_if_missing=False) is False
     assert req.ar == []
 
 
@@ -942,9 +930,7 @@ def test_ensure_clamps_high_ceiling_warns_once(caplog):
         edns.ensure_edns_request(req, dnssec_mode="off", edns_udp_payload=5000)
         edns.ensure_edns_request(req, dnssec_mode="off", edns_udp_payload=5000)
     assert int(req.ar[0].rclass) == 1232
-    clamp_warnings = [
-        r for r in caplog.records if "Clamping edns_udp_payload" in r.getMessage()
-    ]
+    clamp_warnings = [r for r in caplog.records if "Clamping edns_udp_payload" in r.getMessage()]
     assert len(clamp_warnings) == 1
 
 
@@ -1545,10 +1531,7 @@ def test_extract_client_cookie_non_bytes(monkeypatch):
         "parse_cookie_from_request",
         lambda req: {"client_cookie": "str", "server_cookie": None},
     )
-    assert (
-        edns.extract_client_cookie_from_request(DNSRecord.question("e.com", "A"))
-        is None
-    )
+    assert edns.extract_client_cookie_from_request(DNSRecord.question("e.com", "A")) is None
 
 
 def test_extract_client_cookie_wrong_length(monkeypatch):
@@ -1566,10 +1549,7 @@ def test_extract_client_cookie_wrong_length(monkeypatch):
         "parse_cookie_from_request",
         lambda req: {"client_cookie": b"short", "server_cookie": None},
     )
-    assert (
-        edns.extract_client_cookie_from_request(DNSRecord.question("e.com", "A"))
-        is None
-    )
+    assert edns.extract_client_cookie_from_request(DNSRecord.question("e.com", "A")) is None
 
 
 def test_extract_client_cookie_happy_and_absent():
@@ -1599,17 +1579,11 @@ def test_generate_server_cookie_validation():
     """
 
     with pytest.raises(ValueError):
-        edns.generate_server_cookie(
-            client_cookie=b"\x01" * 7, client_ip="1.2.3.4", secret=b"k"
-        )
+        edns.generate_server_cookie(client_cookie=b"\x01" * 7, client_ip="1.2.3.4", secret=b"k")
     with pytest.raises(ValueError):
-        edns.generate_server_cookie(
-            client_cookie=b"\x01" * 8, client_ip="1.2.3.4", secret=b""
-        )
+        edns.generate_server_cookie(client_cookie=b"\x01" * 8, client_ip="1.2.3.4", secret=b"")
     with pytest.raises(ValueError):
-        edns.generate_server_cookie(
-            client_cookie=b"\x01" * 8, client_ip="1.2.3.4", secret=None
-        )
+        edns.generate_server_cookie(client_cookie=b"\x01" * 8, client_ip="1.2.3.4", secret=None)
 
 
 def test_generate_server_cookie_structure_and_determinism():
@@ -1672,16 +1646,11 @@ def test_validate_cookie_bytes_raise():
     sc = _mint()
     base = dict(client_ip="1.2.3.4", secret=b"k", now=_NOW)
     assert (
-        edns.validate_server_cookie(
-            client_cookie=b"\x01" * 8, server_cookie=_RaisesBytes(), **base
-        )
+        edns.validate_server_cookie(client_cookie=b"\x01" * 8, server_cookie=_RaisesBytes(), **base)
         is False
     )
     assert (
-        edns.validate_server_cookie(
-            client_cookie=_RaisesBytes(), server_cookie=sc, **base
-        )
-        is False
+        edns.validate_server_cookie(client_cookie=_RaisesBytes(), server_cookie=sc, **base) is False
     )
 
 
@@ -1697,10 +1666,7 @@ def test_validate_wrong_lengths():
 
     kw = dict(client_ip="1.2.3.4", secret=b"k", now=_NOW)
     assert (
-        edns.validate_server_cookie(
-            client_cookie=b"\x01" * 7, server_cookie=_mint(), **kw
-        )
-        is False
+        edns.validate_server_cookie(client_cookie=b"\x01" * 7, server_cookie=_mint(), **kw) is False
     )
     assert (
         edns.validate_server_cookie(
@@ -1721,14 +1687,8 @@ def test_validate_bad_version_and_key_id():
     """
 
     kw = dict(client_cookie=b"\x01" * 8, client_ip="1.2.3.4", secret=b"k", now=_NOW)
-    assert (
-        edns.validate_server_cookie(server_cookie=b"\x02\x00" + b"\x00" * 14, **kw)
-        is False
-    )
-    assert (
-        edns.validate_server_cookie(server_cookie=b"\x01\x05" + b"\x00" * 14, **kw)
-        is False
-    )
+    assert edns.validate_server_cookie(server_cookie=b"\x02\x00" + b"\x00" * 14, **kw) is False
+    assert edns.validate_server_cookie(server_cookie=b"\x01\x05" + b"\x00" * 14, **kw) is False
 
 
 def test_validate_lifetime_raises_uses_default():
@@ -1816,14 +1776,9 @@ def test_validate_happy_and_rollover():
     current = _mint(secret=b"current", key_id=0)
     old = _mint(secret=b"old", key_id=1)
     kw = dict(client_cookie=b"\x01" * 8, client_ip="192.0.2.7", now=_NOW)
+    assert edns.validate_server_cookie(server_cookie=current, secret=b"current", **kw) is True
     assert (
-        edns.validate_server_cookie(server_cookie=current, secret=b"current", **kw)
-        is True
-    )
-    assert (
-        edns.validate_server_cookie(
-            server_cookie=old, secret=b"current", secret_old=b"old", **kw
-        )
+        edns.validate_server_cookie(server_cookie=old, secret=b"current", secret_old=b"old", **kw)
         is True
     )
 
@@ -1914,10 +1869,7 @@ def test_classify_client_only():
     """
 
     req = _req_with_cookie()
-    assert (
-        edns.classify_request_cookie(req, client_ip="1.2.3.4", secret=b"k")
-        == "client_only"
-    )
+    assert edns.classify_request_cookie(req, client_ip="1.2.3.4", secret=b"k") == "client_only"
 
 
 def test_classify_valid_and_invalid():
@@ -1933,16 +1885,12 @@ def test_classify_valid_and_invalid():
     sc = _mint(secret=b"topsecret")
     good = _req_with_cookie(server=sc)
     assert (
-        edns.classify_request_cookie(
-            good, client_ip="192.0.2.7", secret=b"topsecret", now=_NOW
-        )
+        edns.classify_request_cookie(good, client_ip="192.0.2.7", secret=b"topsecret", now=_NOW)
         == "valid"
     )
     bad = _req_with_cookie(server=b"\x01\x00" + b"\x00" * 14)
     assert (
-        edns.classify_request_cookie(
-            bad, client_ip="192.0.2.7", secret=b"topsecret", now=_NOW
-        )
+        edns.classify_request_cookie(bad, client_ip="192.0.2.7", secret=b"topsecret", now=_NOW)
         == "invalid"
     )
 
@@ -1990,9 +1938,7 @@ def test_badcookie_header_id_raises_and_reply_fallback():
         def __init__(self):
             self.header = SimpleNamespace(id=_RaisesInt())
 
-    wire = edns.build_badcookie_response(
-        _NoReplyReq(), client_ip="1.2.3.4", secret=b"k", now=_NOW
-    )
+    wire = edns.build_badcookie_response(_NoReplyReq(), client_ip="1.2.3.4", secret=b"k", now=_NOW)
     msg = DNSRecord.parse(wire)
     assert int(msg.header.rcode) & 0x0F == 7
     opt = _opt_of(msg)
@@ -2023,9 +1969,7 @@ def test_badcookie_q_add_question_raises(monkeypatch):
         raise RuntimeError("add_question down")
 
     monkeypatch.setattr(DNSRecord, "add_question", _boom)
-    wire = edns.build_badcookie_response(
-        _ReqWithQ(), client_ip="1.2.3.4", secret=b"k", now=_NOW
-    )
+    wire = edns.build_badcookie_response(_ReqWithQ(), client_ip="1.2.3.4", secret=b"k", now=_NOW)
     assert len(wire) >= 12
     assert wire[0:2] == b"\x00\x07"
     assert wire[2] & 0x80
@@ -2067,9 +2011,7 @@ def test_badcookie_rcode_set_raises():
         def reply(self):
             return _RespStub()
 
-    wire = edns.build_badcookie_response(
-        _ReqStub(), client_ip="1.2.3.4", secret=b"k", now=_NOW
-    )
+    wire = edns.build_badcookie_response(_ReqStub(), client_ip="1.2.3.4", secret=b"k", now=_NOW)
     assert wire == b"\x01\x02"
 
 
@@ -2145,9 +2087,7 @@ def test_badcookie_attaches_server_cookie():
     """
 
     req = _req_with_cookie(client=b"\x01" * 8)
-    wire = edns.build_badcookie_response(
-        req, client_ip="192.0.2.7", secret=b"topsecret", now=_NOW
-    )
+    wire = edns.build_badcookie_response(req, client_ip="192.0.2.7", secret=b"topsecret", now=_NOW)
     msg = DNSRecord.parse(wire)
     opt = _opt_of(msg)
     opts = _cookie_options(opt)
@@ -2262,9 +2202,7 @@ def test_badcookie_rdata_not_list_replaced():
         def reply(self):
             return resp
 
-    wire = edns.build_badcookie_response(
-        _ReqStub(), client_ip="1.2.3.4", secret=b"k", now=_NOW
-    )
+    wire = edns.build_badcookie_response(_ReqStub(), client_ip="1.2.3.4", secret=b"k", now=_NOW)
     # Stub OPT breaks resp.pack(); the minimal fallback header is returned.
     assert wire == bytes([0, 4, 0x80, 7, 0, 0, 0, 0, 0, 0, 0, 0])
     assert isinstance(opt.rdata, list)

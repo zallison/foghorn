@@ -91,9 +91,7 @@ def test_verify_request_tsig_roundtrip():
     ok = tsig.verify_request_tsig(wire, _TSIG_KEYS)
     assert ok.ok is True
     assert ok.keyname in {"test-key.example", "test-key.example."}
-    bad = tsig.verify_request_tsig(
-        _sign_query("bad.example", bad_secret=True), _TSIG_KEYS
-    )
+    bad = tsig.verify_request_tsig(_sign_query("bad.example", bad_secret=True), _TSIG_KEYS)
     assert bad.ok is False
     assert bad.error_code in {"badsig", "badkey", "dns"}
 
@@ -387,9 +385,7 @@ def test_algorithm_mismatch_rejected():
     """
 
     wire = _sign_query("alg.example")
-    mismatch_keys = [
-        {"name": _TSIG_NAME, "secret": _TSIG_SECRET_B64, "algorithm": "hmac-sha512"}
-    ]
+    mismatch_keys = [{"name": _TSIG_NAME, "secret": _TSIG_SECRET_B64, "algorithm": "hmac-sha512"}]
     vr = tsig.verify_request_tsig(wire, mismatch_keys)
     assert vr.ok is False
     assert vr.error_code in {"badalg", "badsig", "badkey", "dns"}
@@ -661,9 +657,7 @@ def test_pre_plugin_deny_response_is_tsig_signed(monkeypatch, set_runtime_snapsh
     assert int(msg.rcode()) == int(dns.rcode.NXDOMAIN)
 
 
-def test_passthrough_mode_forwards_without_local_resign(
-    monkeypatch, set_runtime_snapshot
-):
+def test_passthrough_mode_forwards_without_local_resign(monkeypatch, set_runtime_snapshot):
     """Brief: passthrough mode skips local verify/re-sign and bypasses cache.
 
     Inputs/Outputs: None; asserts upstream sees original wire and client gets
@@ -832,16 +826,12 @@ def test_client_tsig_unsigned_response_warns_when_sign_expected(
     )
 
     with caplog.at_level(logging.WARNING, logger=srv.logger.name):
-        wire = srv.resolve_query_bytes(
-            _sign_query(qname), "203.0.113.40", listener="udp"
-        )
+        wire = srv.resolve_query_bytes(_sign_query(qname), "203.0.113.40", listener="udp")
 
     resp = DNSRecord.parse(wire)
     assert resp.header.rcode == dns.rcode.NOTAUTH
     warnings = [rec.getMessage() for rec in caplog.records]
-    assert any(
-        "not signed as expected" in m and "test-key.example" in m for m in warnings
-    )
+    assert any("not signed as expected" in m and "test-key.example" in m for m in warnings)
 
 
 def test_client_tsig_signing_exception_warns_and_returns_notauth(
@@ -882,14 +872,10 @@ def test_client_tsig_signing_exception_warns_and_returns_notauth(
     def _boom(wire, **kwargs):
         raise RuntimeError("sign down")
 
-    monkeypatch.setattr(
-        "foghorn.servers.tsig_utils.apply_client_tsig_to_response", _boom
-    )
+    monkeypatch.setattr("foghorn.servers.tsig_utils.apply_client_tsig_to_response", _boom)
 
     with caplog.at_level(logging.WARNING, logger=srv.logger.name):
-        wire = srv.resolve_query_bytes(
-            _sign_query(qname), "203.0.113.41", listener="udp"
-        )
+        wire = srv.resolve_query_bytes(_sign_query(qname), "203.0.113.41", listener="udp")
 
     resp = DNSRecord.parse(wire)
     assert resp.header.rcode == dns.rcode.NOTAUTH

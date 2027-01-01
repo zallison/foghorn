@@ -47,10 +47,7 @@ def test_normalize_name_custom_flags() -> None:
         == " Example.COM. "
     )
     assert dns_names.normalize_name("Example.COM.", lower=False) == "Example.COM"
-    assert (
-        dns_names.normalize_name(" Example.COM ", strip_whitespace=False)
-        == " example.com "
-    )
+    assert dns_names.normalize_name(" Example.COM ", strip_whitespace=False) == " example.com "
 
 
 def test_normalize_name_list_filters_empty_and_none() -> None:

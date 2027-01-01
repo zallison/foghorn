@@ -46,9 +46,7 @@ def test_rate_limit_effective_config_and_coercion_paths(
       - Asserts profile resolve success/fallback and non-negative coercion behavior.
     """
 
-    entry = {
-        "config": {"profile": "high", "abort_on_failure": 1, "db_path": "/tmp/x.db"}
-    }
+    entry = {"config": {"profile": "high", "abort_on_failure": 1, "db_path": "/tmp/x.db"}}
 
     captured: dict[str, object] = {}
 
@@ -287,9 +285,7 @@ def test_rate_limit_reader_discovery_helpers(
         lambda _p: (_ for _ in ()).throw(RuntimeError("abspath-fail")),
     )
     found_with_error = finder([plugin])
-    assert found_with_error == {
-        "relative/rate_limit.db": found["relative/rate_limit.db"]
-    }
+    assert found_with_error == {"relative/rate_limit.db": found["relative/rate_limit.db"]}
     assert finder(None) == {}
 
 
@@ -311,9 +307,7 @@ def test_collect_rate_limit_stats_handles_live_readers_and_snapshot_only_profile
         conn.execute(
             "CREATE TABLE rate_profiles (key TEXT, avg_rps REAL, max_rps REAL, samples INTEGER, last_update INTEGER)"
         )
-        conn.execute(
-            "CREATE TABLE rate_profile_windows (key TEXT, rps REAL, last_update INTEGER)"
-        )
+        conn.execute("CREATE TABLE rate_profile_windows (key TEXT, rps REAL, last_update INTEGER)")
         conn.executemany(
             "INSERT INTO rate_profiles (key, avg_rps, max_rps, samples, last_update) VALUES (?, ?, ?, ?, ?)",
             [
@@ -439,9 +433,7 @@ def test_collect_rate_limit_stats_with_empty_db_and_live_snapshot_key(tmp_path) 
     assert summary["profiles"][0]["samples"] == 0
 
 
-def test_rate_limit_config_extractors_handle_invalid_inputs_and_missing_db_path() -> (
-    None
-):
+def test_rate_limit_config_extractors_handle_invalid_inputs_and_missing_db_path() -> None:
     """Brief: Config extractors return empty output for invalid shapes and skip empty db_path.
 
     Inputs:
@@ -452,19 +444,9 @@ def test_rate_limit_config_extractors_handle_invalid_inputs_and_missing_db_path(
     """
 
     assert helpers._find_rate_limit_db_lookback_seconds_from_config(None) == {}
-    assert (
-        helpers._find_rate_limit_db_lookback_seconds_from_config(
-            {"plugins": "not-a-list"}
-        )
-        == {}
-    )
+    assert helpers._find_rate_limit_db_lookback_seconds_from_config({"plugins": "not-a-list"}) == {}
     assert helpers._find_rate_limit_db_limit_settings_from_config(None) == {}
-    assert (
-        helpers._find_rate_limit_db_limit_settings_from_config(
-            {"plugins": "not-a-list"}
-        )
-        == {}
-    )
+    assert helpers._find_rate_limit_db_limit_settings_from_config({"plugins": "not-a-list"}) == {}
 
     cfg = {
         "plugins": [
@@ -686,16 +668,12 @@ def test_collect_rate_limit_stats_snapshot_reader_exception_and_non_dict_additio
     cfg = {"plugins": [{"module": "rate_limit", "config": {"db_path": str(db_path)}}]}
 
     _reset_rate_limit_cache()
-    data_raise = helpers._collect_rate_limit_stats(
-        cfg, plugins=[_RaisePlugin(relative_db_path)]
-    )
+    data_raise = helpers._collect_rate_limit_stats(cfg, plugins=[_RaisePlugin(relative_db_path)])
     assert len(data_raise["databases"]) == 1
     assert data_raise["databases"][0]["total_profiles"] == 1
 
     _reset_rate_limit_cache()
-    data_list = helpers._collect_rate_limit_stats(
-        cfg, plugins=[_ListPlugin(relative_db_path)]
-    )
+    data_list = helpers._collect_rate_limit_stats(cfg, plugins=[_ListPlugin(relative_db_path)])
     assert len(data_list["databases"]) == 1
     assert data_list["databases"][0]["total_profiles"] == 1
 
@@ -888,13 +866,9 @@ def test_invariant_warn_keys_stable_and_ttl_bounded() -> None:
         assert helpers._should_emit_invariant_warning("/db/x|samples", now) is True
         # Same stable key within TTL is suppressed even when the underlying
         # volatile values (sample counts, timestamps) would have changed.
-        assert (
-            helpers._should_emit_invariant_warning("/db/x|samples", now + 1.0) is False
-        )
+        assert helpers._should_emit_invariant_warning("/db/x|samples", now + 1.0) is False
         # Distinct metric keys do not collide.
-        assert (
-            helpers._should_emit_invariant_warning("/db/x|requests", now + 1.0) is True
-        )
+        assert helpers._should_emit_invariant_warning("/db/x|requests", now + 1.0) is True
         # After the TTL elapses, the same key emits again.
         assert (
             helpers._should_emit_invariant_warning(

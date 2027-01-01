@@ -135,9 +135,7 @@ class TestPluginPayloadBuilders:
             build_plugin_etc_hosts_lookup_payload([plugin], "etc", name=" ")
         assert exc.value.status_code == 400
 
-        out = build_plugin_etc_hosts_lookup_payload(
-            [plugin], "etc", name="example.com."
-        )
+        out = build_plugin_etc_hosts_lookup_payload([plugin], "etc", name="example.com.")
         assert out["entry"]["name"] == "example.com"
         assert out["entry"]["value"] == "192.0.2.4"
         assert out["entry"]["source"] == "/tmp/hosts"
@@ -210,9 +208,7 @@ class TestPluginPayloadBuilders:
         }
 
         with pytest.raises(AdminLogicHttpError) as owner_err:
-            build_plugin_zone_records_lookup_payload(
-                [plugin], "zr", owner=" ", qtype=None
-            )
+            build_plugin_zone_records_lookup_payload([plugin], "zr", owner=" ", qtype=None)
         assert owner_err.value.status_code == 400
 
         with pytest.raises(AdminLogicHttpError) as qtype_err:
@@ -255,9 +251,7 @@ class TestPluginPayloadBuilders:
         assert out["qname"] == "a.com"
 
         plugin._match_upstream_candidates = lambda _qname: "not-a-list"
-        out_empty = build_plugin_upstream_evaluate_payload(
-            [plugin], "router", qname="a.com"
-        )
+        out_empty = build_plugin_upstream_evaluate_payload([plugin], "router", qname="a.com")
         assert out_empty["matched"] is False
         assert out_empty["candidates"] == []
 
@@ -297,9 +291,7 @@ class TestRateLimitProfilesPayload:
             build_plugin_rate_limit_profiles_payload([], "rl", limit=10, sort="avg_rps")
 
         plugin = self._make_plugin()
-        out = build_plugin_rate_limit_profiles_payload(
-            [plugin], "rl", limit=1, sort="-avg_rps"
-        )
+        out = build_plugin_rate_limit_profiles_payload([plugin], "rl", limit=1, sort="-avg_rps")
         assert out["total"] == 2
         assert out["limit"] == 1
         assert out["sort"]["direction"] == "desc"
@@ -308,9 +300,7 @@ class TestRateLimitProfilesPayload:
         assert out["profiles"][0]["current_rps"] == 7.5
 
         with pytest.raises(AdminLogicHttpError) as bad_sort:
-            build_plugin_rate_limit_profiles_payload(
-                [plugin], "rl", limit=1, sort="bogus"
-            )
+            build_plugin_rate_limit_profiles_payload([plugin], "rl", limit=1, sort="bogus")
         assert bad_sort.value.status_code == 400
 
     def test_rate_limit_profile_unavailable_storage_and_query_failure(self) -> None:
@@ -319,9 +309,7 @@ class TestRateLimitProfilesPayload:
         plugin._db_lock = None
         plugin._conn = None
         with pytest.raises(AdminLogicHttpError) as unavailable:
-            build_plugin_rate_limit_profiles_payload(
-                [plugin], "rl", limit=10, sort=None
-            )
+            build_plugin_rate_limit_profiles_payload([plugin], "rl", limit=10, sort=None)
         assert unavailable.value.status_code == 404
 
         class _BrokenConn:
@@ -333,9 +321,7 @@ class TestRateLimitProfilesPayload:
         plugin2._db_lock = _Lock()
         plugin2._conn = _BrokenConn()
         with pytest.raises(AdminLogicHttpError) as broken:
-            build_plugin_rate_limit_profiles_payload(
-                [plugin2], "rl2", limit=10, sort=None
-            )
+            build_plugin_rate_limit_profiles_payload([plugin2], "rl2", limit=10, sort=None)
         assert broken.value.status_code == 500
 
 
@@ -376,9 +362,7 @@ class TestAdminRuntimeAndConfigHelpers:
         assert out["timestamp_ts"] == 123.4
 
     def test_build_admin_capabilities_payload(self) -> None:
-        stats = SimpleNamespace(
-            _store=SimpleNamespace(supports_query_log_clear=lambda: True)
-        )
+        stats = SimpleNamespace(_store=SimpleNamespace(supports_query_log_clear=lambda: True))
         rl = RateLimit()
         rl.name = "rl"
         etc = EtcHosts()
@@ -414,15 +398,11 @@ class TestAdminRuntimeAndConfigHelpers:
                 return {"a": 1}
             raise ValueError("bad file")
 
-        monkeypatch.setattr(
-            runtime_config, "load_config_from_disk", _load_config_from_disk
-        )
+        monkeypatch.setattr(runtime_config, "load_config_from_disk", _load_config_from_disk)
         monkeypatch.setattr(
             runtime_config,
             "analyze_config_change",
-            lambda desired_cfg, current_cfg: {
-                "restart_required": desired_cfg != current_cfg
-            },
+            lambda desired_cfg, current_cfg: {"restart_required": desired_cfg != current_cfg},
         )
         cfg_path = tmp_path / "foghorn.yaml"
         cfg_path.write_text("a: 1\n", encoding="utf-8")
@@ -441,9 +421,7 @@ class TestAdminRuntimeAndConfigHelpers:
 
         monkeypatch.setattr(runtime_config, "load_config_from_disk", _raise_load)
         with pytest.raises(AdminLogicHttpError) as bad_parse:
-            build_config_verify_payload(
-                raw_yaml=None, config_path=str(cfg_path), current_cfg={}
-            )
+            build_config_verify_payload(raw_yaml=None, config_path=str(cfg_path), current_cfg={})
         assert bad_parse.value.status_code == 400
 
 
@@ -483,9 +461,7 @@ class TestExecuteHelpers:
         )
         assert fallback["matched"] == 0
         with pytest.raises(AdminLogicHttpError) as err:
-            execute_query_log_clear(
-                store=_Store(), filters={"explode": True}, dry_run=False
-            )
+            execute_query_log_clear(store=_Store(), filters={"explode": True}, dry_run=False)
         assert err.value.status_code == 500
 
     def test_execute_query_log_export_branches_and_csv_escaping(self) -> None:
@@ -559,9 +535,7 @@ class TestExecuteHelpers:
         assert out_csv["format"] == "csv"
         assert out_csv["count"] == 1
         assert out_csv["truncated"] is False
-        assert (
-            "id,ts,timestamp,client_ip,client_host,server_id,qname" in out_csv["data"]
-        )
+        assert "id,ts,timestamp,client_ip,client_host,server_id,qname" in out_csv["data"]
         assert '"has,comma ""quote""\nand newline"' in out_csv["data"]
         assert len(paged.calls) == 2
         assert paged.calls[0]["qname"] == "a.example"
@@ -691,9 +665,7 @@ class TestExecuteHelpers:
 
         conn_b = _Conn()
         store_b = StatsSQLiteStore(batch=False, conn=conn_b)
-        out_opt = execute_query_log_compact(
-            store=store_b, mode="optimize", dry_run=False
-        )
+        out_opt = execute_query_log_compact(store=store_b, mode="optimize", dry_run=False)
         assert out_opt["status"] == "ok"
         assert out_opt["mode"] == "optimize"
         assert "PRAGMA optimize" in conn_b.ops
@@ -701,9 +673,7 @@ class TestExecuteHelpers:
 
         conn_c = _Conn()
         store_c = StatsSQLiteStore(batch=False, conn=conn_c)
-        out_prune = execute_query_log_compact(
-            store=store_c, mode="prune_only", dry_run=False
-        )
+        out_prune = execute_query_log_compact(store=store_c, mode="prune_only", dry_run=False)
         assert out_prune["status"] == "ok"
         assert out_prune["mode"] == "prune_only"
         assert all(op != "VACUUM" for op in conn_c.ops)
@@ -1146,9 +1116,7 @@ class TestAdditionalBranchCoverage:
                 return {"root": {"a": 2, "b": "x"}, "old": True}
             raise ValueError("bad path")
 
-        monkeypatch.setattr(
-            runtime_config, "load_config_from_disk", _load_config_from_disk
-        )
+        monkeypatch.setattr(runtime_config, "load_config_from_disk", _load_config_from_disk)
         monkeypatch.setattr(
             runtime_config,
             "analyze_config_change",

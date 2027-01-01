@@ -19,9 +19,7 @@ import foghorn.dnssec.dnssec_validate as dval
 
 # IANA root-anchors.xml KeyDigest id=Klajeyz (KSK-2017).
 _IANA_KSK2017_KEY_TAG = 20326
-_IANA_KSK2017_DS_SHA256 = (
-    "E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"
-)
+_IANA_KSK2017_DS_SHA256 = "E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"
 
 
 def test_resolver_sets_do_and_lifetime():
@@ -289,15 +287,11 @@ def test_validate_response_local_positive_and_negative_paths(monkeypatch):
         # Called once for each rrset/sig pair; no-op.
         assert keymap
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.message.from_wire", _fake_from_wire
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.message.from_wire", _fake_from_wire)
     monkeypatch.setattr(dval, "_collect_positive_rrsets", _fake_collect)
     monkeypatch.setattr(dval, "_find_zone_apex_cached", _fake_apex_cached)
     monkeypatch.setattr(dval, "_validate_chain_cached", _fake_chain_cached)
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.dnssec.validate", _fake_validate
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.dnssec.validate", _fake_validate)
 
     ok = dval.validate_response_local(qname_text, rdtype, b"wire")
     assert ok is True
@@ -335,9 +329,7 @@ def test_validate_response_local_positive_and_negative_paths(monkeypatch):
     def _msg_servfail(wire):
         return _Msg(dns.rcode.SERVFAIL)
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.message.from_wire", _msg_servfail
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.message.from_wire", _msg_servfail)
     unsupported = dval.validate_response_local(qname_text, rdtype, b"wire")
     assert unsupported is False
 
@@ -345,9 +337,7 @@ def test_validate_response_local_positive_and_negative_paths(monkeypatch):
     def _boom_from_wire(wire):  # pragma: no cover - simple error stub
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.message.from_wire", _boom_from_wire
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.message.from_wire", _boom_from_wire)
     failed = dval.validate_response_local(qname_text, rdtype, b"wire")
     assert failed is False
 
@@ -382,9 +372,7 @@ def test_validate_response_local_positive_apex_and_authority_failures(monkeypatc
     def _apex_none(_name_text: str, _payload_size: int):
         return None
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.message.from_wire", _from_wire_noerror
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.message.from_wire", _from_wire_noerror)
     monkeypatch.setattr(dval, "_collect_positive_rrsets", _collect_positive)
     monkeypatch.setattr(dval, "_find_zone_apex_cached", _apex_none)
 
@@ -423,9 +411,7 @@ def test_validate_response_local_positive_apex_and_authority_failures(monkeypatc
     def _apex_none_neg(_name_text: str, _payload_size: int):
         return None
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.message.from_wire", _from_wire_nxdomain
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.message.from_wire", _from_wire_nxdomain)
     monkeypatch.setattr(dval, "_collect_positive_rrsets", _no_chain)
     monkeypatch.setattr(dval, "_find_zone_apex_cached", _apex_none_neg)
 
@@ -616,9 +602,7 @@ def test_collect_positive_rrsets_direct_cname_and_dname(monkeypatch):
     assert sigs == [direct_sig]
 
     # CNAME chain followed by direct answer.
-    cname_rr = _RRset(
-        qname, dns.rdatatype.CNAME, [type("_C", (), {"target": target})()]
-    )
+    cname_rr = _RRset(qname, dns.rdatatype.CNAME, [type("_C", (), {"target": target})()])
     cname_sig = _RRset(qname, dns.rdatatype.RRSIG, ["sigC"])
     target_rr = _RRset(target, 1, ["A"])
     target_sig = _RRset(target, dns.rdatatype.RRSIG, ["sigT"])
@@ -703,9 +687,7 @@ def test_validate_negative_response_nxdomain_and_nodata(monkeypatch):
     def _fake_validate(rrset, sig_rrset, keymap):
         assert keymap
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.dnssec.validate", _fake_validate
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.dnssec.validate", _fake_validate)
 
     apex = dns.name.from_text("example.")
     zone_dnskey = object()
@@ -835,9 +817,7 @@ def test_classify_dnssec_local_variants(monkeypatch):
         return msg._has_dnssec
 
     # Secure when validate_response_local returns True.
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.message.from_wire", fake_from_wire
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.message.from_wire", fake_from_wire)
     monkeypatch.setattr(dval, "_message_has_dnssec_rr", fake_has_dnssec_rr)
     monkeypatch.setattr(dval, "validate_response_local", lambda *a, **k: True)
 
@@ -869,13 +849,8 @@ def test_classify_dnssec_local_variants(monkeypatch):
     def _boom_from_wire(_wire):  # pragma: no cover - simple error stub
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.message.from_wire", _boom_from_wire
-    )
-    assert (
-        dval._classify_dnssec_local(qname_text, qtype, wire, udp_payload_size=1232)
-        is None
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.message.from_wire", _boom_from_wire)
+    assert dval._classify_dnssec_local(qname_text, qtype, wire, udp_payload_size=1232) is None
 
 
 def test_validate_authority_rrsets_behaviour(monkeypatch):
@@ -927,9 +902,7 @@ def test_validate_authority_rrsets_behaviour(monkeypatch):
     def _boom_validate(rrset, sig_rrset, keymap):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.dnssec.validate", _boom_validate
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.dnssec.validate", _boom_validate)
     assert dval._validate_authority_rrsets(msg4, apex, 1, apex, zone_dnskey) is False
 
 
@@ -1005,9 +978,7 @@ def test_classify_dnssec_local_extended_additional_paths(monkeypatch):
     # 1) Baseline secure/bogus/None are returned as-is.
     for status in ("dnssec_secure", "dnssec_bogus", None):
         monkeypatch.setattr(dval, "_classify_dnssec_local", lambda *_a, **_k: status)
-        out = dval._classify_dnssec_local_extended(
-            qname_text, qtype, wire, udp_payload_size=1232
-        )
+        out = dval._classify_dnssec_local_extended(qname_text, qtype, wire, udp_payload_size=1232)
         assert out == status
 
     # 2) Baseline unsigned with DNSSEC material keeps baseline.
@@ -1021,17 +992,11 @@ def test_classify_dnssec_local_extended_additional_paths(monkeypatch):
     def fake_has_dnssec_rr(msg):
         return msg._has_dnssec
 
-    monkeypatch.setattr(
-        dval, "_classify_dnssec_local", lambda *_a, **_k: "dnssec_unsigned"
-    )
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.message.from_wire", fake_from_wire
-    )
+    monkeypatch.setattr(dval, "_classify_dnssec_local", lambda *_a, **_k: "dnssec_unsigned")
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.message.from_wire", fake_from_wire)
     monkeypatch.setattr(dval, "_message_has_dnssec_rr", fake_has_dnssec_rr)
 
-    out2 = dval._classify_dnssec_local_extended(
-        qname_text, qtype, wire, udp_payload_size=1232
-    )
+    out2 = dval._classify_dnssec_local_extended(qname_text, qtype, wire, udp_payload_size=1232)
     assert out2 == "dnssec_unsigned"
 
     # 3) Apex lookup fails or chain validation fails -> baseline result.
@@ -1043,17 +1008,13 @@ def test_classify_dnssec_local_extended_additional_paths(monkeypatch):
     )
 
     monkeypatch.setattr(dval, "_find_zone_apex_cached", lambda *_a, **_k: None)
-    out3 = dval._classify_dnssec_local_extended(
-        qname_text, qtype, wire, udp_payload_size=1232
-    )
+    out3 = dval._classify_dnssec_local_extended(qname_text, qtype, wire, udp_payload_size=1232)
     assert out3 == "dnssec_unsigned"
 
     apex = dns.name.from_text("example.com.")
     monkeypatch.setattr(dval, "_find_zone_apex_cached", lambda *_a, **_k: apex)
     monkeypatch.setattr(dval, "_validate_chain_cached", lambda *_a, **_k: None)
-    out4 = dval._classify_dnssec_local_extended(
-        qname_text, qtype, wire, udp_payload_size=1232
-    )
+    out4 = dval._classify_dnssec_local_extended(qname_text, qtype, wire, udp_payload_size=1232)
     assert out4 == "dnssec_unsigned"
 
 
@@ -1081,9 +1042,7 @@ def test_classify_dnssec_status_modes_and_errors(monkeypatch):
 
     # Local strategy: make validate_response_local raise; classification should
     # swallow the error and return None.
-    def _boom_local(
-        qname, qtype, wire, udp_payload_size=0
-    ):  # pragma: no cover - error stub
+    def _boom_local(qname, qtype, wire, udp_payload_size=0):  # pragma: no cover - error stub
         raise RuntimeError("boom")
 
     monkeypatch.setattr(dval, "validate_response_local", _boom_local)
@@ -1104,9 +1063,7 @@ def test_classify_dnssec_status_modes_and_errors(monkeypatch):
         def parse(_b):  # pragma: no cover - error stub
             raise RuntimeError("boom")
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.DNSRecord", _FakeDNSRecord, raising=False
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.DNSRecord", _FakeDNSRecord, raising=False)
     assert (
         dval.classify_dnssec_status(
             dnssec_mode="validate",
@@ -1366,9 +1323,7 @@ def test_nsec3_common_params_and_helpers(monkeypatch):
     def fake_hash(qname, alg, iters, s):
         return "0123456789abcdef"
 
-    monkeypatch.setattr(
-        "foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", fake_hash
-    )
+    monkeypatch.setattr("foghorn.dnssec.dnssec_validate.dns.dnssec.nsec3_hash", fake_hash)
 
     qname = dns.name.from_text("name.example.")
 

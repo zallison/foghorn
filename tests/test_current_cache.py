@@ -54,9 +54,7 @@ class _FakeBackendWithMeta:
         self.get_calls.append((key,))
         return "value-for-" + repr(key)
 
-    def get_with_meta(
-        self, key: Any
-    ) -> Tuple[Any | None, Optional[float], Optional[int]]:
+    def get_with_meta(self, key: Any) -> Tuple[Any | None, Optional[float], Optional[int]]:
         """Brief: Return a tuple that includes the key for easy assertions.
 
         Inputs:
@@ -413,9 +411,7 @@ def test_get_current_namespaced_cache_with_cache_plugin_wraps_plugin() -> None:
     assert adapter.get(key) == b"payload"
 
 
-def test_get_current_namespaced_cache_falls_back_to_in_memory_when_unknown_backend() -> (
-    None
-):
+def test_get_current_namespaced_cache_falls_back_to_in_memory_when_unknown_backend() -> None:
     """Brief: Unknown backends yield a new FoghornTTLCache per namespace.
 
     Inputs:
@@ -425,9 +421,7 @@ def test_get_current_namespaced_cache_falls_back_to_in_memory_when_unknown_backe
       - None; asserts fallback creates a namespaced FoghornTTLCache.
     """
 
-    adapter = get_current_namespaced_cache(
-        namespace="ns-fallback", cache_plugin=object()
-    )
+    adapter = get_current_namespaced_cache(namespace="ns-fallback", cache_plugin=object())
 
     assert isinstance(adapter, TTLCacheAdapter)
     backend = adapter._backend  # type: ignore[attr-defined]
@@ -487,9 +481,7 @@ def test_get_current_namespaced_cache_with_sqlite_plugin_uses_sqlite_backend(
             self._cache = _StubInnerCache()
 
     sqlite3_cache_mod.SQLite3Cache = _StubSQLite3Cache
-    monkeypatch.setitem(
-        sys.modules, "foghorn.plugins.cache.sqlite_cache", sqlite3_cache_mod
-    )
+    monkeypatch.setitem(sys.modules, "foghorn.plugins.cache.sqlite_cache", sqlite3_cache_mod)
 
     recorded: dict[str, object] = {}
 
@@ -531,9 +523,7 @@ def test_get_current_namespaced_cache_with_sqlite_plugin_uses_sqlite_backend(
     db_path = str(tmp_path / "subdir" / "dns_cache.sqlite3")
     plugin = _StubSQLite3Cache(db_path=db_path)
 
-    adapter = get_current_namespaced_cache(
-        namespace="my_namespace", cache_plugin=plugin
-    )
+    adapter = get_current_namespaced_cache(namespace="my_namespace", cache_plugin=plugin)
 
     assert isinstance(adapter, TTLCacheAdapter)
     assert recorded["db_path"] == db_path
@@ -585,9 +575,7 @@ def test_get_current_namespaced_cache_with_sqlite_plugin_missing_db_path_uses_fa
             self._cache = _StubInnerCacheNoJournal()
 
     sqlite3_cache_mod.SQLite3Cache = _StubSQLite3CacheEmptyDb
-    monkeypatch.setitem(
-        sys.modules, "foghorn.plugins.cache.sqlite_cache", sqlite3_cache_mod
-    )
+    monkeypatch.setitem(sys.modules, "foghorn.plugins.cache.sqlite_cache", sqlite3_cache_mod)
 
     def _fail_if_called(*_args: object, **_kwargs: object) -> None:
         """Brief: Helper that raises if the sqlite TTL cache is constructed.

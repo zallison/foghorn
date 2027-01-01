@@ -37,16 +37,11 @@ def test_basic_auth_credentials_configured_edge_cases() -> None:
     assert http_helpers.basic_auth_credentials_configured(None) is False
     assert http_helpers.basic_auth_credentials_configured({"username": "  "}) is False
     assert (
-        http_helpers.basic_auth_credentials_configured(
-            {"username": "u", "password": "   "}
-        )
+        http_helpers.basic_auth_credentials_configured({"username": "u", "password": "   "})
         is False
     )
     assert (
-        http_helpers.basic_auth_credentials_configured(
-            {"username": "u", "password": "p"}
-        )
-        is True
+        http_helpers.basic_auth_credentials_configured({"username": "u", "password": "p"}) is True
     )
     assert (
         http_helpers.basic_auth_credentials_configured(
@@ -55,9 +50,7 @@ def test_basic_auth_credentials_configured_edge_cases() -> None:
         is True
     )
     assert (
-        http_helpers.basic_auth_credentials_configured(
-            {"username": "u", "password_secret": "s"}
-        )
+        http_helpers.basic_auth_credentials_configured({"username": "u", "password_secret": "s"})
         is True
     )
 
@@ -219,10 +212,7 @@ def test_ensure_web_auth_token_secret_path_does_not_write_file(tmp_path) -> None
             "foghorn.plugins.secrets.resolve.resolve_token_value",
             lambda auth_cfg, **kwargs: "resolved-token-xyz",
         )
-        assert (
-            http_helpers.ensure_web_auth_token(web_cfg, token_file=str(token_path))
-            is None
-        )
+        assert http_helpers.ensure_web_auth_token(web_cfg, token_file=str(token_path)) is None
     assert web_cfg["auth"]["token"] == "resolved-token-xyz"
     assert not token_path.exists()
 
@@ -240,9 +230,7 @@ def test_ensure_web_auth_token_warning_never_logs_token(caplog) -> None:
     assert "foghorn token" in caplog.text
 
 
-def test_ensure_web_auth_token_unwritable_file_warns_but_keeps_token(
-    tmp_path, caplog
-) -> None:
+def test_ensure_web_auth_token_unwritable_file_warns_but_keeps_token(tmp_path, caplog) -> None:
     """Brief: A failed handoff write warns and does not abort token generation."""
 
     import logging
@@ -311,9 +299,7 @@ def test_decode_basic_credentials_edge_cases() -> None:
     assert http_helpers._decode_basic_credentials("Basic @@@@") is None
     # Valid base64 but no ':' separator.
     assert (
-        http_helpers._decode_basic_credentials(
-            "Basic " + base64.b64encode(b"nocolon").decode()
-        )
+        http_helpers._decode_basic_credentials("Basic " + base64.b64encode(b"nocolon").decode())
         is None
     )
     # Password may contain further colons.
@@ -378,9 +364,7 @@ def test_evaluate_web_auth_basic_mode(monkeypatch: pytest.MonkeyPatch) -> None:
       - None; asserts status/detail/header tuples for each basic-mode branch.
     """
 
-    web_cfg: dict[str, Any] = {
-        "auth": {"mode": "basic", "username": "u", "password": "p"}
-    }
+    web_cfg: dict[str, Any] = {"auth": {"mode": "basic", "username": "u", "password": "p"}}
 
     authorized, status, detail, headers = http_helpers._evaluate_web_auth(
         web_cfg,
@@ -547,9 +531,7 @@ def test_schedule_process_signal_delayed_uses_timer(
             self.started = True
 
     monkeypatch.setattr(http_helpers.threading, "Timer", FakeTimer)
-    monkeypatch.setattr(
-        http_helpers.os, "kill", lambda pid, sig: sent.append((pid, sig))
-    )
+    monkeypatch.setattr(http_helpers.os, "kill", lambda pid, sig: sent.append((pid, sig)))
 
     http_helpers._schedule_process_signal(signal.SIGHUP, delay_seconds=2.5, pid=4321)
 
@@ -583,9 +565,7 @@ def test_resolve_www_file_rejects_symlink_escape(tmp_path) -> None:
     (www_root / "link.html").symlink_to(secret)
 
     assert http_helpers.resolve_www_file(str(www_root), "link.html") is None
-    assert (
-        http_helpers.resolve_www_file(str(www_root), "../outside-secret.html") is None
-    )
+    assert http_helpers.resolve_www_file(str(www_root), "../outside-secret.html") is None
     assert http_helpers.resolve_www_file(str(www_root), "") is None
 
 

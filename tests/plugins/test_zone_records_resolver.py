@@ -47,9 +47,7 @@ class _Plugin:
         *,
         targets_return: bool = True,
         records: dict[tuple[str, int], tuple[int, list[str], list[str]]] | None = None,
-        name_index: (
-            dict[str, dict[int, tuple[int, list[str], list[str]]]] | None
-        ) = None,
+        name_index: dict[str, dict[int, tuple[int, list[str], list[str]]]] | None = None,
         zone_soa: dict[str, tuple[int, list[str], list[str]]] | None = None,
         nxdomain_zones: list[object] | None = None,
         dns_update_config: dict[str, Any] | None = None,
@@ -68,12 +66,8 @@ class _Plugin:
         self._dns_update_config = dns_update_config
         self.config = config or {}
         self._any_query_enabled = bool(self.config.get("any_query_enabled", False))
-        self._any_answer_rrset_limit = int(
-            self.config.get("any_answer_rrset_limit", 16)
-        )
-        self._any_answer_record_limit = int(
-            self.config.get("any_answer_record_limit", 64)
-        )
+        self._any_answer_rrset_limit = int(self.config.get("any_answer_rrset_limit", 16))
+        self._any_answer_record_limit = int(self.config.get("any_answer_record_limit", 64))
 
     def targets(self, _ctx: object) -> bool:
         """Brief: Return canned target-match status for tests.
@@ -561,10 +555,7 @@ def test_pre_resolve_returns_none_when_targets_do_not_match(
     plugin = _Plugin(targets_return=False)
     ctx = PluginContext(client_ip="192.0.2.1")
     req = _make_query("no-target.example", int(QTYPE.A))
-    assert (
-        resolver.pre_resolve(plugin, "no-target.example", int(QTYPE.A), req, ctx)
-        is None
-    )
+    assert resolver.pre_resolve(plugin, "no-target.example", int(QTYPE.A), req, ctx) is None
 
 
 def test_pre_resolve_allows_ctx_none_branch(
@@ -578,9 +569,7 @@ def test_pre_resolve_allows_ctx_none_branch(
     Outputs:
       - None; asserts override for exact legacy entry with ctx=None.
     """
-    plugin = _Plugin(
-        records={("exact.example", int(QTYPE.A)): (300, ["192.0.2.10"], ["src"])}
-    )
+    plugin = _Plugin(records={("exact.example", int(QTYPE.A)): (300, ["192.0.2.10"], ["src"])})
     req = _make_query("exact.example", int(QTYPE.A))
     decision = resolver.pre_resolve(
         plugin,
@@ -606,9 +595,7 @@ def test_pre_resolve_legacy_exact_match_returns_none_when_add_rrset_fails(
     Outputs:
       - None; asserts None when add_rrset_to_reply() returns False.
     """
-    plugin = _Plugin(
-        records={("legacy.example", int(QTYPE.A)): (300, ["192.0.2.11"], ["src"])}
-    )
+    plugin = _Plugin(records={("legacy.example", int(QTYPE.A)): (300, ["192.0.2.11"], ["src"])})
     ctx = PluginContext(client_ip="192.0.2.1")
     req = _make_query("legacy.example", int(QTYPE.A))
 
@@ -1695,9 +1682,7 @@ def test_pre_resolve_targets_exception_fails_closed(
     Outputs:
       - None; asserts None decision on targets() error.
     """
-    plugin = _Plugin(
-        records={("exact.example", int(QTYPE.A)): (300, ["192.0.2.10"], ["src"])}
-    )
+    plugin = _Plugin(records={("exact.example", int(QTYPE.A)): (300, ["192.0.2.10"], ["src"])})
     ctx = PluginContext(client_ip="192.0.2.1")
 
     def _boom(_ctx: object) -> bool:

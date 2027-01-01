@@ -189,9 +189,7 @@ def test_finger_pre_resolve_missing_file_returns_none(
       - None (assertions that pre_resolve declines the query).
     """
 
-    monkeypatch.setattr(
-        mod, "_resolve_user_finger_path", lambda u: str(tmp_path / "missing")
-    )
+    monkeypatch.setattr(mod, "_resolve_user_finger_path", lambda u: str(tmp_path / "missing"))
     plugin = mod.Finger(domain="example.test")
     plugin.setup()
     ctx = PluginContext(client_ip="127.0.0.1")
@@ -222,9 +220,7 @@ def test_finger_pre_resolve_unreadable_file_returns_none(
     finger_path.write_bytes(b"secret info")
     os.chmod(finger_path, 0o000)
     try:
-        monkeypatch.setattr(
-            mod, "_resolve_user_finger_path", lambda u: str(finger_path)
-        )
+        monkeypatch.setattr(mod, "_resolve_user_finger_path", lambda u: str(finger_path))
         plugin = mod.Finger(domain="example.test")
         plugin.setup()
         ctx = PluginContext(client_ip="127.0.0.1")

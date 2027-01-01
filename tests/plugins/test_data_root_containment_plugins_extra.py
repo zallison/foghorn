@@ -188,9 +188,7 @@ def test_file_downloader_url_files_escape_raises(data_root) -> None:
     from foghorn.plugins.resolve.file_downloader import FileDownloader
 
     with pytest.raises(ValueError, match="FileDownloader url_files"):
-        FileDownloader(
-            download_path=data_root, urls=[], url_files=["/etc/evil.txt"]
-        )
+        FileDownloader(download_path=data_root, urls=[], url_files=["/etc/evil.txt"])
 
 
 def test_file_downloader_inside_root_resolves(data_root) -> None:
@@ -242,11 +240,7 @@ def test_plugin_log_file_inside_root_resolves(data_root) -> None:
     log_file = os.path.join(data_root, "plugin.log")
     plugin = RateLimit(logging={"file": log_file, "stderr": False})
     try:
-        handlers = [
-            h
-            for h in plugin.logger.handlers
-            if isinstance(h, logging.FileHandler)
-        ]
+        handlers = [h for h in plugin.logger.handlers if isinstance(h, logging.FileHandler)]
         assert handlers
         assert handlers[0].baseFilename == log_file
     finally:
@@ -269,9 +263,7 @@ def test_etc_hosts_admin_editable_paths_escape_raises(data_root) -> None:
     with open(hosts, "w", encoding="utf-8") as fh:
         fh.write("127.0.0.1 localhost\n")
 
-    plugin = EtcHosts(
-        file_paths=[hosts], admin_editable_file_paths=["/etc/evil-hosts"]
-    )
+    plugin = EtcHosts(file_paths=[hosts], admin_editable_file_paths=["/etc/evil-hosts"])
     with pytest.raises(ValueError, match="EtcHosts admin_editable_file_paths"):
         plugin._admin_editable_file_paths()
 
@@ -376,9 +368,7 @@ def test_zone_normalize_bind_paths_inside_root_resolves(data_root) -> None:
     from foghorn.plugins.resolve.zone_records import helpers
 
     zone = os.path.join(data_root, "z.txt")
-    entries = helpers.normalize_bind_paths(
-        [{"path": zone, "origin": "example.com.", "ttl": 300}]
-    )
+    entries = helpers.normalize_bind_paths([{"path": zone, "origin": "example.com.", "ttl": 300}])
     assert entries[0]["path"] == zone
     assert entries[0]["origin"] == "example.com."
     assert entries[0]["ttl"] == 300

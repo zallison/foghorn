@@ -203,10 +203,7 @@ def test_verify_value_authorization_block_then_allow() -> None:
 
 
 def test_verify_value_authorization_empty_allowlist_is_treated_as_allow_all() -> None:
-    assert (
-        up.verify_value_authorization("203.0.113.1", QTYPE.A, {"allow_update_ips": []})
-        is True
-    )
+    assert up.verify_value_authorization("203.0.113.1", QTYPE.A, {"allow_update_ips": []}) is True
 
 
 def test_verify_value_authorization_missing_allowlist_file_fails_closed(
@@ -223,9 +220,7 @@ def test_verify_value_authorization_missing_allowlist_file_fails_closed(
     )
 
 
-def test_verify_name_authorization_caches_file_lists_with_plugin(
-    tmp_path, monkeypatch
-) -> None:
+def test_verify_name_authorization_caches_file_lists_with_plugin(tmp_path, monkeypatch) -> None:
     blocked_file = tmp_path / "blocked_names.txt"
     blocked_file.write_text("blocked.example.com\n", encoding="utf-8")
     zone_cfg = {"block_names_files": [str(blocked_file)]}
@@ -264,9 +259,7 @@ def test_verify_name_authorization_caches_file_lists_with_plugin(
     assert load_count["calls"] == 1
 
 
-def test_verify_value_authorization_caches_file_lists_with_plugin(
-    tmp_path, monkeypatch
-) -> None:
+def test_verify_value_authorization_caches_file_lists_with_plugin(tmp_path, monkeypatch) -> None:
     blocked_ips_file = tmp_path / "blocked_ips.txt"
     blocked_ips_file.write_text("192.0.2.0/24\n", encoding="utf-8")
     zone_cfg = {"block_update_ips_files": [str(blocked_ips_file)]}
@@ -378,9 +371,7 @@ def test_process_update_message_warns_when_keyring_unavailable(caplog) -> None:
 
     warning_texts = [rec.getMessage() for rec in caplog.records]
     assert any(
-        "keyring unavailable" in m
-        and "example.com" in m
-        and "weak-key.example.com" in m
+        "keyring unavailable" in m and "example.com" in m and "weak-key.example.com" in m
         for m in warning_texts
     )
     # The secret value is never logged.
@@ -467,9 +458,7 @@ def test_process_update_message_accepts_tsig_keys_loaded_from_key_sources_file(
     resp_wire = up.process_update_message(
         req_wire,
         zone_apex="example.com",
-        zone_config={
-            "tsig": {"key_sources": [{"type": "file", "path": str(key_file)}]}
-        },
+        zone_config={"tsig": {"key_sources": [{"type": "file", "path": str(key_file)}]}},
         plugin=plugin,
         client_ip="192.0.2.1",
         listener="udp",
@@ -482,9 +471,7 @@ def test_process_update_message_accepts_tsig_keys_loaded_from_key_sources_file(
     assert parsed_resp.rcode() == dns.rcode.NOERROR
 
 
-def test_process_update_message_bad_tsig_key_returns_notauth_with_update_opcode() -> (
-    None
-):
+def test_process_update_message_bad_tsig_key_returns_notauth_with_update_opcode() -> None:
     """Brief: Unknown TSIG key should return NOTAUTH with opcode UPDATE."""
     req_key_name = "request-key.example.com."
     req_secret_b64 = "dGVzdHNlY3JldA=="
@@ -628,9 +615,7 @@ def test_process_update_message_enforces_tsig_key_allow_names_scope() -> None:
     assert ("monkey.dyn.zaa", int(QTYPE.A)) in plugin.records
 
 
-def test_check_prerequisites_with_none_class_prereq_succeeds_with_empty_records() -> (
-    None
-):
+def test_check_prerequisites_with_none_class_prereq_succeeds_with_empty_records() -> None:
     # Wire-parsed absent prereq: rdclass=zone class, deleting=NONE.
     # CLASS NONE (effective): record must NOT exist (succeeds with empty records).
     import dns.rdataclass
@@ -680,9 +665,7 @@ def test_resolve_tsig_key_by_name() -> None:
         "secret": "y",
         "algorithm": "hmac-sha256",
     }
-    assert (
-        up.resolve_tsig_key_by_name("missing.", zone_cfg, dns_update_config={}) is None
-    )
+    assert up.resolve_tsig_key_by_name("missing.", zone_cfg, dns_update_config={}) is None
     assert up.resolve_tsig_key_by_name("k1.", {}, dns_update_config={}) is None
 
 
@@ -707,9 +690,7 @@ def test_resolve_tsig_key_by_name_uses_pluggable_source_loaders() -> None:
         ]
 
     zone_cfg = {
-        "tsig": {
-            "key_sources": [{"type": "api", "endpoint": "https://example.invalid/keys"}]
-        }
+        "tsig": {"key_sources": [{"type": "api", "endpoint": "https://example.invalid/keys"}]}
     }
     resolved = up.resolve_tsig_key_by_name(
         "api-key.example.",
@@ -721,9 +702,7 @@ def test_resolve_tsig_key_by_name_uses_pluggable_source_loaders() -> None:
 
 
 def test_apply_update_operations_returns_noerror_and_does_not_mutate_records() -> None:
-    plugin = SimpleNamespace(
-        records={("example.com", int(QTYPE.A)): (300, ["1.1.1.1"], ["src"])}
-    )
+    plugin = SimpleNamespace(records={("example.com", int(QTYPE.A)): (300, ["1.1.1.1"], ["src"])})
     rcode, err = up.apply_update_operations([], plugin=plugin, zone_apex="example.com")
     assert rcode == 0
     assert err is None
@@ -734,9 +713,7 @@ def test_apply_update_operations_returns_noerror_and_does_not_mutate_records() -
         records={("example.com", int(QTYPE.A)): (300, ["1.1.1.1"], ["src"])},
         _records_lock=lock,
     )
-    rcode2, err2 = up.apply_update_operations(
-        [], plugin=plugin2, zone_apex="example.com"
-    )
+    rcode2, err2 = up.apply_update_operations([], plugin=plugin2, zone_apex="example.com")
     assert rcode2 == 0
     assert err2 is None
 
@@ -793,9 +770,7 @@ def test_build_update_response_sets_rcode() -> None:
     assert resp.header.rcode == RCODE.SERVFAIL
 
     # EDE branch is scaffolded but should not crash.
-    packed2 = up.build_update_response(
-        RCODE.REFUSED, req, ede_code=15, ede_text="Blocked"
-    )
+    packed2 = up.build_update_response(RCODE.REFUSED, req, ede_code=15, ede_text="Blocked")
     resp2 = DNSRecord.parse(packed2)
     assert resp2.header.rcode == RCODE.REFUSED
 

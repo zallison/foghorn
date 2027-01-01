@@ -95,9 +95,7 @@ def _sign_query_md5(name: str) -> bytes:
 
     keyring = dns.tsigkeyring.from_text({_MD5_KEY: _SECRET_B64})
     q = dns.message.make_query(name, dns.rdatatype.A)
-    q.use_tsig(
-        keyring=keyring, keyname=_MD5_KEY, algorithm=dns.tsig.HMAC_MD5, fudge=300
-    )
+    q.use_tsig(keyring=keyring, keyname=_MD5_KEY, algorithm=dns.tsig.HMAC_MD5, fudge=300)
     return q.to_wire()
 
 
@@ -183,9 +181,7 @@ def test_flags_min_algorithm_normalizes_md5(caplog) -> None:
     """
 
     with caplog.at_level(logging.WARNING):
-        flags = resolve_server_feature_flags(
-            _tsig_server_cfg(min_algorithm="HMAC-MD5.")
-        )
+        flags = resolve_server_feature_flags(_tsig_server_cfg(min_algorithm="HMAC-MD5."))
     assert flags["tsig_min_algorithm"] == "hmac-md5"
     assert any("Weak TSIG algorithm" in m for m in caplog.messages)
 
@@ -201,9 +197,7 @@ def test_flags_min_algorithm_strong_has_no_warning(caplog) -> None:
     """
 
     with caplog.at_level(logging.WARNING):
-        flags = resolve_server_feature_flags(
-            _tsig_server_cfg(min_algorithm="hmac-sha512")
-        )
+        flags = resolve_server_feature_flags(_tsig_server_cfg(min_algorithm="hmac-sha512"))
     assert flags["tsig_min_algorithm"] == "hmac-sha512"
     assert not any("Weak TSIG algorithm" in m for m in caplog.messages)
 
@@ -296,9 +290,7 @@ def _activate_tsig_snapshot(*, min_algorithm: str | None, keys=None) -> None:
       - None; the active snapshot carries tsig_* values derived from flags.
     """
 
-    flags = resolve_server_feature_flags(
-        _tsig_server_cfg(min_algorithm=min_algorithm, keys=keys)
-    )
+    flags = resolve_server_feature_flags(_tsig_server_cfg(min_algorithm=min_algorithm, keys=keys))
     snap = replace(
         _default_snapshot(),
         plugins=[],

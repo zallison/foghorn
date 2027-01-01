@@ -64,29 +64,20 @@ def test_connection_lost_matches_message_fragment() -> None:
     exc = Exception("MySQL server has gone away")
     assert is_connection_lost_error(exc, messages={"server has gone away"}) is True
     assert (
-        is_connection_lost_error(
-            Exception("dup key"), messages={"server has gone away"}
-        )
-        is False
+        is_connection_lost_error(Exception("dup key"), messages={"server has gone away"}) is False
     )
 
 
 def test_connection_lost_matches_error_name_last() -> None:
     exc = _NamedError("boom")
     assert is_connection_lost_error(exc, error_names={"InterfaceError"}) is True
-    assert (
-        is_connection_lost_error(Exception("boom"), error_names={"InterfaceError"})
-        is False
-    )
+    assert is_connection_lost_error(Exception("boom"), error_names={"InterfaceError"}) is False
 
 
 def test_connection_lost_errno_checked_before_message() -> None:
     # errno matches even when the message does not.
     exc = _ErrnoError(2006, "opaque")
-    assert (
-        is_connection_lost_error(exc, errnos={2006}, messages={"server has gone away"})
-        is True
-    )
+    assert is_connection_lost_error(exc, errnos={2006}, messages={"server has gone away"}) is True
 
 
 # ---------------------------------------------------------------------------
@@ -101,19 +92,14 @@ def test_mysql_connection_lost_errnos() -> None:
 
 
 def test_mysql_connection_lost_message() -> None:
-    assert (
-        is_mysql_connection_lost(Exception("Lost connection to MySQL server")) is True
-    )
+    assert is_mysql_connection_lost(Exception("Lost connection to MySQL server")) is True
     assert is_mysql_connection_lost(Exception("Broken pipe")) is True
 
 
 def test_mysql_packet_too_large() -> None:
     assert is_mysql_packet_too_large(_ErrnoError(1153)) is True
     assert (
-        is_mysql_packet_too_large(
-            Exception("Got a packet bigger than max_allowed_packet")
-        )
-        is True
+        is_mysql_packet_too_large(Exception("Got a packet bigger than max_allowed_packet")) is True
     )
     assert is_mysql_packet_too_large(_ErrnoError(2006)) is False
 
@@ -132,15 +118,9 @@ def test_postgres_connection_lost_sqlstate() -> None:
 
 def test_postgres_connection_lost_message() -> None:
     assert (
-        is_postgres_connection_lost(
-            Exception("server closed the connection unexpectedly")
-        )
-        is True
+        is_postgres_connection_lost(Exception("server closed the connection unexpectedly")) is True
     )
-    assert (
-        is_postgres_connection_lost(Exception("the database system is starting up"))
-        is True
-    )
+    assert is_postgres_connection_lost(Exception("the database system is starting up")) is True
 
 
 # ---------------------------------------------------------------------------
@@ -153,10 +133,7 @@ def test_sqlite_lock_detection() -> None:
     assert is_transient_sqlite_lock_error(Exception("database table is locked")) is True
     assert is_transient_sqlite_lock_error(Exception("no such table: counts")) is False
     assert (
-        is_transient_sqlite_lock_error(
-            Exception("attempt to write a readonly database")
-        )
-        is False
+        is_transient_sqlite_lock_error(Exception("attempt to write a readonly database")) is False
     )
 
 

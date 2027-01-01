@@ -175,9 +175,7 @@ def test_parse_config_file_rejects_invalid_plugin_hooks_key(tmp_path) -> None:
         encoding="utf-8",
     )
 
-    with pytest.raises(
-        ValueError, match=r"plugins\[0\]\.hooks contains unsupported key"
-    ):
+    with pytest.raises(ValueError, match=r"plugins\[0\]\.hooks contains unsupported key"):
         cp.parse_config_file(str(cfg_path))
 
 
@@ -215,9 +213,7 @@ def test_parse_config_file_unknown_keys_default_is_error(tmp_path) -> None:
         cp.parse_config_file(str(cfg_path))
 
 
-def test_parse_config_file_unknown_keys_warn_override_still_supported(
-    tmp_path, caplog
-) -> None:
+def test_parse_config_file_unknown_keys_warn_override_still_supported(tmp_path, caplog) -> None:
     """Brief: parse_config_file allows warn override for unknown extra keys.
 
     Inputs:
@@ -377,9 +373,7 @@ def test_validate_tls_ca_file_reports_unreadable_path(tmp_path, monkeypatch) -> 
     monkeypatch.setattr(cp, "open", _raise_permission_error, raising=False)
 
     with pytest.raises(ValueError, match="not readable"):
-        cp._validate_tls_ca_file(
-            str(ca_file), location="upstreams.endpoints[0].tls.ca_file"
-        )
+        cp._validate_tls_ca_file(str(ca_file), location="upstreams.endpoints[0].tls.ca_file")
 
 
 def test_validate_tls_ca_file_reports_invalid_format(tmp_path, monkeypatch) -> None:
@@ -402,9 +396,7 @@ def test_validate_tls_ca_file_reports_invalid_format(tmp_path, monkeypatch) -> N
     monkeypatch.setattr(cp.ssl, "create_default_context", _raise_ssl_error)
 
     with pytest.raises(ValueError, match="not a valid TLS CA bundle"):
-        cp._validate_tls_ca_file(
-            str(ca_file), location="upstreams.endpoints[0].tls.ca_file"
-        )
+        cp._validate_tls_ca_file(str(ca_file), location="upstreams.endpoints[0].tls.ca_file")
 
 
 def test_normalize_upstream_config_invalid_layout_and_timeout_fallback() -> None:
@@ -646,9 +638,7 @@ def test_validate_plugin_config_declared_base_keys_stay_model_validated() -> Non
             return TargetsIntModel
 
     with pytest.raises(ValueError):
-        cp._validate_plugin_config(
-            TargetsIntPlugin, {"targets": {"ips": ["10.0.0.0/8"]}}
-        )
+        cp._validate_plugin_config(TargetsIntPlugin, {"targets": {"ips": ["10.0.0.0/8"]}})
 
 
 def test_load_plugins_applies_targets_to_strict_model_plugin() -> None:
@@ -661,9 +651,7 @@ def test_load_plugins_applies_targets_to_strict_model_plugin() -> None:
       - None; asserts the targeting block reaches BasePlugin parsing.
     """
 
-    plugins = cp.load_plugins(
-        [{"type": "flaky", "config": {"targets": {"ips": ["192.0.2.0/24"]}}}]
-    )
+    plugins = cp.load_plugins([{"type": "flaky", "config": {"targets": {"ips": ["192.0.2.0/24"]}}}])
     assert len(plugins) == 1
     plugin = plugins[0]
     assert [str(net) for net in plugin._target_networks] == ["192.0.2.0/24"]

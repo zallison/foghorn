@@ -105,9 +105,7 @@ def test_build_admin_restart_status_payload_shapes() -> None:
     class _NotCallable:
         get_restart_pending = 42
 
-    notcall = admin_logic.build_admin_restart_status_payload(
-        runtime_state=_NotCallable()
-    )
+    notcall = admin_logic.build_admin_restart_status_payload(runtime_state=_NotCallable())
     assert notcall["restart"] is None
 
     class _Pending:

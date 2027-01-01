@@ -26,9 +26,7 @@ def test_vars_config_model_dump_values_returns_vars_only() -> None:
       - None; asserts vars keys survive while metadata fields are removed.
     """
 
-    cfg = VarsConfig.model_validate(
-        {"FOO": "bar", "COUNT": 3, "comment": "note", "id": "abc"}
-    )
+    cfg = VarsConfig.model_validate({"FOO": "bar", "COUNT": 3, "comment": "note", "id": "abc"})
 
     dumped = cfg.model_dump_values()
 

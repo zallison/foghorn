@@ -45,9 +45,7 @@ _KEY_NAME = "test-key.example."
 _KEY_NAME_PLAIN = "test-key.example"
 
 
-def _signed_query_wire(
-    *, key_name: str = _KEY_NAME, secret: str = _SECRET_B64
-) -> bytes:
+def _signed_query_wire(*, key_name: str = _KEY_NAME, secret: str = _SECRET_B64) -> bytes:
     """Brief: Build a real TSIG-signed A query wire.
 
     Inputs:
@@ -237,9 +235,7 @@ def test_build_tsig_keyring_refuses_below_floor_algorithm() -> None:
     tsig._WARNED_KEYRING_DROPS.clear()
 
     md5_cfg = [{"name": _KEY_NAME, "secret": _SECRET_B64, "algorithm": "hmac-md5"}]
-    sha1_cfg = [
-        {"name": "sha1-key.example.", "secret": _SECRET_B64, "algorithm": "hmac-sha1"}
-    ]
+    sha1_cfg = [{"name": "sha1-key.example.", "secret": _SECRET_B64, "algorithm": "hmac-sha1"}]
 
     records: list[str] = []
 
@@ -395,9 +391,7 @@ def test_verify_request_tsig_negative_max_fudge_uses_default() -> None:
         (line 324 branch).
     """
 
-    result = verify_request_tsig(
-        _signed_query_wire(), _key_configs(), max_fudge_seconds=-1
-    )
+    result = verify_request_tsig(_signed_query_wire(), _key_configs(), max_fudge_seconds=-1)
 
     assert result.ok is True
     assert result.keyname == _KEY_NAME_PLAIN
@@ -417,9 +411,7 @@ def test_verify_request_tsig_linear_scan_fallback_finds_key(
     """
 
     keyring = dns.tsigkeyring.from_text({_KEY_NAME: _SECRET_B64})
-    monkeypatch.setattr(
-        tsig, "build_tsig_keyring", lambda cfgs, **kwargs: (keyring, {})
-    )
+    monkeypatch.setattr(tsig, "build_tsig_keyring", lambda cfgs, **kwargs: (keyring, {}))
 
     result = verify_request_tsig(_signed_query_wire(), _key_configs())
 
@@ -441,9 +433,7 @@ def test_verify_request_tsig_scan_miss_reports_badkey(
     """
 
     keyring = dns.tsigkeyring.from_text({_KEY_NAME: _SECRET_B64})
-    monkeypatch.setattr(
-        tsig, "build_tsig_keyring", lambda cfgs, **kwargs: (keyring, {})
-    )
+    monkeypatch.setattr(tsig, "build_tsig_keyring", lambda cfgs, **kwargs: (keyring, {}))
 
     result = verify_request_tsig(
         _signed_query_wire(),
@@ -700,9 +690,7 @@ def test_strip_tsig_from_wire_setattr_attribute_error(
     assert strip_tsig_from_wire(b"\x00" * 12) == b"attr-error"
 
 
-def test_strip_tsig_from_wire_setattr_other_error_warns(
-    _stub_from_wire, caplog
-) -> None:
+def test_strip_tsig_from_wire_setattr_other_error_warns(_stub_from_wire, caplog) -> None:
     """Brief: A non-AttributeError while clearing logs a warning.
 
     Inputs:
@@ -721,9 +709,7 @@ def test_strip_tsig_from_wire_setattr_other_error_warns(
         result = strip_tsig_from_wire(b"\x00" * 12)
 
     assert result == b"value-error"
-    assert any(
-        "best-effort operation failed" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("best-effort operation failed" in rec.getMessage() for rec in caplog.records)
 
 
 def test_strip_tsig_from_wire_to_wire_failure_returns_raw(
@@ -761,8 +747,7 @@ def test_sign_response_tsig_empty_wire_or_keyname_returns_raw() -> None:
 
     assert sign_response_tsig(b"", key_configs=_key_configs(), keyname=_KEY_NAME) == b""
     assert (
-        sign_response_tsig(b"\x00" * 12, key_configs=_key_configs(), keyname=None)
-        == b"\x00" * 12
+        sign_response_tsig(b"\x00" * 12, key_configs=_key_configs(), keyname=None) == b"\x00" * 12
     )
 
 
@@ -780,9 +765,7 @@ def test_sign_response_tsig_no_keyring_fail_closed() -> None:
 
     raw = _signed_query_wire()
     with pytest.raises(TsigSignError):
-        sign_response_tsig(
-            raw, key_configs=_key_configs(secret="bad!secret"), keyname=_KEY_NAME
-        )
+        sign_response_tsig(raw, key_configs=_key_configs(secret="bad!secret"), keyname=_KEY_NAME)
     assert (
         sign_response_tsig(
             raw,
@@ -810,9 +793,7 @@ def test_sign_response_tsig_unparseable_response_fail_closed() -> None:
     with pytest.raises(TsigSignError):
         sign_response_tsig(raw, key_configs=_key_configs(), keyname=_KEY_NAME)
     assert (
-        sign_response_tsig(
-            raw, key_configs=_key_configs(), keyname=_KEY_NAME, fail_closed=False
-        )
+        sign_response_tsig(raw, key_configs=_key_configs(), keyname=_KEY_NAME, fail_closed=False)
         == raw
     )
 
@@ -866,9 +847,7 @@ class _UseTsigBoomStub:
         return b"unused"
 
 
-def test_sign_response_tsig_tsig_clear_failure_warns_but_signs(
-    _stub_from_wire, caplog
-) -> None:
+def test_sign_response_tsig_tsig_clear_failure_warns_but_signs(_stub_from_wire, caplog) -> None:
     """Brief: A failing tsig clear logs and signing still proceeds.
 
     Inputs:
@@ -885,15 +864,11 @@ def test_sign_response_tsig_tsig_clear_failure_warns_but_signs(
     _stub_from_wire(stub)
 
     with caplog.at_level(logging.WARNING, logger=tsig.logger.name):
-        result = sign_response_tsig(
-            b"\x00" * 12, key_configs=_key_configs(), keyname=_KEY_NAME
-        )
+        result = sign_response_tsig(b"\x00" * 12, key_configs=_key_configs(), keyname=_KEY_NAME)
 
     assert result == b"signed-anyway"
     assert stub.signed is True
-    assert any(
-        "best-effort operation failed" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("best-effort operation failed" in rec.getMessage() for rec in caplog.records)
 
 
 def test_sign_response_tsig_use_tsig_failure_fail_closed(
@@ -916,9 +891,7 @@ def test_sign_response_tsig_use_tsig_failure_fail_closed(
     with pytest.raises(TsigSignError):
         sign_response_tsig(raw, key_configs=_key_configs(), keyname=_KEY_NAME)
     assert (
-        sign_response_tsig(
-            raw, key_configs=_key_configs(), keyname=_KEY_NAME, fail_closed=False
-        )
+        sign_response_tsig(raw, key_configs=_key_configs(), keyname=_KEY_NAME, fail_closed=False)
         == raw
     )
 
@@ -937,9 +910,7 @@ def test_sign_response_tsig_real_response_roundtrip() -> None:
         dns.message.make_query("example.com", dns.rdatatype.A)
     ).to_wire()
 
-    signed = sign_response_tsig(
-        unsigned, key_configs=_key_configs(), keyname=_KEY_NAME_PLAIN
-    )
+    signed = sign_response_tsig(unsigned, key_configs=_key_configs(), keyname=_KEY_NAME_PLAIN)
 
     parsed = dns.message.from_wire(
         signed, keyring=dns.tsigkeyring.from_text({_KEY_NAME: _SECRET_B64})
@@ -1061,9 +1032,7 @@ def test_build_tsig_error_response_recovered_branch_failure_falls_back(
     with caplog.at_level(logging.WARNING, logger=tsig.logger.name):
         result = build_tsig_error_response(request.to_wire(), rcode=dns.rcode.SERVFAIL)
 
-    assert any(
-        "best-effort operation failed" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("best-effort operation failed" in rec.getMessage() for rec in caplog.records)
     parsed = dns.message.from_wire(result)
     assert parsed.id == request.id
 
@@ -1091,9 +1060,7 @@ def test_build_tsig_error_response_set_opcode_failure_warns(
     with caplog.at_level(logging.WARNING, logger=tsig.logger.name):
         result = build_tsig_error_response(_header_wire(mid=9, opcode=2))
 
-    assert any(
-        "best-effort operation failed" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("best-effort operation failed" in rec.getMessage() for rec in caplog.records)
     assert result  # some wire produced
 
 
@@ -1194,9 +1161,7 @@ def test_resolve_features_tsig_keys_resolver_failure_raises(
         resolve_features_tsig_keys({"keys": [{"name": "k", "secret": "s"}]})
 
     warning_texts = [rec.getMessage() for rec in caplog.records]
-    assert any(
-        "key resolution failed" in m and "configured_keys" in m for m in warning_texts
-    )
+    assert any("key resolution failed" in m and "configured_keys" in m for m in warning_texts)
     # The configured key NAME is reported in configured_keys; the secret value
     # is never included (only names are extracted).
     assert any("configured_keys=['k']" in m for m in warning_texts)
@@ -1231,9 +1196,7 @@ def test_apply_client_tsig_to_response_empty_wire_noop() -> None:
       - None; asserts the empty-wire branch (line 628).
     """
 
-    assert (
-        apply_client_tsig_to_response(b"", tsig_ctx={"ok": True, "keyname": "k"}) == b""
-    )
+    assert apply_client_tsig_to_response(b"", tsig_ctx={"ok": True, "keyname": "k"}) == b""
 
 
 def test_apply_client_tsig_to_response_ctx_passthrough() -> None:
@@ -1372,9 +1335,7 @@ class _QueryUseTsigBoomStub:
         return b"unused"
 
 
-def test_sign_query_wire_tsig_tsig_clear_failure_still_signs(
-    _stub_from_wire, caplog
-) -> None:
+def test_sign_query_wire_tsig_tsig_clear_failure_still_signs(_stub_from_wire, caplog) -> None:
     """Brief: A failing tsig clear warns and signing proceeds with a dotted key.
 
     Inputs:
@@ -1392,15 +1353,11 @@ def test_sign_query_wire_tsig_tsig_clear_failure_still_signs(
     _stub_from_wire(stub)
 
     with caplog.at_level(logging.WARNING, logger=tsig.logger.name):
-        result = sign_query_wire_tsig(
-            b"\x00" * 12, tsig={"name": "up-key", "secret": _SECRET_B64}
-        )
+        result = sign_query_wire_tsig(b"\x00" * 12, tsig={"name": "up-key", "secret": _SECRET_B64})
 
     assert result == b"upstream-signed"
     assert stub.used_keyname == "up-key."
-    assert any(
-        "best-effort operation failed" in rec.getMessage() for rec in caplog.records
-    )
+    assert any("best-effort operation failed" in rec.getMessage() for rec in caplog.records)
 
 
 def test_sign_query_wire_tsig_use_tsig_failure_returns_raw(
@@ -1433,9 +1390,7 @@ def test_sign_query_wire_tsig_real_roundtrip() -> None:
 
     raw = dns.message.make_query("example.com", dns.rdatatype.A).to_wire()
 
-    signed = sign_query_wire_tsig(
-        raw, tsig={"name": _KEY_NAME_PLAIN, "secret": _SECRET_B64}
-    )
+    signed = sign_query_wire_tsig(raw, tsig={"name": _KEY_NAME_PLAIN, "secret": _SECRET_B64})
 
     parsed = dns.message.from_wire(
         signed, keyring=dns.tsigkeyring.from_text({_KEY_NAME: _SECRET_B64})
@@ -1448,9 +1403,7 @@ def test_sign_query_wire_tsig_real_roundtrip() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _signed_response_wire(
-    *, secret: str = _SECRET_B64, key_name: str = _KEY_NAME
-) -> bytes:
+def _signed_response_wire(*, secret: str = _SECRET_B64, key_name: str = _KEY_NAME) -> bytes:
     """Brief: Build a real TSIG-signed response wire.
 
     Inputs:
@@ -1552,9 +1505,7 @@ def test_verify_response_tsig_wire_bad_signature() -> None:
 
     wire = _signed_response_wire(secret=_SECRET_B64)
 
-    ok, err = verify_response_tsig_wire(
-        wire, tsig={"name": _KEY_NAME, "secret": _WRONG_SECRET_B64}
-    )
+    ok, err = verify_response_tsig_wire(wire, tsig={"name": _KEY_NAME, "secret": _WRONG_SECRET_B64})
 
     assert ok is False
     assert err == "upstream TSIG signature verification failed"
@@ -1613,9 +1564,7 @@ def test_verify_response_tsig_wire_dns_exception() -> None:
       - None; asserts the DNSException branch (lines 756-757).
     """
 
-    ok, err = verify_response_tsig_wire(
-        b"\x00garbage", tsig={"name": "k", "secret": _SECRET_B64}
-    )
+    ok, err = verify_response_tsig_wire(b"\x00garbage", tsig={"name": "k", "secret": _SECRET_B64})
 
     assert ok is False
     assert err.startswith("upstream TSIG verification error")
@@ -1638,9 +1587,7 @@ def test_verify_response_tsig_wire_generic_exception(
 
     monkeypatch.setattr(dns.message, "from_wire", _boom)
 
-    ok, err = verify_response_tsig_wire(
-        b"\x00" * 12, tsig={"name": "k", "secret": _SECRET_B64}
-    )
+    ok, err = verify_response_tsig_wire(b"\x00" * 12, tsig={"name": "k", "secret": _SECRET_B64})
 
     assert ok is False
     assert err == "upstream TSIG verification error: parser exploded"
@@ -1658,9 +1605,7 @@ def test_verify_response_tsig_wire_signed_success() -> None:
 
     wire = _signed_response_wire()
 
-    assert verify_response_tsig_wire(
-        wire, tsig={"name": _KEY_NAME, "secret": _SECRET_B64}
-    ) == (
+    assert verify_response_tsig_wire(wire, tsig={"name": _KEY_NAME, "secret": _SECRET_B64}) == (
         True,
         None,
     )

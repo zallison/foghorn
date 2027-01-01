@@ -107,12 +107,8 @@ def test_plugin_activity_buckets_totals_and_top(tmp_path: Any) -> None:
 def test_plugin_activity_case_and_spacing(tmp_path: Any) -> None:
     """Attribution is case-insensitive and matches spaced JSON forms."""
     store = _store(tmp_path)
-    _insert(
-        store, BASE + 10, "a.example.com", result_json='{"source": "malware_and_ads"}'
-    )
-    _insert(
-        store, BASE + 20, "b.example.com", result_json='{"plugin":"malware_and_ads"}'
-    )
+    _insert(store, BASE + 10, "a.example.com", result_json='{"source": "malware_and_ads"}')
+    _insert(store, BASE + 20, "b.example.com", result_json='{"plugin":"malware_and_ads"}')
     _drain(store)
 
     res = store.plugin_query_activity("Malware_And_Ads", BASE, BASE + 3600, 3600, 10)

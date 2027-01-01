@@ -431,9 +431,7 @@ def test_safe_write_raw_yaml_copy_with_backup_prune_and_cleanup(
     monkeypatch.setattr(
         cp,
         "prune_timestamped_backups",
-        lambda *, dst_path, keep_count: prune_calls.append(
-            (str(dst_path), int(keep_count))
-        ),
+        lambda *, dst_path, keep_count: prune_calls.append((str(dst_path), int(keep_count))),
     )
 
     cp.safe_write_raw_yaml(
@@ -514,9 +512,7 @@ def test_safe_write_raw_yaml_invalid_strategy_still_runs_finally(
     monkeypatch.setattr(
         cp,
         "prune_timestamped_backups",
-        lambda *, dst_path, keep_count: prune_calls.append(
-            (str(dst_path), int(keep_count))
-        ),
+        lambda *, dst_path, keep_count: prune_calls.append((str(dst_path), int(keep_count))),
     )
 
     with pytest.raises(ValueError, match="strategy must be"):

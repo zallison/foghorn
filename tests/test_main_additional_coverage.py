@@ -528,8 +528,6 @@ def test_main_returns_one_when_run_setup_plugins_fails(monkeypatch, caplog):
         "plugins: []\n"
     )
 
-
-
     def boom_run_setup(_plugins: list[Any], **_kwargs: Any) -> None:
         raise RuntimeError("setup failed")
 
@@ -1012,7 +1010,10 @@ def test_sigusr1_skip_reset_and_coalescing(monkeypatch, caplog):
         # Second sleep: exit after keepalive loop had a chance to process.
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
     monkeypatch.setattr(
@@ -1051,7 +1052,10 @@ def test_sigusr1_skip_reset_and_coalescing(monkeypatch, caplog):
         handler(None, None)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
     monkeypatch.setattr(
@@ -1100,7 +1104,10 @@ def test_sigusr1_registration_failure_logs_warning(monkeypatch, caplog):
         if sig == _signal.SIGUSR1:
             raise RuntimeError("no SIGUSR1")
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt))
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -1206,7 +1213,10 @@ def test_sigusr2_error_paths_more(monkeypatch, caplog):
         handler(None, None)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(DummyPlugin, "post_setup", lambda self: None, raising=False)
     monkeypatch.setattr(main_mod, "StatsCollector", lambda **kw: ErrorCollector())
@@ -1281,7 +1291,10 @@ def test_sigusr2_logs_no_collector_active(monkeypatch, caplog):
 
     # StatsCollector returns None so the SIGUSR2 handler sees no active collector.
     monkeypatch.setattr(main_mod, "StatsCollector", lambda **kw: None)
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -1334,7 +1347,10 @@ def test_sigusr2_registration_failure_logs_warning(monkeypatch, caplog):
         if sig == _signal.SIGUSR2:
             raise RuntimeError("no SIGUSR2")
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt))
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -1396,7 +1412,10 @@ def test_sighup_with_udp_enabled_exits_cleanly(monkeypatch, caplog):
         handler(None, None)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -1529,8 +1548,7 @@ def test_tcp_permission_error_refuses_start_without_asyncio(monkeypatch, caplog)
 
     assert rc == 1
     assert any(
-        "Asyncio loop creation failed with PermissionError for foghorn-tcp"
-        in r.message
+        "Asyncio loop creation failed with PermissionError for foghorn-tcp" in r.message
         for r in caplog.records
     )
 
@@ -2004,7 +2022,10 @@ def test_webserver_stop_called_on_shutdown(monkeypatch, caplog):
     def fake_start_webserver(*a: Any, **k: Any) -> DummyWebHandle:
         return handle
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt))
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod, "start_webserver", fake_start_webserver)
@@ -2127,7 +2148,10 @@ def test_main_sigusr_dispatch_uses_unified_hook(monkeypatch, caplog):
             return
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)
@@ -2251,7 +2275,10 @@ def test_sigterm_sigint_hard_kill_timer_and_early_return(monkeypatch, caplog):
 
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded", lambda *_a, **_kw: _DummyUdpHandle())
+    monkeypatch.setattr(
+        "foghorn.servers.udp_asyncio_server.start_udp_asyncio_threaded",
+        lambda *_a, **_kw: _DummyUdpHandle(),
+    )
     monkeypatch.setattr(time, "sleep", _sleep_once)
     monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
     monkeypatch.setattr(main_mod.signal, "signal", fake_signal)

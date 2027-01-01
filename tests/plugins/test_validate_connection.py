@@ -465,6 +465,5 @@ def test_multi_stats_store_validate_connection_secondary_exception_is_warning(ca
         assert store.validate_connection() is True
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert any(
-        "secondary" in msg and "_Boom" in msg and "offline secondary" in msg
-        for msg in warnings
+        "secondary" in msg and "_Boom" in msg and "offline secondary" in msg for msg in warnings
     )

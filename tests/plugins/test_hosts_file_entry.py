@@ -32,10 +32,7 @@ def test_parse_hosts_file_line_blank_and_comment_only() -> None:
 
     assert hosts_common.parse_hosts_file_line("\n", source="f", line_no=1) is None
     assert (
-        hosts_common.parse_hosts_file_line(
-            "   # only a comment\n", source="f", line_no=2
-        )
-        is None
+        hosts_common.parse_hosts_file_line("   # only a comment\n", source="f", line_no=2) is None
     )
     assert hosts_common.parse_hosts_file_line("", source="f", line_no=3) is None
 
@@ -65,9 +62,7 @@ def test_parse_hosts_file_line_invalid_ip_raises_validation_error() -> None:
 def test_parse_hosts_file_line_ipv6() -> None:
     """Brief: IPv6 addresses parse and validate like IPv4."""
 
-    entry = hosts_common.parse_hosts_file_line(
-        "::1 ip6-localhost", source="f", line_no=6
-    )
+    entry = hosts_common.parse_hosts_file_line("::1 ip6-localhost", source="f", line_no=6)
 
     assert entry is not None
     assert entry.ip == "::1"
@@ -77,9 +72,7 @@ def test_parse_hosts_file_line_ipv6() -> None:
 def test_hosts_file_entry_is_frozen() -> None:
     """Brief: The entry model is immutable; mutation raises ValidationError."""
 
-    entry = hosts_common.HostsFileEntry(
-        ip="1.2.3.4", hostnames=["h"], source="f", line_no=1
-    )
+    entry = hosts_common.HostsFileEntry(ip="1.2.3.4", hostnames=["h"], source="f", line_no=1)
 
     with pytest.raises(ValidationError):
         entry.ip = "9.9.9.9"
@@ -89,6 +82,4 @@ def test_hosts_file_entry_validates_ip_on_construction() -> None:
     """Brief: Direct construction rejects a non-address IP via the field validator."""
 
     with pytest.raises(ValidationError):
-        hosts_common.HostsFileEntry(
-            ip="not-an-ip", hostnames=["h"], source="f", line_no=1
-        )
+        hosts_common.HostsFileEntry(ip="not-an-ip", hostnames=["h"], source="f", line_no=1)

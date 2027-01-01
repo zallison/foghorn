@@ -487,9 +487,7 @@ def test_resolve_connection_token_file(tmp_path) -> None:
     plugin = kh.KubernetesHosts(name="k8s")
     token_file = tmp_path / "token"
     token_file.write_text("filetok", encoding="utf-8")
-    ep = kh.KubernetesEndpointConfig(
-        api_server="https://k8s.example", token_file=str(token_file)
-    )
+    ep = kh.KubernetesEndpointConfig(api_server="https://k8s.example", token_file=str(token_file))
     conn = plugin._resolve_connection(ep)
     assert conn["token"] == "filetok"
 

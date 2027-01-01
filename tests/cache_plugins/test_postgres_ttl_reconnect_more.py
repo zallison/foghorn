@@ -29,9 +29,7 @@ from foghorn.plugins.cache.safe_codec import RAW_BYTES_FLAG
 class _PgLostError(Exception):
     """Brief: Driver error carrying a PostgreSQL connection-loss SQLSTATE."""
 
-    def __init__(
-        self, sqlstate: str = "08003", msg: str = "The connection server is gone"
-    ) -> None:
+    def __init__(self, sqlstate: str = "08003", msg: str = "The connection server is gone") -> None:
         super().__init__(msg)
         self.sqlstate = sqlstate
 
@@ -152,9 +150,7 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> _FakeDriver:
     return fake
 
 
-def _make_cache(
-    fake_driver: _FakeDriver, **kwargs: Any
-) -> postgres_mod.PostgresTTLCache:
+def _make_cache(fake_driver: _FakeDriver, **kwargs: Any) -> postgres_mod.PostgresTTLCache:
     """Brief: Construct a PostgresTTLCache bound to the fake driver.
 
     Inputs:
@@ -211,9 +207,7 @@ def test_set_reconnects_and_commits_on_fresh_conn(driver: _FakeDriver) -> None:
     """
     cache = _make_cache(driver)
     conn1 = driver.conns[0]
-    conn1.scripted_errors = [
-        _PgLostError("08S01", "Connection done in an unexpected manner")
-    ]
+    conn1.scripted_errors = [_PgLostError("08S01", "Connection done in an unexpected manner")]
 
     cache.set(("example.com", 1), 60, b"val")
 
@@ -283,17 +277,13 @@ def test_persistent_outage_raises_and_warns_once(
     driver.fail_count = 100
     conn1.scripted_errors = [_PgLostError("08003")]
 
-    with caplog.at_level(
-        logging.WARNING, logger="foghorn.plugins.cache.backends.postgres_ttl"
-    ):
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.cache.backends.postgres_ttl"):
         # First op: connection loss triggers a reconnect that fails, so the
         # original error propagates.
         with pytest.raises(_PgLostError):
             cache.get(("example.com", 1))
 
-        warnings_once = [
-            r for r in caplog.records if "connection lost" in r.getMessage()
-        ]
+        warnings_once = [r for r in caplog.records if "connection lost" in r.getMessage()]
         assert len(warnings_once) == 1
 
         # The failed reconnect armed the cooldown and left _conn None; a second

@@ -29,9 +29,7 @@ def _mk_query(name="example.com", qtype="A"):
     return q, q.pack()
 
 
-def _mk_reply(
-    query: DNSRecord, rcode=RCODE.NOERROR, answers=None, truncated=False
-) -> bytes:
+def _mk_reply(query: DNSRecord, rcode=RCODE.NOERROR, answers=None, truncated=False) -> bytes:
     """
     Brief: Build a reply wire for a query with desired rcode/answers.
 
@@ -294,13 +292,9 @@ def test_match_exact_domain_vs_suffix_priority():
     )
 
     # The plugin normalized routes at init; use method directly
-    assert plugin._match_upstream_candidates("a.example") == [
-        {"host": "4.4.4.4", "port": 53}
-    ]
+    assert plugin._match_upstream_candidates("a.example") == [{"host": "4.4.4.4", "port": 53}]
     # _match_upstream_candidates expects normalized q without trailing dot
-    assert plugin._match_upstream_candidates("b.example") == [
-        {"host": "5.5.5.5", "port": 53}
-    ]
+    assert plugin._match_upstream_candidates("b.example") == [{"host": "5.5.5.5", "port": 53}]
     assert plugin._match_upstream_candidates("nope.test") is None
 
 
@@ -324,12 +318,8 @@ def test_match_preserves_config_order_not_longest_suffix():
         ]
     )
 
-    assert plugin._match_upstream_candidates("a.sub.example") == [
-        {"host": "1.1.1.1", "port": 53}
-    ]
-    assert plugin._match_upstream_candidates("b.example") == [
-        {"host": "1.1.1.1", "port": 53}
-    ]
+    assert plugin._match_upstream_candidates("a.sub.example") == [{"host": "1.1.1.1", "port": 53}]
+    assert plugin._match_upstream_candidates("b.example") == [{"host": "1.1.1.1", "port": 53}]
 
 
 def test_match_broad_suffix_before_exact_domain_keeps_order():
@@ -352,9 +342,7 @@ def test_match_broad_suffix_before_exact_domain_keeps_order():
         ]
     )
 
-    assert plugin._match_upstream_candidates("example.com") == [
-        {"host": "3.3.3.3", "port": 53}
-    ]
+    assert plugin._match_upstream_candidates("example.com") == [{"host": "3.3.3.3", "port": 53}]
 
 
 def test_match_query_equal_to_suffix():
@@ -371,9 +359,7 @@ def test_match_query_equal_to_suffix():
         routes=[{"suffix": "corp", "upstreams": [{"host": "5.5.5.5", "port": 53}]}]
     )
 
-    assert plugin._match_upstream_candidates("corp") == [
-        {"host": "5.5.5.5", "port": 53}
-    ]
+    assert plugin._match_upstream_candidates("corp") == [{"host": "5.5.5.5", "port": 53}]
     assert plugin._match_upstream_candidates("notcorp") is None
 
 
@@ -482,9 +468,7 @@ def test_forward_success_first_upstream(monkeypatch):
         calls["count"] += 1
         return ok_wire, {"host": "1.1.1.1", "port": 53}, "ok"
 
-    monkeypatch.setattr(
-        server_mod, "send_query_with_failover", fake_send_query_with_failover
-    )
+    monkeypatch.setattr(server_mod, "send_query_with_failover", fake_send_query_with_failover)
 
     success, out = plugin._forward_with_failover(
         wire,
@@ -515,9 +499,7 @@ def test_forward_nxdomain_is_accepted(monkeypatch):
     def fake_send_query_with_failover(*args, **kwargs):
         return nx_wire, {"host": "1.1.1.1", "port": 53}, "ok"
 
-    monkeypatch.setattr(
-        server_mod, "send_query_with_failover", fake_send_query_with_failover
-    )
+    monkeypatch.setattr(server_mod, "send_query_with_failover", fake_send_query_with_failover)
 
     success, out = plugin._forward_with_failover(
         wire,
@@ -546,9 +528,7 @@ def test_forward_unparseable_reply_is_rejected(monkeypatch):
     def fake_send_query_with_failover(*args, **kwargs):
         return None, None, "all_failed"
 
-    monkeypatch.setattr(
-        server_mod, "send_query_with_failover", fake_send_query_with_failover
-    )
+    monkeypatch.setattr(server_mod, "send_query_with_failover", fake_send_query_with_failover)
 
     success, out = plugin._forward_with_failover(
         wire,
@@ -579,9 +559,7 @@ def test_forward_all_failures_return_synth_servfail(monkeypatch):
     def fake_send_query_with_failover(*args, **kwargs):
         return None, None, "all_failed"
 
-    monkeypatch.setattr(
-        server_mod, "send_query_with_failover", fake_send_query_with_failover
-    )
+    monkeypatch.setattr(server_mod, "send_query_with_failover", fake_send_query_with_failover)
 
     success, out = plugin._forward_with_failover(
         wire,
@@ -613,9 +591,7 @@ def test_forward_truncated_reply_is_accepted(monkeypatch):
     def fake_send_query_with_failover(*args, **kwargs):
         return tc_wire, {"host": "1.1.1.1", "port": 53}, "ok"
 
-    monkeypatch.setattr(
-        server_mod, "send_query_with_failover", fake_send_query_with_failover
-    )
+    monkeypatch.setattr(server_mod, "send_query_with_failover", fake_send_query_with_failover)
 
     success, out = plugin._forward_with_failover(
         wire,

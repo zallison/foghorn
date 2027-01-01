@@ -51,9 +51,7 @@ def _load_script_module():
       - Loaded module object exposing migrate_connection().
     """
 
-    spec = importlib.util.spec_from_file_location(
-        "migrate_query_log_postgresql", _SCRIPT
-    )
+    spec = importlib.util.spec_from_file_location("migrate_query_log_postgresql", _SCRIPT)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

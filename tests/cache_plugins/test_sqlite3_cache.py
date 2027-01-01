@@ -318,9 +318,7 @@ def test_sqlite3_cache_purge_and_close_dont_raise(tmp_path, monkeypatch) -> None
     plugin.__del__()
 
 
-def test_sqlite3_cache_snapshot_includes_decorated_registry(
-    monkeypatch, tmp_path
-) -> None:
+def test_sqlite3_cache_snapshot_includes_decorated_registry(monkeypatch, tmp_path) -> None:
     """Brief: get_http_snapshot includes decorated cache registry entries.
 
     Inputs:

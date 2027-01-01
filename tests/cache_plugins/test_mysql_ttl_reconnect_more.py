@@ -150,9 +150,7 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> _FakeDriver:
       - The _FakeDriver instance the backend will connect through.
     """
     fake = _FakeDriver()
-    monkeypatch.setattr(
-        mysql_mod, "import_mysql_driver", lambda **_kwargs: (fake, "format")
-    )
+    monkeypatch.setattr(mysql_mod, "import_mysql_driver", lambda **_kwargs: (fake, "format"))
     return fake
 
 
@@ -286,17 +284,13 @@ def test_persistent_outage_raises_and_warns_once(
     driver.fail_count = 100
     conn1.scripted_errors = [_ConnLostError(2006)]
 
-    with caplog.at_level(
-        logging.WARNING, logger="foghorn.plugins.cache.backends.mysql_ttl"
-    ):
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.cache.backends.mysql_ttl"):
         # First op: connection loss triggers a reconnect that fails, so the
         # original error propagates.
         with pytest.raises(_ConnLostError):
             cache.get(("example.com", 1))
 
-        warnings_once = [
-            r for r in caplog.records if "connection lost" in r.getMessage()
-        ]
+        warnings_once = [r for r in caplog.records if "connection lost" in r.getMessage()]
         assert len(warnings_once) == 1
 
         # The failed reconnect armed the cooldown and left _conn None; a second

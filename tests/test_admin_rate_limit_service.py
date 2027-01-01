@@ -175,9 +175,7 @@ def test_plugin_backend_prefers_hook_capability_not_class_name() -> None:
     class CustomLimiter:
         name = "custom"
 
-        def check_admin_rate_limit(
-            self, *, key: str, now_ts: float
-        ) -> dict[str, object]:
+        def check_admin_rate_limit(self, *, key: str, now_ts: float) -> dict[str, object]:
             _ = key, now_ts
             return {
                 "allowed": False,

@@ -34,9 +34,7 @@ def test_latency_recent_mirrors_latency_shape():
     assert snapshot.latency_recent_stats is not None
 
     # Same keys
-    assert set(snapshot.latency_stats.keys()) == set(
-        snapshot.latency_recent_stats.keys()
-    )
+    assert set(snapshot.latency_stats.keys()) == set(snapshot.latency_recent_stats.keys())
     # Both have count = 2
     assert snapshot.latency_stats["count"] == 2
     assert snapshot.latency_recent_stats["count"] == 2

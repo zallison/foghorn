@@ -111,9 +111,7 @@ def test_base_stats_store_drops_increment_when_queue_full() -> None:
     store.close()
 
 
-def test_base_stats_store_queue_pressure_warnings_rate_limited(
-    monkeypatch, caplog
-) -> None:
+def test_base_stats_store_queue_pressure_warnings_rate_limited(monkeypatch, caplog) -> None:
     """Brief: Queue pressure warnings are rate-limited within a bucket.
 
     Inputs:

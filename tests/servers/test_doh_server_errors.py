@@ -73,9 +73,7 @@ def test_doh_post_wrong_content_type_415(running_doh):
     h, p = running_doh
     c = http.client.HTTPConnection(h, p, timeout=1)
     try:
-        c.request(
-            "POST", "/dns-query", body=b"x", headers={"Content-Type": "text/plain"}
-        )
+        c.request("POST", "/dns-query", body=b"x", headers={"Content-Type": "text/plain"})
         r = c.getresponse()
         assert r.status == 415
     finally:

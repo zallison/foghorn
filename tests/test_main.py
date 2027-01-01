@@ -82,9 +82,7 @@ def test_load_plugins_uses_registry(monkeypatch):
         return alias_map
 
     def fake_get(identifier, reg=None):
-        return (
-            alias_map.get(identifier, alias_map["a"]) if identifier in alias_map else P2
-        )
+        return alias_map.get(identifier, alias_map["a"]) if identifier in alias_map else P2
 
     monkeypatch.setattr(parser_mod, "discover_plugins", fake_discover)
     monkeypatch.setattr(parser_mod, "get_plugin_class", fake_get)

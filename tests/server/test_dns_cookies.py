@@ -145,9 +145,7 @@ def test_feature_flags_cookies_default_enabled():
     assert flags["cookies_lifetime_seconds"] == 86400
 
 
-def test_learn_mode_attaches_server_cookie_and_strips_cache(
-    monkeypatch, set_runtime_snapshot
-):
+def test_learn_mode_attaches_server_cookie_and_strips_cache(monkeypatch, set_runtime_snapshot):
     """Brief: Learn mode returns client||server cookie; cache stores cookie-free wire.
 
     Inputs/Outputs: None; asserts response cookie shape and cache hygiene.
@@ -171,9 +169,7 @@ def test_learn_mode_attaches_server_cookie_and_strips_cache(
         r = req.reply()
         r.add_answer(RR(qname, rdata=A("1.2.3.4"), ttl=120))
         stale = EDNS0(udp_len=1232)
-        stale.rdata.append(
-            EDNSOption(10, bytes.fromhex("ffffffffffffffff") + b"stale-server")
-        )
+        stale.rdata.append(EDNSOption(10, bytes.fromhex("ffffffffffffffff") + b"stale-server"))
         r.add_ar(stale)
         return r.pack(), upstreams[0], "ok"
 
@@ -190,9 +186,7 @@ def test_learn_mode_attaches_server_cookie_and_strips_cache(
     )
 
     resp = DNSRecord.parse(
-        srv.resolve_query_bytes(
-            _make_query(qname, client).pack(), "203.0.113.5", listener="udp"
-        )
+        srv.resolve_query_bytes(_make_query(qname, client).pack(), "203.0.113.5", listener="udp")
     )
     payload = _extract_cookie(resp)
     assert payload is not None
@@ -214,9 +208,7 @@ def test_learn_mode_attaches_server_cookie_and_strips_cache(
     # Cache hit rebinds a fresh server cookie for a different client cookie.
     client2 = bytes.fromhex("3333333333333333")
     resp2 = DNSRecord.parse(
-        srv.resolve_query_bytes(
-            _make_query(qname, client2).pack(), "203.0.113.5", listener="udp"
-        )
+        srv.resolve_query_bytes(_make_query(qname, client2).pack(), "203.0.113.5", listener="udp")
     )
     payload2 = _extract_cookie(resp2)
     assert payload2 is not None and payload2[:8] == client2
@@ -352,9 +344,7 @@ def test_require_udp_does_not_block_tcp(monkeypatch, set_runtime_snapshot):
     assert calls["count"] == 1
 
 
-def test_disabled_mode_preserves_client_cookie_hygiene(
-    monkeypatch, set_runtime_snapshot
-):
+def test_disabled_mode_preserves_client_cookie_hygiene(monkeypatch, set_runtime_snapshot):
     """Brief: Disabled cookies keep legacy client-cookie echo hygiene.
 
     Inputs/Outputs: None; asserts 8-byte echo and cookie-free cache payload.
@@ -388,9 +378,7 @@ def test_disabled_mode_preserves_client_cookie_hygiene(
         cookies_mode="learn",
         cookies_secret=None,
     )
-    resp = DNSRecord.parse(
-        srv.resolve_query_bytes(_make_query(qname, client).pack(), "127.0.0.1")
-    )
+    resp = DNSRecord.parse(srv.resolve_query_bytes(_make_query(qname, client).pack(), "127.0.0.1"))
     payload = _extract_cookie(resp)
     assert payload == client
     cached = DNSRecord.parse(plugin_base.DNS_CACHE.get((qname, QTYPE.A)))

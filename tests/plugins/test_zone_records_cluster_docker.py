@@ -70,9 +70,7 @@ def _unused_high_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _zone_cfg(
-    *, zone: str, key_name: str, secret_b64: str, state_dir: Path, role: str
-) -> dict:
+def _zone_cfg(*, zone: str, key_name: str, secret_b64: str, state_dir: Path, role: str) -> dict:
     """Brief: Build ZoneRecords config for clustered update tests.
 
     Inputs:
@@ -196,9 +194,7 @@ def test_primary_and_replicas_converge_via_shared_journal_state(tmp_path: Path) 
             client_ip="192.0.2.10",
             listener="udp",
         )
-        resp = dns.message.from_wire(
-            resp_wire, keyring=keyring, request_mac=req_msg.mac
-        )
+        resp = dns.message.from_wire(resp_wire, keyring=keyring, request_mac=req_msg.mac)
         assert resp.rcode() == dns.rcode.NOERROR
     finally:
         primary.close()
@@ -289,9 +285,7 @@ def test_three_node_single_writer_policy_rejects_non_owner_direct_updates(
             client_ip="192.0.2.20",
             listener="udp",
         )
-        resp = dns.message.from_wire(
-            resp_wire, keyring=keyring, request_mac=req_msg.mac
-        )
+        resp = dns.message.from_wire(resp_wire, keyring=keyring, request_mac=req_msg.mac)
         assert resp.rcode() == dns.rcode.REFUSED
     finally:
         replica.close()

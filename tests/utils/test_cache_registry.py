@@ -16,9 +16,7 @@ from cachetools import LFUCache, RRCache, TTLCache
 import foghorn.utils.register_caches as cache_reg
 
 
-def _find_entry_by_backend(
-    entries: List[Dict[str, Any]], backend: str
-) -> Dict[str, Any]:
+def _find_entry_by_backend(entries: List[Dict[str, Any]], backend: str) -> Dict[str, Any]:
     """Brief: Helper to locate the first registry entry by backend name.
 
     Inputs:
@@ -35,9 +33,7 @@ def _find_entry_by_backend(
     raise AssertionError(f"No entry found for backend={backend!r}")
 
 
-def _find_last_entry_by_backend(
-    entries: List[Dict[str, Any]], backend: str
-) -> Dict[str, Any]:
+def _find_last_entry_by_backend(entries: List[Dict[str, Any]], backend: str) -> Dict[str, Any]:
     """Brief: Helper to locate the most recent registry entry by backend name.
 
     Inputs:
@@ -334,9 +330,7 @@ def test_apply_decorated_cache_overrides_validates_override_shapes() -> None:
     )
 
     # Override without a backend exercises backend_filter=None path and import failure handling.
-    cache_reg.apply_decorated_cache_overrides(
-        [{"module": "nonexistent.module.path", "name": "fn"}]
-    )
+    cache_reg.apply_decorated_cache_overrides([{"module": "nonexistent.module.path", "name": "fn"}])
 
 
 def test_apply_decorated_cache_overrides_updates_ttlcache_maxsize_and_ttl() -> None:

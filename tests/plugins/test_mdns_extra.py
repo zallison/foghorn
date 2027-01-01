@@ -365,17 +365,13 @@ def test_enumerate_service_types_skips_malformed_owners() -> None:
     plugin = _make_plugin()
 
     plugin._srv[_BadStr()] = _SrvValue(0, 0, 80, "h.mdns.")  # str() raises
-    plugin._srv["inst._http._tcp.other."] = _SrvValue(
-        0, 0, 80, "h.mdns."
-    )  # wrong suffix
+    plugin._srv["inst._http._tcp.other."] = _SrvValue(0, 0, 80, "h.mdns.")  # wrong suffix
     plugin._srv["_http._tcp.mdns"] = _SrvValue(0, 0, 80, "h.mdns.")  # only 2 labels
     plugin._srv["inst._http._tcp..mdns"] = _SrvValue(
         0, 0, 80, "h.mdns."
     )  # trailing-dot base, still valid
     plugin._srv["inst._http.xyz.mdns"] = _SrvValue(0, 0, 80, "h.mdns.")  # bad proto
-    plugin._srv["inst.foo._udp.mdns"] = _SrvValue(
-        0, 0, 53, "h.mdns."
-    )  # bad service label
+    plugin._srv["inst.foo._udp.mdns"] = _SrvValue(0, 0, 53, "h.mdns.")  # bad service label
     plugin._srv["inst._ldap._tcp.mdns"] = _SrvValue(0, 0, 389, "h.mdns.")  # valid
 
     result = plugin._enumerate_service_types_for_suffix(".mdns")
@@ -419,9 +415,7 @@ def _seed_snapshot_plugin(plugin: MdnsBridge) -> None:
         plugin._srv["hss._https._tcp.mdns"] = _SrvValue(0, 0, 8443, "webhost.mdns.")
         plugin._srv["hss2._https._tcp.mdns"] = _SrvValue(0, 0, 443, "webhost.mdns.")
         plugin._srv["share._smb._tcp.mdns"] = _SrvValue(0, 0, 1445, "filehost.mdns.")
-        plugin._srv["share2._microsoft-ds._tcp.mdns"] = _SrvValue(
-            0, 0, 445, "filehost.mdns."
-        )
+        plugin._srv["share2._microsoft-ds._tcp.mdns"] = _SrvValue(0, 0, 445, "filehost.mdns.")
         plugin._srv["blank._http._tcp.mdns"] = _SrvValue(0, 0, 80, "")
         plugin._srv["mismatch._http._tcp.mdns"] = _SrvValue(0, 0, 80, "other.example.")
         plugin._srv["printer._ipp._tcp.mdns"] = _SrvValue(0, 0, 515, "filehost.mdns.")
@@ -475,19 +469,13 @@ def test_get_http_snapshot_urls_states_and_uptime() -> None:
     # HTTP on 443 -> https://host/
     assert "https://" in services["secure._http._tcp.mdns"]["instance_html"]
     # HTTPS with custom port -> https://host:8443/
-    assert (
-        "https://webhost.mdns:8443/"
-        in services["hss._https._tcp.mdns"]["instance_html"]
-    )
+    assert "https://webhost.mdns:8443/" in services["hss._https._tcp.mdns"]["instance_html"]
     # HTTPS on 443 -> bare https://host/
     assert "https://webhost.mdns/" in services["hss2._https._tcp.mdns"]["instance_html"]
     # SMB with custom port -> smb://host:1445/
     assert "smb://filehost.mdns:1445/" in downs["share._smb._tcp.mdns"]["instance_html"]
     # SMB on 445 -> bare smb://host/
-    assert (
-        "smb://filehost.mdns/"
-        in downs["share2._microsoft-ds._tcp.mdns"]["instance_html"]
-    )
+    assert "smb://filehost.mdns/" in downs["share2._microsoft-ds._tcp.mdns"]["instance_html"]
 
     # Blank target -> no URL, plain rendered name.
     blank = services["blank._http._tcp.mdns"]
@@ -525,9 +513,7 @@ def test_get_http_snapshot_urls_states_and_uptime() -> None:
     # Z-normalized and naive timestamps both render as local time strings.
     assert len(downs["share2._microsoft-ds._tcp.mdns"]["last_seen"]) == 19
 
-    assert snap["summary"]["total_services"] == len(snap["services"]) + len(
-        snap["down_services"]
-    )
+    assert snap["summary"]["total_services"] == len(snap["services"]) + len(snap["down_services"])
 
 
 def test_get_http_snapshot_single_label_and_open_suffixes() -> None:

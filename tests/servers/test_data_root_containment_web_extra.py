@@ -150,11 +150,7 @@ def test_dashboard_skips_db_path_outside_data_root(data_root, caplog) -> None:
       - None: asserts no raise, empty databases list, and a skip warning.
     """
     _reset_rate_limit_cache()
-    cfg = {
-        "plugins": [
-            {"module": "rate_limit", "config": {"db_path": "/etc/evil-rate.db"}}
-        ]
-    }
+    cfg = {"plugins": [{"module": "rate_limit", "config": {"db_path": "/etc/evil-rate.db"}}]}
     with caplog.at_level("WARNING", logger="foghorn.servers.webserver"):
         data = helpers._collect_rate_limit_stats(cfg)
 
@@ -187,11 +183,7 @@ def test_dashboard_includes_db_path_inside_data_root(data_root) -> None:
         conn.commit()
 
     _reset_rate_limit_cache()
-    cfg = {
-        "plugins": [
-            {"module": "rate_limit", "config": {"db_path": db}}
-        ]
-    }
+    cfg = {"plugins": [{"module": "rate_limit", "config": {"db_path": db}}]}
     data = helpers._collect_rate_limit_stats(cfg)
 
     assert len(data["databases"]) == 1

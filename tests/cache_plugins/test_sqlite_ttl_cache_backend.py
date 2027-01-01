@@ -33,9 +33,7 @@ def test_sqlite_ttl_cache_set_get_and_encoding_decoding(tmp_path) -> None:
     cache.set("raw-bytes", ttl=60, value=b"value")
     with cache._lock:  # type: ignore[attr-defined]
         cur = cache._conn.cursor()  # type: ignore[attr-defined]
-        cur.execute(
-            "SELECT value_blob, value_is_pickle FROM testcache WHERE key_blob IS NOT NULL"
-        )
+        cur.execute("SELECT value_blob, value_is_pickle FROM testcache WHERE key_blob IS NOT NULL")
         row = cur.fetchone()
     assert row is not None
     value_blob, value_is_pickle = row
@@ -102,9 +100,7 @@ def test_sqlite_ttl_cache_get_with_meta_returns_value_and_remaining(tmp_path) ->
     assert remaining2 is not None and remaining2 < 0
 
 
-def test_sqlite_ttl_cache_get_with_meta_malformed_and_decode_error(
-    tmp_path, monkeypatch
-) -> None:
+def test_sqlite_ttl_cache_get_with_meta_malformed_and_decode_error(tmp_path, monkeypatch) -> None:
     """Brief: get_with_meta handles malformed expiry/ttl and decode failures.
 
     Inputs:

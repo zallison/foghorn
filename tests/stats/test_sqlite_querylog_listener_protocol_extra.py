@@ -80,9 +80,7 @@ def _rows(store: SqliteStatsStore) -> None:
     """
 
     _insert(store, BASE, "192.0.2.1", "a.example", "127.0.0.1:53", "udp", "upstream")
-    _insert(
-        store, BASE + 10, "192.0.2.2", "b.example", "127.0.0.1:8153", "doh", "cache"
-    )
+    _insert(store, BASE + 10, "192.0.2.2", "b.example", "127.0.0.1:8153", "doh", "cache")
     _insert(
         store,
         BASE + 20,
@@ -92,9 +90,7 @@ def _rows(store: SqliteStatsStore) -> None:
         "tcp",
         "pre_plugin",
     )
-    _insert(
-        store, BASE + 30, "192.0.2.4", "d.example", "127.0.0.1:53", "udp", "upstream"
-    )
+    _insert(store, BASE + 30, "192.0.2.4", "d.example", "127.0.0.1:53", "udp", "upstream")
 
 
 def test_schema_has_listener_id_and_protocol(tmp_path: Path) -> None:

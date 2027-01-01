@@ -70,14 +70,11 @@ def _plugin(
         _wildcard_owners=[],
         _records_generation=0,
         _update_managed_owners=set(),
-        _dns_update_config=dns_update_config
-        or {"replication": {"notify_on_update": False}},
+        _dns_update_config=dns_update_config or {"replication": {"notify_on_update": False}},
         _dns_update_persistence_config={},
         _dns_update_node_id="node-test",
         _zone_soa=(
-            zone_soa
-            if zone_soa is not None
-            else ({"example.com": True} if with_soa else {})
+            zone_soa if zone_soa is not None else ({"example.com": True} if with_soa else {})
         ),
     )
     if with_lock:
@@ -207,10 +204,7 @@ def test_resolve_zone_apex_for_owner_prefers_update_then_soa() -> None:
         },
         _zone_soa={"example.com": True, "other.net": True},
     )
-    assert (
-        zone_commit.resolve_zone_apex_for_owner(plugin, "a.sub.example.com")
-        == "sub.example.com"
-    )
+    assert zone_commit.resolve_zone_apex_for_owner(plugin, "a.sub.example.com") == "sub.example.com"
     assert zone_commit.resolve_zone_apex_for_owner(plugin, "www.example.com") in {
         "example.com",
         "sub.example.com",
@@ -222,8 +216,7 @@ def test_resolve_zone_apex_for_owner_prefers_update_then_soa() -> None:
         _zone_soa={"example.com": True, "deep.example.com": True, "": True},
     )
     assert (
-        zone_commit.resolve_zone_apex_for_owner(plugin2, "a.deep.example.com")
-        == "deep.example.com"
+        zone_commit.resolve_zone_apex_for_owner(plugin2, "a.deep.example.com") == "deep.example.com"
     )
     assert zone_commit.resolve_zone_apex_for_owner(plugin2, "nope.invalid") == ""
 
@@ -540,9 +533,7 @@ def test_commit_concurrent_conflict_on_generation() -> None:
         def _records_generation(self, value: int) -> None:
             return None
 
-    plugin = _GenPlugin(
-        **{k: v for k, v in base.__dict__.items() if k != "_records_generation"}
-    )
+    plugin = _GenPlugin(**{k: v for k, v in base.__dict__.items() if k != "_records_generation"})
     result = zone_commit.commit_record_actions(
         plugin,
         "example.com",
@@ -638,9 +629,7 @@ def test_commit_journal_fail_closed_and_success(tmp_path) -> None:
     assert ("ok.example.com", 1) in plugin.records
 
 
-def test_commit_journal_compaction_triggers(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_commit_journal_compaction_triggers(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Brief: Post-commit compaction runs when max_journal_entries exceeded."""
     from foghorn.plugins.resolve.zone_records.journal import JournalWriter
 
@@ -835,9 +824,7 @@ def test_apply_update_operations_adapter_add_and_rrset_delete() -> None:
       - Wire-like RRsets (rdclass=IN + optional deleting) through apply_update_operations.
       - Asserts add-merge creates the new A and RRset delete removes the old A.
     """
-    plugin = _plugin(
-        records={("old.example.com", int(QTYPE.A)): (300, ["192.0.2.1"], ["s"])}
-    )
+    plugin = _plugin(records={("old.example.com", int(QTYPE.A)): (300, ["192.0.2.1"], ["s"])})
     rcode, err = up.apply_update_operations(
         [
             _RRset(
@@ -909,12 +896,8 @@ def _make_zone_records_plugin(tmp_path=None) -> ZoneRecords:
         ("old.example.com", int(QTYPE.A)): (300, ["192.0.2.9"], ["src"]),
     }
     plugin._name_index = {
-        "example.com": {
-            int(QTYPE.SOA): plugin.records[("example.com", int(QTYPE.SOA))]
-        },
-        "old.example.com": {
-            int(QTYPE.A): plugin.records[("old.example.com", int(QTYPE.A))]
-        },
+        "example.com": {int(QTYPE.SOA): plugin.records[("example.com", int(QTYPE.SOA))]},
+        "old.example.com": {int(QTYPE.A): plugin.records[("old.example.com", int(QTYPE.A))]},
     }
     plugin._wildcard_owners = []
     plugin._records_generation = 0
@@ -962,12 +945,8 @@ def test_admin_apply_and_delete_via_shared_commit(tmp_path) -> None:
     assert ("www.example.com", int(QTYPE.A)) not in plugin.records
 
     # re-add then delete rrset and owner-all
-    plugin.admin_apply_record_mutation(
-        owner="old.example.com", qtype="TXT", value='"hi"', ttl=30
-    )
-    del_rrset = plugin.admin_delete_record_mutation(
-        owner="old.example.com", qtype="TXT"
-    )
+    plugin.admin_apply_record_mutation(owner="old.example.com", qtype="TXT", value='"hi"', ttl=30)
+    del_rrset = plugin.admin_delete_record_mutation(owner="old.example.com", qtype="TXT")
     assert del_rrset["qtype"] == int(QTYPE.TXT)
     del_all = plugin.admin_delete_record_mutation(owner="old.example.com")
     assert ("old.example.com", int(QTYPE.A)) not in plugin.records
@@ -1120,9 +1099,7 @@ def test_admin_journal_lock_failure_still_commits(
         def release_lock(self):
             return None
 
-    monkeypatch.setattr(
-        plugin, "_admin_optional_journal_writer", lambda apex: _LockedWriter()
-    )
+    monkeypatch.setattr(plugin, "_admin_optional_journal_writer", lambda apex: _LockedWriter())
     out = plugin.admin_apply_record_mutation(
         owner="lock.example.com",
         qtype="A",
@@ -1133,9 +1110,7 @@ def test_admin_journal_lock_failure_still_commits(
     assert ("lock.example.com", int(QTYPE.A)) in plugin.records
 
 
-def test_admin_journal_writer_acquire_exception(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_admin_journal_writer_acquire_exception(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Brief: Admin apply tolerates JournalWriter.acquire_lock exceptions."""
     plugin = _make_zone_records_plugin()
     plugin._dns_update_config = {
@@ -1151,9 +1126,7 @@ def test_admin_journal_writer_acquire_exception(
         def close(self):
             return None
 
-    monkeypatch.setattr(
-        plugin, "_admin_optional_journal_writer", lambda apex: _BoomWriter()
-    )
+    monkeypatch.setattr(plugin, "_admin_optional_journal_writer", lambda apex: _BoomWriter())
     plugin.admin_apply_record_mutation(
         owner="boom.example.com",
         qtype="A",
@@ -1179,9 +1152,7 @@ def test_commit_with_lock_conflict_path() -> None:
         def _records_generation(self, value: int) -> None:
             return None
 
-    plugin = _GenPlugin(
-        **{k: v for k, v in base.__dict__.items() if k != "_records_generation"}
-    )
+    plugin = _GenPlugin(**{k: v for k, v in base.__dict__.items() if k != "_records_generation"})
     result = zone_commit.commit_record_actions(
         plugin,
         "example.com",
@@ -1283,9 +1254,7 @@ def test_admin_delete_commit_failure_raises(monkeypatch: pytest.MonkeyPatch) -> 
         plugin.admin_delete_record_mutation(owner="old.example.com")
 
 
-def test_commit_max_journal_entries_compaction(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_commit_max_journal_entries_compaction(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Brief: max_journal_entries threshold triggers compaction path."""
     import foghorn.plugins.resolve.zone_records.journal as journal_mod
     from foghorn.plugins.resolve.zone_records.journal import JournalWriter
@@ -1412,9 +1381,7 @@ def test_commit_rejects_multi_cname_and_cname_with_other_types() -> None:
         send_notify=False,
     )
     assert ok_cname.ok is True
-    assert plugin3.records[("only.example.com", int(QTYPE.CNAME))][1] == [
-        "target.example.com."
-    ]
+    assert plugin3.records[("only.example.com", int(QTYPE.CNAME))][1] == ["target.example.com."]
 
     second = zone_commit.commit_record_actions(
         plugin3,

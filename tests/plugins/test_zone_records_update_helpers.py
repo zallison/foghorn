@@ -112,9 +112,7 @@ def test_load_names_list_from_file_cache_invalidates_on_signature_change(
     assert call_count["open_calls"] == 2
 
 
-def test_load_helpers_missing_files_return_empty_and_do_not_raise(
-    tmp_path, caplog
-) -> None:
+def test_load_helpers_missing_files_return_empty_and_do_not_raise(tmp_path, caplog) -> None:
     missing = tmp_path / "missing.txt"
     assert uh.load_names_list_from_file(str(missing)) == []
     assert uh.load_cidr_list_from_file(str(missing)) == []
@@ -149,10 +147,7 @@ def test_normalize_cidr_rejects_invalid() -> None:
 
 def test_is_ip_in_cidr_list_handles_invalid_ip_and_invalid_cidr() -> None:
     assert ip_networks.ip_string_in_cidrs("not-an-ip", ["192.0.2.0/24"]) is False
-    assert (
-        ip_networks.ip_string_in_cidrs("192.0.2.5", ["not-a-cidr", "192.0.2.0/24"])
-        is True
-    )
+    assert ip_networks.ip_string_in_cidrs("192.0.2.5", ["not-a-cidr", "192.0.2.0/24"]) is True
 
 
 def test_matches_name_pattern_normalizes_case_and_trailing_dot() -> None:
@@ -241,14 +236,12 @@ def test_load_tsig_keys_from_source_file_enforces_data_root(tmp_path) -> None:
     root.mkdir()
     inside = root / "keys.yaml"
     inside.write_text(
-        "keys:\n  - name: in.example.\n    algorithm: hmac-sha256\n"
-        "    secret: Zm9v\n",
+        "keys:\n  - name: in.example.\n    algorithm: hmac-sha256\n" "    secret: Zm9v\n",
         encoding="utf-8",
     )
     outside = tmp_path / "outside.yaml"
     outside.write_text(
-        "keys:\n  - name: out.example.\n    algorithm: hmac-sha256\n"
-        "    secret: Zm9v\n",
+        "keys:\n  - name: out.example.\n    algorithm: hmac-sha256\n" "    secret: Zm9v\n",
         encoding="utf-8",
     )
 
@@ -258,9 +251,7 @@ def test_load_tsig_keys_from_source_file_enforces_data_root(tmp_path) -> None:
         assert [k["name"] for k in keys] == ["in.example."]
 
         # Relative paths resolve under data_root when set.
-        rel_keys = uh.load_tsig_keys_from_source_file(
-            {"type": "file", "path": "keys.yaml"}
-        )
+        rel_keys = uh.load_tsig_keys_from_source_file({"type": "file", "path": "keys.yaml"})
         assert [k["name"] for k in rel_keys] == ["in.example."]
 
         with pytest.raises(uh.TsigKeySourcePathError, match="data_root"):
@@ -290,17 +281,14 @@ def test_load_tsig_keys_from_source_file_rejects_dotdot_escape(tmp_path) -> None
     root.mkdir()
     outside = tmp_path / "outside.yaml"
     outside.write_text(
-        "keys:\n  - name: out.example.\n    algorithm: hmac-sha256\n"
-        "    secret: Zm9v\n",
+        "keys:\n  - name: out.example.\n    algorithm: hmac-sha256\n" "    secret: Zm9v\n",
         encoding="utf-8",
     )
 
     safe_paths.set_data_root(str(root))
     try:
         with pytest.raises(uh.TsigKeySourcePathError, match="data_root"):
-            uh.load_tsig_keys_from_source_file(
-                {"type": "file", "path": "../outside.yaml"}
-            )
+            uh.load_tsig_keys_from_source_file({"type": "file", "path": "../outside.yaml"})
     finally:
         safe_paths.set_data_root(None)
 
@@ -320,15 +308,12 @@ def test_load_tsig_keys_from_source_file_without_data_root_is_unchanged(
 
     source_file = tmp_path / "tsig-source.yaml"
     source_file.write_text(
-        "keys:\n  - name: abs.example.\n    algorithm: hmac-sha256\n"
-        "    secret: Zm9v\n",
+        "keys:\n  - name: abs.example.\n    algorithm: hmac-sha256\n" "    secret: Zm9v\n",
         encoding="utf-8",
     )
 
     safe_paths.set_data_root(None)
-    keys = uh.load_tsig_keys_from_source_file(
-        {"type": "file", "path": str(source_file)}
-    )
+    keys = uh.load_tsig_keys_from_source_file({"type": "file", "path": str(source_file)})
     assert [k["name"] for k in keys] == ["abs.example."]
 
 
@@ -340,10 +325,7 @@ def test_load_tsig_keys_from_file_supports_list_and_mapping(tmp_path) -> None:
     )
     map_file = tmp_path / "keys-map.yaml"
     map_file.write_text(
-        "keys:\n"
-        "  - name: map.example.\n"
-        "    algorithm: hmac-sha256\n"
-        "    secret: Zm9v\n",
+        "keys:\n" "  - name: map.example.\n" "    algorithm: hmac-sha256\n" "    secret: Zm9v\n",
         encoding="utf-8",
     )
 
@@ -353,9 +335,7 @@ def test_load_tsig_keys_from_file_supports_list_and_mapping(tmp_path) -> None:
     assert list_keys == [
         {"name": "list.example.", "algorithm": "hmac-sha256", "secret": "dGVzdA=="}
     ]
-    assert map_keys == [
-        {"name": "map.example.", "algorithm": "hmac-sha256", "secret": "Zm9v"}
-    ]
+    assert map_keys == [{"name": "map.example.", "algorithm": "hmac-sha256", "secret": "Zm9v"}]
 
 
 def test_load_tsig_keys_from_file_raises_on_missing_file(tmp_path) -> None:
@@ -406,9 +386,7 @@ def test_load_tsig_keys_from_file_raises_on_invalid_structure(tmp_path) -> None:
         uh.load_tsig_keys_from_file(str(scalar))
 
 
-def test_load_tsig_keys_from_file_empty_warns_and_returns_empty(
-    tmp_path, caplog
-) -> None:
+def test_load_tsig_keys_from_file_empty_warns_and_returns_empty(tmp_path, caplog) -> None:
     """Brief: An empty key file warns and loads zero keys (not a hard error).
 
     Inputs:
@@ -446,9 +424,7 @@ def test_resolve_tsig_key_configs_reraises_key_file_error(tmp_path) -> None:
 
     safe_paths.set_data_root(None)
     with pytest.raises(uh.TsigKeyFileError):
-        uh.resolve_tsig_key_configs(
-            {"tsig": {"key_sources": [{"type": "file", "path": str(bad)}]}}
-        )
+        uh.resolve_tsig_key_configs({"tsig": {"key_sources": [{"type": "file", "path": str(bad)}]}})
 
 
 def test_resolve_tsig_key_configs_combines_inline_and_custom_source(
@@ -483,9 +459,7 @@ def test_resolve_tsig_key_configs_combines_inline_and_custom_source(
     assert key_names == ["inline.example.", "api.example."]
 
 
-def test_reload_update_lists_loads_when_mtime_changes_and_caches(
-    tmp_path, monkeypatch
-) -> None:
+def test_reload_update_lists_loads_when_mtime_changes_and_caches(tmp_path, monkeypatch) -> None:
     names_path = tmp_path / "allow_names.txt"
     cidrs_path = tmp_path / "allow_clients.txt"
     names_path.write_text("a.example.com\n", encoding="utf-8")
@@ -508,12 +482,8 @@ def test_reload_update_lists_loads_when_mtime_changes_and_caches(
 
     uh.reload_update_lists(plugin)
 
-    assert plugin._dns_update_lists_cache["example.com_allow_names"] == [
-        "a.example.com"
-    ]
-    assert plugin._dns_update_lists_cache["example.com_allow_clients"] == [
-        "192.0.2.0/24"
-    ]
+    assert plugin._dns_update_lists_cache["example.com_allow_names"] == ["a.example.com"]
+    assert plugin._dns_update_lists_cache["example.com_allow_clients"] == ["192.0.2.0/24"]
     assert str(names_path) in plugin._dns_update_timestamps
 
     # Second call without changes should not reload; enforce by making loaders fail.

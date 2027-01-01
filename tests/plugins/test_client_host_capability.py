@@ -89,9 +89,7 @@ def test_etc_hosts_client_host(tmp_path) -> None:
 
     mod = importlib.import_module("foghorn.plugins.resolve.etc_hosts")
     hosts_file = tmp_path / "hosts"
-    hosts_file.write_text(
-        "192.168.88.30 lemur.zaa\n192.168.88.31 nfs.zaa\n", encoding="utf-8"
-    )
+    hosts_file.write_text("192.168.88.30 lemur.zaa\n192.168.88.31 nfs.zaa\n", encoding="utf-8")
 
     plugin = mod.EtcHosts(file_paths=[str(hosts_file)], watchdog_enabled=False)
     plugin.setup()

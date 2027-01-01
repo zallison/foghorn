@@ -243,9 +243,7 @@ def test_condition_logging_via_owner_throttle_and_recovery(monkeypatch, caplog) 
         if r.levelno >= logging.WARNING and "endpoint a down" in r.getMessage()
     ]
     assert len(warnings) == 1
-    assert any(
-        "suppressed repeated condition" in r.getMessage() for r in caplog.records
-    )
+    assert any("suppressed repeated condition" in r.getMessage() for r in caplog.records)
 
     caplog.clear()
     cond_mod.note_condition_failure(plugin, "ep:a", "endpoint %s down", "a")

@@ -295,9 +295,7 @@ def test_load_records_merge_mode_overwrite_policy_replaces_rrset_and_warns(
     assert values == ["2.2.2.2", "3.3.3.3"]
 
     msgs = [
-        r.getMessage()
-        for r in caplog.records
-        if "overwritten RRsets during load" in r.getMessage()
+        r.getMessage() for r in caplog.records if "overwritten RRsets during load" in r.getMessage()
     ]
     assert len(msgs) == 1
     assert str(overlay) in msgs[0]
@@ -596,9 +594,7 @@ def test_wildcard_rejects_invalid_chars_in_name(tmp_path: pathlib.Path) -> None:
       - Some malformed names cannot be encoded into DNS wire format by dnslib,
         so we exercise the helper matcher directly instead of pre_resolve().
     """
-    helpers_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.helpers"
-    )
+    helpers_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.helpers")
 
     # '$' is not expected in DNS labels for this matcher.
     assert helpers_mod.match_wildcard_domain("foo$.domain.org", "*.domain.org") is False
@@ -612,9 +608,7 @@ def test_wildcard_rejects_invalid_chars_in_name(tmp_path: pathlib.Path) -> None:
 
     # Also ensure find_best_rrsets_for_name cannot resolve invalid names.
     name_index = {"*.domain.org": {int(QTYPE.A): (300, ["192.0.2.12"])}}
-    matched, rrsets = helpers_mod.find_best_rrsets_for_name(
-        "foo$.domain.org", name_index
-    )
+    matched, rrsets = helpers_mod.find_best_rrsets_for_name("foo$.domain.org", name_index)
     assert matched is None
     assert rrsets == {}
 
@@ -623,9 +617,7 @@ def test_wildcard_rejects_invalid_chars_in_name(tmp_path: pathlib.Path) -> None:
     assert matched_empty is None
     assert rrsets_empty == {}
 
-    matched_blank, rrsets_blank = helpers_mod.find_best_rrsets_for_name(
-        "   ", name_index
-    )
+    matched_blank, rrsets_blank = helpers_mod.find_best_rrsets_for_name("   ", name_index)
     assert matched_blank is None
     assert rrsets_blank == {}
 
@@ -932,9 +924,7 @@ def test_load_records_invalid_ttl_non_integer(tmp_path: pathlib.Path) -> None:
         plugin.setup()
 
 
-def test_load_records_qtype_fallback_to_get_int(
-    monkeypatch, tmp_path: pathlib.Path
-) -> None:
+def test_load_records_qtype_fallback_to_get_int(monkeypatch, tmp_path: pathlib.Path) -> None:
     """Brief: _load_records uses QTYPE.get when getattr raises AttributeError.
 
     Inputs:
@@ -1130,11 +1120,7 @@ def test_pre_resolve_returns_none_when_rr_parsing_fails(
         type(
             "_RR",
             (),
-            {
-                "fromZone": staticmethod(
-                    lambda zone: (_ for _ in ()).throw(RuntimeError("bad"))
-                )
-            },
+            {"fromZone": staticmethod(lambda zone: (_ for _ in ()).throw(RuntimeError("bad")))},
         ),
     )
 
@@ -1259,9 +1245,7 @@ def test_reload_records_from_watchdog_sends_notify_for_changed_zones(
         notified["zones"] = list(zones)
 
     notify_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.notify")
-    monkeypatch.setattr(
-        notify_mod, "send_notify_for_zones", fake_send_for_zones, raising=True
-    )
+    monkeypatch.setattr(notify_mod, "send_notify_for_zones", fake_send_for_zones, raising=True)
 
     # Force immediate reload path by disabling the minimum interval.
     plugin._watchdog_min_interval = 0.0  # type: ignore[assignment]
@@ -1273,9 +1257,7 @@ def test_reload_records_from_watchdog_sends_notify_for_changed_zones(
     assert zones is not None and "example.com" in zones
 
 
-def test_send_notify_for_zones_uses_static_targets(
-    monkeypatch, tmp_path: pathlib.Path
-) -> None:
+def test_send_notify_for_zones_uses_static_targets(monkeypatch, tmp_path: pathlib.Path) -> None:
     """Brief: send_notify_for_zones sends NOTIFY to configured static targets.
 
     Inputs:
@@ -1306,18 +1288,14 @@ def test_send_notify_for_zones_uses_static_targets(
 
     calls: list[tuple[str, dict]] = []
 
-    def fake_send_notify(
-        zone_apex: str, target: dict, plugin: object | None = None
-    ) -> None:
+    def fake_send_notify(zone_apex: str, target: dict, plugin: object | None = None) -> None:
         """Record NOTIFY sends instead of performing network I/O."""
 
         _ = plugin
         calls.append((zone_apex, dict(target)))
 
     notify_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.notify")
-    monkeypatch.setattr(
-        notify_mod, "send_notify_to_target", fake_send_notify, raising=True
-    )
+    monkeypatch.setattr(notify_mod, "send_notify_to_target", fake_send_notify, raising=True)
 
     notify_mod.send_notify_for_zones(plugin, ["notify.example"])
 
@@ -1351,9 +1329,7 @@ def test_watchdog_handler_should_reload_and_on_any_event(
             self.reloaded += 1
 
     plugin = DummyPlugin()
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     handler = watchdog_mod.WatchdogHandler(plugin, watched)
 
     # No paths -> False
@@ -1408,9 +1384,7 @@ def test_start_watchdog_observer_none(monkeypatch, tmp_path: pathlib.Path) -> No
       - Asserts that _observer is left as None when watchdog Observer is unavailable.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.zone_records")
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     ZoneRecords = mod.ZoneRecords
 
     records_file = tmp_path / "records.txt"
@@ -1440,9 +1414,7 @@ def test_start_watchdog_with_no_directories(monkeypatch) -> None:
       - Asserts that _observer is set to None when file_paths is empty.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.zone_records")
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     ZoneRecords = mod.ZoneRecords
 
     # Construct a bare instance without going through __init__ to allow empty file_paths.
@@ -1452,9 +1424,7 @@ def test_start_watchdog_with_no_directories(monkeypatch) -> None:
 
     class DummyObserver:
         def __init__(self) -> None:
-            raise AssertionError(
-                "Observer should not be instantiated when no directories exist"
-            )
+            raise AssertionError("Observer should not be instantiated when no directories exist")
 
     monkeypatch.setattr(watchdog_mod, "Observer", DummyObserver)
 
@@ -1474,9 +1444,7 @@ def test_start_polling_configuration(monkeypatch, tmp_path: pathlib.Path) -> Non
       - Asserts that polling thread is only started when both interval and stop_event are set.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.zone_records")
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     ZoneRecords = mod.ZoneRecords
 
     records_file = tmp_path / "records.txt"
@@ -1517,9 +1485,7 @@ def test_start_polling_configuration(monkeypatch, tmp_path: pathlib.Path) -> Non
     plugin3.close()
 
 
-def test_poll_loop_early_return_and_iteration(
-    monkeypatch, tmp_path: pathlib.Path
-) -> None:
+def test_poll_loop_early_return_and_iteration(monkeypatch, tmp_path: pathlib.Path) -> None:
     """Brief: _poll_loop returns early when misconfigured and loops once when configured.
 
     Inputs:
@@ -1530,9 +1496,7 @@ def test_poll_loop_early_return_and_iteration(
       - Asserts both the early-return and single-iteration behaviours.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.zone_records")
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     ZoneRecords = mod.ZoneRecords
 
     records_file = tmp_path / "records.txt"
@@ -1559,16 +1523,12 @@ def test_poll_loop_early_return_and_iteration(
         stop.set()
         return False
 
-    monkeypatch.setattr(
-        watchdog_mod, "have_files_changed", fake_have_files_changed, raising=True
-    )
+    monkeypatch.setattr(watchdog_mod, "have_files_changed", fake_have_files_changed, raising=True)
     watchdog_mod._poll_loop(plugin)
     assert stop.is_set() is True
 
 
-def test_have_files_changed_tracks_snapshot(
-    monkeypatch, tmp_path: pathlib.Path
-) -> None:
+def test_have_files_changed_tracks_snapshot(monkeypatch, tmp_path: pathlib.Path) -> None:
     """Brief: have_files_changed builds snapshots and detects changes.
 
     Inputs:
@@ -1579,9 +1539,7 @@ def test_have_files_changed_tracks_snapshot(
       - Asserts that the first call returns True and subsequent identical stats return False.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.zone_records")
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     ZoneRecords = mod.ZoneRecords
 
     records_file = tmp_path / "records.txt"
@@ -1617,9 +1575,7 @@ def test_have_files_changed_tracks_snapshot(
     assert watchdog_mod.have_files_changed(plugin) is False
 
 
-def test_schedule_debounced_reload_variants(
-    monkeypatch, tmp_path: pathlib.Path
-) -> None:
+def test_schedule_debounced_reload_variants(monkeypatch, tmp_path: pathlib.Path) -> None:
     """Brief: schedule_debounced_reload covers immediate, lock-less, and timer cases.
 
     Inputs:
@@ -1630,9 +1586,7 @@ def test_schedule_debounced_reload_variants(
       - Asserts that reload is called immediately for zero delay and scheduled via Timer otherwise.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.zone_records")
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     ZoneRecords = mod.ZoneRecords
 
     records_file = tmp_path / "records.txt"
@@ -1720,9 +1674,7 @@ def test_reload_records_from_watchdog_deferred_and_immediate(
       - Asserts that short intervals schedule a deferred reload and long ones call _load_records.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.zone_records")
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     ZoneRecords = mod.ZoneRecords
 
     records_file = tmp_path / "records.txt"
@@ -1742,9 +1694,7 @@ def test_reload_records_from_watchdog_deferred_and_immediate(
         _ = plugin_obj
         scheduled["delay"] = delay
 
-    monkeypatch.setattr(
-        watchdog_mod, "schedule_debounced_reload", fake_schedule, raising=True
-    )
+    monkeypatch.setattr(watchdog_mod, "schedule_debounced_reload", fake_schedule, raising=True)
     plugin._reload_records_from_watchdog()
     assert scheduled["delay"] is not None
 
@@ -1828,9 +1778,7 @@ def test_close_stops_observer_polling_and_timers() -> None:
     assert plugin._reload_debounce_timer is None  # type: ignore[attr-defined]
 
 
-def test_setup_watchdog_enabled_flag_controls_start(
-    monkeypatch, tmp_path: pathlib.Path
-) -> None:
+def test_setup_watchdog_enabled_flag_controls_start(monkeypatch, tmp_path: pathlib.Path) -> None:
     """Brief: setup() honours the watchdog_enabled configuration flag.
 
     Inputs:
@@ -1841,9 +1789,7 @@ def test_setup_watchdog_enabled_flag_controls_start(
       - Asserts that start_watchdog is only called when watchdog_enabled is truthy.
     """
     mod = importlib.import_module("foghorn.plugins.resolve.zone_records")
-    watchdog_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.watchdog"
-    )
+    watchdog_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.watchdog")
     ZoneRecords = mod.ZoneRecords
 
     records_file = tmp_path / "records.txt"
@@ -1860,9 +1806,7 @@ def test_setup_watchdog_enabled_flag_controls_start(
     monkeypatch.setattr(watchdog_mod, "start_watchdog", fake_start, raising=True)
 
     # Explicitly disabled -> no call.
-    plugin_disabled = ZoneRecords(
-        file_paths=[str(records_file)], watchdog_enabled=False
-    )
+    plugin_disabled = ZoneRecords(file_paths=[str(records_file)], watchdog_enabled=False)
     plugin_disabled.setup()
 
     # Truthy non-bool value -> treated as True and calls start_watchdog.
@@ -2064,18 +2008,14 @@ def test_authoritative_cname_and_any_semantics(tmp_path: pathlib.Path) -> None:
 
     # A query to CNAME owner should yield a CNAME answer.
     req_cname_a = _make_query("www.example.com", int(QTYPE.A))
-    decision_cname_a = plugin.pre_resolve(
-        "www.example.com", int(QTYPE.A), req_cname_a, ctx
-    )
+    decision_cname_a = plugin.pre_resolve("www.example.com", int(QTYPE.A), req_cname_a, ctx)
     assert decision_cname_a is not None
     resp_cname_a = DNSRecord.parse(decision_cname_a.response)
     assert any(rr.rtype == QTYPE.CNAME for rr in resp_cname_a.rr)
 
     # ANY query to the same owner should also yield CNAME only.
     req_cname_any = _make_query("www.example.com", int(QTYPE.ANY))
-    decision_cname_any = plugin.pre_resolve(
-        "www.example.com", int(QTYPE.ANY), req_cname_any, ctx
-    )
+    decision_cname_any = plugin.pre_resolve("www.example.com", int(QTYPE.ANY), req_cname_any, ctx)
     assert decision_cname_any is not None
     resp_cname_any = DNSRecord.parse(decision_cname_any.response)
     assert resp_cname_any.header.rcode == RCODE.NOERROR
@@ -2084,9 +2024,7 @@ def test_authoritative_cname_and_any_semantics(tmp_path: pathlib.Path) -> None:
 
     # ANY query to a multi-RRset owner should return all RR types.
     req_multi_any = _make_query("multi.example.com", int(QTYPE.ANY))
-    decision_multi_any = plugin.pre_resolve(
-        "multi.example.com", int(QTYPE.ANY), req_multi_any, ctx
-    )
+    decision_multi_any = plugin.pre_resolve("multi.example.com", int(QTYPE.ANY), req_multi_any, ctx)
     assert decision_multi_any is not None
     resp_multi_any = DNSRecord.parse(decision_multi_any.response)
     types = {rr.rtype for rr in resp_multi_any.rr}
@@ -2129,9 +2067,7 @@ def test_bind_paths_loads_rfc1035_zone_and_answers(tmp_path: pathlib.Path) -> No
 
     response = DNSRecord.parse(decision.response)
     assert response.header.rcode == RCODE.NOERROR
-    assert any(
-        rr.rtype == QTYPE.A and str(rr.rdata) == "192.0.2.20" for rr in response.rr
-    )
+    assert any(rr.rtype == QTYPE.A and str(rr.rdata) == "192.0.2.20" for rr in response.rr)
 
     # A missing name under the same zone should yield NXDOMAIN with SOA in authority.
     req_nx = _make_query("missing.example.com", int(QTYPE.A))
@@ -2181,9 +2117,7 @@ def test_bind_paths_entry_override_origin_and_ttl_warns_and_uses_config(
     assert ttl == 600
     assert values == ["192.0.2.20"]
 
-    msgs = [
-        r.getMessage() for r in caplog.records if "BIND zone file" in r.getMessage()
-    ]
+    msgs = [r.getMessage() for r in caplog.records if "BIND zone file" in r.getMessage()]
     assert any("contains $ORIGIN" in m and str(zone_file) in m for m in msgs)
     assert any("contains $TTL" in m and str(zone_file) in m for m in msgs)
 
@@ -2336,23 +2270,17 @@ def test_custom_sshfp_and_openpgpkey_records(
     assert ssh_decision is not None
     assert ssh_decision.action == "override"
     ssh_resp = DNSRecord.parse(ssh_decision.response)
-    ssh_rdatas = [
-        str(rr.rdata) for rr in ssh_resp.rr if int(rr.rtype) == int(QTYPE.SSHFP)
-    ]
+    ssh_rdatas = [str(rr.rdata) for rr in ssh_resp.rr if int(rr.rtype) == int(QTYPE.SSHFP)]
     assert ssh_rdatas == ["1 1 1234567890ABCDEF1234567890ABCDEF12345678"]
 
     # Verify that an OPENPGPKEY query returns a RR with type OPENPGPKEY and
     # that its textual RDATA round-trips the generic form we provided.
     open_req = _make_query("openpgp.example", int(QTYPE.OPENPGPKEY))
-    open_decision = plugin.pre_resolve(
-        "openpgp.example", int(QTYPE.OPENPGPKEY), open_req, ctx
-    )
+    open_decision = plugin.pre_resolve("openpgp.example", int(QTYPE.OPENPGPKEY), open_req, ctx)
     assert open_decision is not None
     assert open_decision.action == "override"
     open_resp = DNSRecord.parse(open_decision.response)
-    open_rdatas = [
-        str(rr.rdata) for rr in open_resp.rr if int(rr.rtype) == int(QTYPE.OPENPGPKEY)
-    ]
+    open_rdatas = [str(rr.rdata) for rr in open_resp.rr if int(rr.rtype) == int(QTYPE.OPENPGPKEY)]
     assert open_rdatas == ["\\# 3 0A0B0C"]
 
 
@@ -2404,9 +2332,7 @@ def test_normalize_axfr_config_valid_and_invalid_entries() -> None:
     Outputs:
       - Asserts that valid entries are normalized and invalid ones dropped.
     """
-    helpers_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.helpers"
-    )
+    helpers_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.helpers")
 
     raw = [
         {
@@ -2452,9 +2378,7 @@ def test_normalize_axfr_config_supports_dot_and_tls_fields() -> None:
     Outputs:
       - Asserts that DoT masters keep transport/server_name/verify/ca_file.
     """
-    helpers_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.helpers"
-    )
+    helpers_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.helpers")
 
     raw = [
         {
@@ -2557,9 +2481,7 @@ def test_axfr_notify_policy_invalid_values_normalized(tmp_path: pathlib.Path) ->
     assert plugin_negative._axfr_notify_rate_limit_per_target_per_minute == 1
 
 
-def test_load_records_axfr_overlays_and_only_runs_once(
-    monkeypatch, tmp_path: pathlib.Path
-) -> None:
+def test_load_records_axfr_overlays_and_only_runs_once(monkeypatch, tmp_path: pathlib.Path) -> None:
     """Brief: Initial _load_records overlays AXFR data once and does not re-transfer.
 
     Inputs:
@@ -2626,9 +2548,7 @@ def test_load_records_axfr_overlays_and_only_runs_once(
     assert calls["n"] == 1
 
 
-def test_load_records_axfr_errors_do_not_abort(
-    monkeypatch, tmp_path: pathlib.Path
-) -> None:
+def test_load_records_axfr_errors_do_not_abort(monkeypatch, tmp_path: pathlib.Path) -> None:
     """Brief: AXFR errors are logged but do not prevent file-backed records from loading.
 
     Inputs:
@@ -2677,9 +2597,7 @@ def test_axfr_backoff_blocks_retry_until_elapsed() -> None:
     Outputs:
       - Asserts that backoff blocks attempts until the delay elapses.
     """
-    axfr_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.axfr_dnssec"
-    )
+    axfr_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.axfr_dnssec")
 
     zone_cfg = {
         "minimum_reload_time": 0,
@@ -2691,16 +2609,10 @@ def test_axfr_backoff_blocks_retry_until_elapsed() -> None:
         "example.com": {"failure_count": 1, "last_failure": now},
     }
 
-    assert (
-        axfr_mod.should_attempt_axfr_zone("example.com", zone_cfg, zone_metadata)
-        is False
-    )
+    assert axfr_mod.should_attempt_axfr_zone("example.com", zone_cfg, zone_metadata) is False
 
     zone_metadata["example.com"]["last_failure"] = now - 11
-    assert (
-        axfr_mod.should_attempt_axfr_zone("example.com", zone_cfg, zone_metadata)
-        is True
-    )
+    assert axfr_mod.should_attempt_axfr_zone("example.com", zone_cfg, zone_metadata) is True
 
 
 def test_axfr_allow_private_upstreams_skips_non_public(monkeypatch) -> None:
@@ -2712,9 +2624,7 @@ def test_axfr_allow_private_upstreams_skips_non_public(monkeypatch) -> None:
     Outputs:
       - Asserts that private upstreams are skipped when allow_private_upstreams=False.
     """
-    axfr_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.axfr_dnssec"
-    )
+    axfr_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.axfr_dnssec")
 
     def fake_getaddrinfo(host, *_args, **_kwargs):
         return [(socket.AF_INET, None, None, "", ("127.0.0.1", 0))]
@@ -2748,9 +2658,7 @@ def test_axfr_transfer_caps_are_forwarded(monkeypatch) -> None:
     Outputs:
       - Asserts axfr_fn receives max_rrs and max_total_bytes.
     """
-    axfr_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.axfr_dnssec"
-    )
+    axfr_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.axfr_dnssec")
 
     def fake_getaddrinfo(host, *_args, **_kwargs):
         return [(socket.AF_INET, None, None, "", ("192.0.2.10", 0))]
@@ -3498,12 +3406,8 @@ def test_bind_zone_apex_detection_with_dnssec(tmp_path: pathlib.Path) -> None:
 
     # Names under the apex should resolve back to that apex for authoritative
     # handling.
-    helpers_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.helpers"
-    )
-    assert (
-        helpers_mod.find_zone_for_name("host.example.test", zone_soa) == "example.test"
-    )
+    helpers_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.helpers")
+    assert helpers_mod.find_zone_for_name("host.example.test", zone_soa) == "example.test"
 
 
 def test_bind_zone_dnssec_autosign_a_includes_rrsig(tmp_path: pathlib.Path) -> None:
@@ -3574,9 +3478,7 @@ def test_normalize_axfr_config_allow_no_dnssec_field() -> None:
     Outputs:
       - Asserts that allow_no_dnssec defaults to True and can be set to False.
     """
-    helpers_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.helpers"
-    )
+    helpers_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.helpers")
 
     raw = [
         {
@@ -3612,9 +3514,7 @@ def test_normalize_axfr_config_allow_no_dnssec_field() -> None:
     assert zones[2]["allow_no_dnssec"] is True
 
 
-def test_zonefile_dnssec_classification_logs_state(
-    tmp_path: pathlib.Path, caplog
-) -> None:
+def test_zonefile_dnssec_classification_logs_state(tmp_path: pathlib.Path, caplog) -> None:
     """Brief: DNSSEC classification for zonefile/inline zones logs dnssec_state.
 
     Inputs:
@@ -3776,9 +3676,7 @@ def test_zone_records_rejects_file_over_max_size(tmp_path: pathlib.Path) -> None
         plugin.setup()
 
 
-def test_zone_records_rejects_parent_traversal_path(
-    tmp_path: pathlib.Path, caplog
-) -> None:
+def test_zone_records_rejects_parent_traversal_path(tmp_path: pathlib.Path, caplog) -> None:
     """Brief: loader rejects configured paths that contain explicit '..' segments.
 
     Inputs:
@@ -3944,9 +3842,7 @@ def test_overlay_axfr_rejects_when_allow_no_dnssec_false(caplog) -> None:
 
     from dnslib import QTYPE, RR, SOA, A, DNSLabel
 
-    axfr_mod = importlib.import_module(
-        "foghorn.plugins.resolve.zone_records.axfr_dnssec"
-    )
+    axfr_mod = importlib.import_module("foghorn.plugins.resolve.zone_records.axfr_dnssec")
 
     # Unsigned zone: SOA + A only.
     transferred = [

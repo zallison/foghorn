@@ -17,9 +17,7 @@ def test_check_tsig_require_keys_raises_without_keys() -> None:
     """Brief: require mode with zero keys raises the fail-closed error."""
 
     with pytest.raises(main_mod.TsigRequireNoKeysError) as excinfo:
-        main_mod._check_tsig_require_keys(
-            tsig_enabled=True, tsig_mode="require", tsig_keys=[]
-        )
+        main_mod._check_tsig_require_keys(tsig_enabled=True, tsig_mode="require", tsig_keys=[])
     message = str(excinfo.value)
     assert "mode=require" in message
     assert "server.features.tsig" in message
@@ -39,42 +37,32 @@ def test_check_tsig_require_keys_none_keys_treated_as_empty() -> None:
     """Brief: tsig_keys=None behaves like an empty list under require mode."""
 
     with pytest.raises(main_mod.TsigRequireNoKeysError):
-        main_mod._check_tsig_require_keys(
-            tsig_enabled=True, tsig_mode="require", tsig_keys=None
-        )
+        main_mod._check_tsig_require_keys(tsig_enabled=True, tsig_mode="require", tsig_keys=None)
 
 
 def test_check_tsig_require_keys_mode_is_case_and_space_tolerant() -> None:
     """Brief: mode matching lowercases and strips surrounding whitespace."""
 
     with pytest.raises(main_mod.TsigRequireNoKeysError):
-        main_mod._check_tsig_require_keys(
-            tsig_enabled=True, tsig_mode="  REQUIRE  ", tsig_keys=[]
-        )
+        main_mod._check_tsig_require_keys(tsig_enabled=True, tsig_mode="  REQUIRE  ", tsig_keys=[])
 
 
 def test_check_tsig_require_keys_optional_unaffected() -> None:
     """Brief: optional mode with zero keys keeps warning-only behavior."""
 
-    main_mod._check_tsig_require_keys(
-        tsig_enabled=True, tsig_mode="optional", tsig_keys=[]
-    )
+    main_mod._check_tsig_require_keys(tsig_enabled=True, tsig_mode="optional", tsig_keys=[])
 
 
 def test_check_tsig_require_keys_passthrough_unaffected() -> None:
     """Brief: passthrough mode with zero keys is not fatal."""
 
-    main_mod._check_tsig_require_keys(
-        tsig_enabled=True, tsig_mode="passthrough", tsig_keys=[]
-    )
+    main_mod._check_tsig_require_keys(tsig_enabled=True, tsig_mode="passthrough", tsig_keys=[])
 
 
 def test_check_tsig_require_keys_disabled_unaffected() -> None:
     """Brief: TSIG disabled makes require-mode key state irrelevant."""
 
-    main_mod._check_tsig_require_keys(
-        tsig_enabled=False, tsig_mode="require", tsig_keys=[]
-    )
+    main_mod._check_tsig_require_keys(tsig_enabled=False, tsig_mode="require", tsig_keys=[])
 
 
 def test_startup_warning_still_emitted_for_optional_without_keys(caplog) -> None:
@@ -155,9 +143,7 @@ def _patch_common(monkeypatch) -> None:
         def stop(self):
             pass
 
-    monkeypatch.setattr(
-        udp_mod, "start_udp_asyncio_threaded", lambda *a, **k: DummyHandle()
-    )
+    monkeypatch.setattr(udp_mod, "start_udp_asyncio_threaded", lambda *a, **k: DummyHandle())
 
 
 def test_main_require_tsig_without_keys_aborts(monkeypatch, caplog) -> None:
@@ -198,9 +184,7 @@ def test_main_require_tsig_with_keys_proceeds(monkeypatch) -> None:
     assert rc == 0
 
 
-def test_main_optional_tsig_without_keys_warns_and_proceeds(
-    monkeypatch, caplog
-) -> None:
+def test_main_optional_tsig_without_keys_warns_and_proceeds(monkeypatch, caplog) -> None:
     """Brief: optional mode without keys warns but startup proceeds."""
 
     _patch_common(monkeypatch)

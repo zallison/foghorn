@@ -67,7 +67,6 @@ def test_main_dot_missing_cert_logs_error(monkeypatch, caplog):
             assert rc == 1
             # ensure_admin_tls_files formats missing cert/key uniformly for DoT.
             assert any(
-                "TLS certificate/key not found" in r.message
-                and "server.listen.dot" in r.message
+                "TLS certificate/key not found" in r.message and "server.listen.dot" in r.message
                 for r in caplog.records
             )

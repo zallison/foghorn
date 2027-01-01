@@ -97,9 +97,7 @@ def test_log_plugin_telemetry_debug_breakdown(caplog):
         PluginExecution("Beta", 5.678, False, "TimeoutError: slow"),
     ]
     with caplog.at_level(logging.DEBUG, logger=TEST_LOGGER_NAME):
-        log_plugin_telemetry(
-            _logger(), "pre", "example.com.", records, slow_threshold_ms=100.0
-        )
+        log_plugin_telemetry(_logger(), "pre", "example.com.", records, slow_threshold_ms=100.0)
 
     lines = [r.getMessage() for r in caplog.records]
     telemetry = [line for line in lines if "resolve plugin telemetry" in line]
@@ -128,9 +126,7 @@ def test_log_plugin_telemetry_slow_warning(caplog):
         PluginExecution("SlowPlugin", 120.0, True),
     ]
     with caplog.at_level(logging.DEBUG, logger=TEST_LOGGER_NAME):
-        log_plugin_telemetry(
-            _logger(), "post", "example.com.", records, slow_threshold_ms=50.0
-        )
+        log_plugin_telemetry(_logger(), "post", "example.com.", records, slow_threshold_ms=50.0)
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
@@ -174,9 +170,7 @@ def test_get_slow_plugin_threshold_env(monkeypatch):
     assert get_slow_plugin_threshold_ms(explicit=5.0) == 5.0
 
 
-def test_resolve_query_bytes_logs_per_plugin_telemetry(
-    monkeypatch, set_runtime_snapshot, caplog
-):
+def test_resolve_query_bytes_logs_per_plugin_telemetry(monkeypatch, set_runtime_snapshot, caplog):
     """Brief: A full query logs per-plugin ms breakdowns for pre and post chains.
 
     Inputs:

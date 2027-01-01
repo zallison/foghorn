@@ -140,9 +140,7 @@ def test_stats_collector_full_flow_and_reset():
 
 
 def test_format_snapshot_json_compact_and_fields():
-    c = StatsCollector(
-        track_uniques=False, include_qtype_breakdown=False, track_latency=False
-    )
+    c = StatsCollector(track_uniques=False, include_qtype_breakdown=False, track_latency=False)
     c.record_query("1.1.1.1", "ex.com", "A")
     c.record_response_rcode("NOERROR")
     s = c.snapshot()

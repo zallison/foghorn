@@ -95,9 +95,7 @@ def test_dot_conn_send_rejects_short_response_frames(monkeypatch, frame_len):
         "_recv_exact",
         lambda *_args, **_kwargs: frame_len.to_bytes(2, "big"),
     )
-    with pytest.raises(
-        dot.DoTError, match=f"invalid response frame length {frame_len}"
-    ):
+    with pytest.raises(dot.DoTError, match=f"invalid response frame length {frame_len}"):
         conn.send(b"\x12\x34query", 400)
 
 
@@ -115,18 +113,14 @@ def test_dot_query_rejects_short_response_frames(monkeypatch, frame_len):
     raw_sock = _FakeRawSocket()
     tls_sock = _FakeTLSSocket()
     ctx = _FakeContext(tls_sock)
-    monkeypatch.setattr(
-        dot.socket, "create_connection", lambda *_args, **_kwargs: raw_sock
-    )
+    monkeypatch.setattr(dot.socket, "create_connection", lambda *_args, **_kwargs: raw_sock)
     monkeypatch.setattr(dot, "_build_ssl_context", lambda *_args, **_kwargs: ctx)
     monkeypatch.setattr(
         dot,
         "_recv_exact",
         lambda *_args, **_kwargs: frame_len.to_bytes(2, "big"),
     )
-    with pytest.raises(
-        dot.DoTError, match=f"invalid response frame length {frame_len}"
-    ):
+    with pytest.raises(dot.DoTError, match=f"invalid response frame length {frame_len}"):
         dot.dot_query(
             "127.0.0.1",
             853,
@@ -149,14 +143,10 @@ def test_dot_query_accepts_minimum_valid_frame(monkeypatch):
     raw_sock = _FakeRawSocket()
     tls_sock = _FakeTLSSocket()
     ctx = _FakeContext(tls_sock)
-    monkeypatch.setattr(
-        dot.socket, "create_connection", lambda *_args, **_kwargs: raw_sock
-    )
+    monkeypatch.setattr(dot.socket, "create_connection", lambda *_args, **_kwargs: raw_sock)
     monkeypatch.setattr(dot, "_build_ssl_context", lambda *_args, **_kwargs: ctx)
     recv_values = [b"\x00\x0c", b"K" * 12]
-    monkeypatch.setattr(
-        dot, "_recv_exact", lambda *_args, **_kwargs: recv_values.pop(0)
-    )
+    monkeypatch.setattr(dot, "_recv_exact", lambda *_args, **_kwargs: recv_values.pop(0))
     response = dot.dot_query(
         "127.0.0.1",
         853,

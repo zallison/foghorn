@@ -101,16 +101,12 @@ def test_cache_hit_rebinds_cookie_and_cache_payload_strips_cookie(
     )
 
     resp1 = DNSRecord.parse(
-        srv.resolve_query_bytes(
-            _make_cookie_query(qname, cookie_one).pack(), "127.0.0.1"
-        )
+        srv.resolve_query_bytes(_make_cookie_query(qname, cookie_one).pack(), "127.0.0.1")
     )
     assert _extract_cookie_from_response(resp1) == cookie_one
 
     resp2 = DNSRecord.parse(
-        srv.resolve_query_bytes(
-            _make_cookie_query(qname, cookie_two).pack(), "127.0.0.1"
-        )
+        srv.resolve_query_bytes(_make_cookie_query(qname, cookie_two).pack(), "127.0.0.1")
     )
     assert _extract_cookie_from_response(resp2) == cookie_two
 

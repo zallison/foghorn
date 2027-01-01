@@ -58,9 +58,7 @@ def test_resolve_ipv4_host_resolves_hostname(
     monkeypatch.setattr(
         udp_mod.socket,
         "getaddrinfo",
-        lambda *a, **k: [
-            (socket.AF_INET, socket.SOCK_DGRAM, 6, "", ("93.184.216.34", 0))
-        ],
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_DGRAM, 6, "", ("93.184.216.34", 0))],
     )
     assert udp_mod._resolve_ipv4_host("resolver.example") == "93.184.216.34"
 

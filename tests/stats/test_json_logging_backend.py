@@ -249,6 +249,8 @@ def test_json_logging_invalid_max_logging_queue_falls_back_to_default(
     )
 
     assert backend._max_logging_queue == 16384  # type: ignore[attr-defined]
+
+
 def test_json_logging_retention_default_prune_cadence_is_consistent(
     tmp_path: Path,
 ) -> None:
@@ -261,7 +263,7 @@ def test_json_logging_retention_default_prune_cadence_is_consistent(
         None; asserts default prune cadence parity with other querylog backends.
     """
 
-    log_file = tmp_path / 'queries.jsonl'
+    log_file = tmp_path / "queries.jsonl"
     backend = JsonLogging(
         file_path=str(log_file),
         async_logging=False,
@@ -638,8 +640,7 @@ def test_json_logging_retention_days_keeps_malformed_and_missing_ts_lines(
         separators=(",", ":"),
     )
     log_file.write_text(
-        "\n".join([header, old_line, malformed_line, no_ts_line, "", fresh_line])
-        + "\n",
+        "\n".join([header, old_line, malformed_line, no_ts_line, "", fresh_line]) + "\n",
         encoding="utf-8",
     )
 

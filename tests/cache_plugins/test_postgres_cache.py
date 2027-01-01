@@ -149,9 +149,7 @@ def test_postgres_cache_plugin_initialization_with_defaults() -> None:
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
     # Mock the PostgresTTLCache to avoid real DB connection
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend_class.return_value = mock_backend
 
@@ -181,9 +179,7 @@ def test_postgres_cache_plugin_initialization_with_config() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend_class.return_value = mock_backend
 
@@ -224,9 +220,7 @@ def test_postgres_cache_plugin_set_enforces_min_ttl() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend_class.return_value = mock_backend
 
@@ -255,9 +249,7 @@ def test_postgres_cache_plugin_get_with_meta_delegates() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend_class.return_value = mock_backend
         mock_backend.get_with_meta.return_value = (b"v", 12.5, 30)
@@ -280,9 +272,7 @@ def test_postgres_cache_plugin_get_returns_bytes() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend_class.return_value = mock_backend
 
@@ -318,9 +308,7 @@ def test_postgres_cache_plugin_purge_casts_to_int() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend_class.return_value = mock_backend
         mock_backend.purge.return_value = "7"
@@ -343,9 +331,7 @@ def test_postgres_cache_plugin_config_fallbacks_for_invalid_types() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend_class.return_value = mock_backend
 
@@ -384,9 +370,7 @@ def test_postgres_cache_plugin_close() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend_class.return_value = mock_backend
 
@@ -409,9 +393,7 @@ def test_postgres_cache_plugin_close_swallows_backend_errors() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend = MagicMock()
         mock_backend.close.side_effect = RuntimeError("close failed")
         mock_backend_class.return_value = mock_backend
@@ -434,9 +416,7 @@ def test_postgres_cache_plugin_backend_initialization_error() -> None:
 
     from foghorn.plugins.cache.postgres_cache import PostgresCache
 
-    with patch(
-        "foghorn.plugins.cache.postgres_cache.PostgresTTLCache"
-    ) as mock_backend_class:
+    with patch("foghorn.plugins.cache.postgres_cache.PostgresTTLCache") as mock_backend_class:
         mock_backend_class.side_effect = RuntimeError("No driver available")
 
         with pytest.raises(RuntimeError, match="Failed to initialize PostgreSQL"):

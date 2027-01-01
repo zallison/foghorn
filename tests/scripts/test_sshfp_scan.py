@@ -61,9 +61,7 @@ def test_multiple_targets_and_cidrs_are_expanded(
         return [f"{hostname} IN SSHFP 1 1 deadbeef"]
 
     # Monkeypatch the util function used by the CLI.
-    monkeypatch.setattr(
-        sshfp_scan.ssh_keyscan, "collect_sshfp_records", fake_collect_sshfp_records
-    )
+    monkeypatch.setattr(sshfp_scan.ssh_keyscan, "collect_sshfp_records", fake_collect_sshfp_records)
 
     # 192.0.2.0/30 yields usable hosts 192.0.2.1 and 192.0.2.2
     # Disable reverse PTR so this expansion-focused test never does real DNS.
@@ -110,9 +108,7 @@ def test_zone_format_output(
         assert hostname == "host1.example"
         return ["host1.example IN SSHFP 1 1 deadbeef"]
 
-    monkeypatch.setattr(
-        sshfp_scan.ssh_keyscan, "collect_sshfp_records", fake_collect_sshfp_records
-    )
+    monkeypatch.setattr(sshfp_scan.ssh_keyscan, "collect_sshfp_records", fake_collect_sshfp_records)
 
     argv = [
         "--zone-record-format",
@@ -155,9 +151,7 @@ def test_reverse_ptr_enabled_by_default_for_ip_targets(
             ["192.0.2.10"],
         )
 
-    monkeypatch.setattr(
-        sshfp_scan.ssh_keyscan, "collect_sshfp_records", fake_collect_sshfp_records
-    )
+    monkeypatch.setattr(sshfp_scan.ssh_keyscan, "collect_sshfp_records", fake_collect_sshfp_records)
     monkeypatch.setattr(sshfp_scan.socket, "gethostbyaddr", fake_gethostbyaddr)
 
     exit_code = sshfp_scan.main(["192.0.2.10"])
@@ -191,9 +185,7 @@ def test_no_reverse_ptr_disables_ptr_lookup(
     def fail_if_called(_host: str):  # noqa: ANN001
         raise AssertionError("reverse PTR should not be called with --no-reverse-ptr")
 
-    monkeypatch.setattr(
-        sshfp_scan.ssh_keyscan, "collect_sshfp_records", fake_collect_sshfp_records
-    )
+    monkeypatch.setattr(sshfp_scan.ssh_keyscan, "collect_sshfp_records", fake_collect_sshfp_records)
     monkeypatch.setattr(sshfp_scan.socket, "gethostbyaddr", fail_if_called)
 
     exit_code = sshfp_scan.main(["--no-reverse-ptr", "192.0.2.10"])

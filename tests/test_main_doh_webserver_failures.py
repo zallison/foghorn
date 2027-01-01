@@ -121,9 +121,7 @@ def test_doh_enabled_start_returns_none_is_fatal(monkeypatch, caplog):
         rc = main_mod.main(["--config", "doh_fail.yaml"])
 
     assert rc == 1
-    assert any(
-        "Fatal: listen.doh.enabled=true" in rec.message for rec in caplog.records
-    )
+    assert any("Fatal: listen.doh.enabled=true" in rec.message for rec in caplog.records)
 
 
 def test_webserver_enabled_start_returns_none_is_fatal(monkeypatch, caplog):

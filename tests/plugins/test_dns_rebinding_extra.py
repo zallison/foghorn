@@ -133,9 +133,7 @@ def test_setup_private_cidrs_skips_blank_and_invalid_entries(caplog) -> None:
       - None; asserts valid entries survive and invalid ones are dropped.
     """
 
-    plugin = DnsRebinding(
-        private_cidrs=["", "   ", "not-a-cidr", "172.16.0.0/12", "8.8.8.0/24"]
-    )
+    plugin = DnsRebinding(private_cidrs=["", "   ", "not-a-cidr", "172.16.0.0/12", "8.8.8.0/24"])
 
     with caplog.at_level("WARNING", logger=dns_rebinding_module.logger.name):
         plugin.setup()
@@ -144,10 +142,7 @@ def test_setup_private_cidrs_skips_blank_and_invalid_entries(caplog) -> None:
     assert ipaddress.ip_network("172.16.0.0/12") in nets
     assert ipaddress.ip_network("8.8.8.0/24") in nets
     assert len(nets) == 2
-    assert any(
-        "skipping invalid private_cidrs entry" in rec.getMessage()
-        for rec in caplog.records
-    )
+    assert any("skipping invalid private_cidrs entry" in rec.getMessage() for rec in caplog.records)
 
 
 def test_setup_private_cidrs_all_invalid_uses_defaults() -> None:
@@ -291,9 +286,7 @@ def test_post_resolve_mixed_records_denies_on_private_hit() -> None:
     plugin = DnsRebinding()
     plugin.setup()
     ctx = PluginContext(client_ip="192.0.2.10")
-    wire = _mk_response(
-        [(QTYPE.CNAME, CNAME("cdn.example.net.")), (QTYPE.A, A("10.1.2.3"))]
-    )
+    wire = _mk_response([(QTYPE.CNAME, CNAME("cdn.example.net.")), (QTYPE.A, A("10.1.2.3"))])
 
     decision = plugin.post_resolve("www.example.com", QTYPE.A, wire, ctx)
 

@@ -104,9 +104,7 @@ def test_get_backend_class_via_dotted_path() -> None:
       - None (assertions on the resolved class).
     """
 
-    cls = registry_mod.get_stats_backend_class(
-        "foghorn.plugins.querylog.base.BaseStatsStore"
-    )
+    cls = registry_mod.get_stats_backend_class("foghorn.plugins.querylog.base.BaseStatsStore")
     assert cls is BaseStatsStore
 
 

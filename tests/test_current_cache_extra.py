@@ -93,9 +93,7 @@ class _InnerCacheStub:
       - _InnerCacheStub instance.
     """
 
-    def __init__(
-        self, *, journal_mode_attr: Any = "WAL", maxsize_attr: Any = None
-    ) -> None:
+    def __init__(self, *, journal_mode_attr: Any = "WAL", maxsize_attr: Any = None) -> None:
         self._journal_mode_attr = journal_mode_attr
         if maxsize_attr is not None:
             self.maxsize = maxsize_attr
@@ -175,9 +173,7 @@ def test_namespaced_cache_none_plugin_with_failed_import_falls_back(
     assert backend.namespace == "ns-no-plugin"
 
 
-def test_namespaced_cache_sqlite_journal_mode_raises_uses_wal(
-    _recorder: list, tmp_path
-) -> None:
+def test_namespaced_cache_sqlite_journal_mode_raises_uses_wal(_recorder: list, tmp_path) -> None:
     """Brief: A raising journal_mode property falls back to WAL and mirrors maxsize.
 
     Inputs:

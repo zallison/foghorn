@@ -60,9 +60,7 @@ def test_looks_like_secret_ref_accepts_bare_and_wrapper_forms() -> None:
     assert _looks_like_secret_ref(
         {"from_secret": {"id": "json", "key": "mysql-user"}, "comment": "x"}
     )
-    assert _looks_like_secret_ref(
-        {"id": "json", "key": "mysql-stats", "field": "username"}
-    )
+    assert _looks_like_secret_ref({"id": "json", "key": "mysql-stats", "field": "username"})
     assert not _looks_like_secret_ref("plain")
     assert not _looks_like_secret_ref({"host": "db", "port": 3306})
     assert not _looks_like_secret_ref({"id": "only-backend"})
@@ -136,9 +134,7 @@ def test_vars_secret_refs_resolve_via_inline_backend() -> None:
         },
     )
 
-    validate_config(
-        copy.deepcopy(cfg), skip_schema_validation=True, unknown_keys="ignore"
-    )
+    validate_config(copy.deepcopy(cfg), skip_schema_validation=True, unknown_keys="ignore")
     # validate_config mutates; re-run on original via normalize helper for clarity
     working = copy.deepcopy(cfg)
     _normalize_variables_for_validation(

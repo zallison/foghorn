@@ -348,9 +348,7 @@ def test_journal_writer_ensure_dir_raises_on_oserror(
     """
     writer = journal.JournalWriter(zone_apex="example.com", base_dir=str(tmp_path))
     monkeypatch.setattr(os.path, "exists", lambda *_a, **_k: False)
-    monkeypatch.setattr(
-        os, "makedirs", lambda *_a, **_k: (_ for _ in ()).throw(OSError("boom"))
-    )
+    monkeypatch.setattr(os, "makedirs", lambda *_a, **_k: (_ for _ in ()).throw(OSError("boom")))
 
     with pytest.raises(OSError):
         writer._ensure_dir()
@@ -634,9 +632,7 @@ def test_manifest_load_save_errors(tmp_path, monkeypatch: pytest.MonkeyPatch) ->
     assert manifest.last_compacted_seq == 0
 
     monkeypatch.setattr(os.path, "exists", lambda *_a, **_k: False)
-    monkeypatch.setattr(
-        os, "makedirs", lambda *_a, **_k: (_ for _ in ()).throw(OSError("boom"))
-    )
+    monkeypatch.setattr(os, "makedirs", lambda *_a, **_k: (_ for _ in ()).throw(OSError("boom")))
     ok = journal.save_manifest(journal.Manifest(), zone, base_dir)
     assert ok is False
 
@@ -663,9 +659,7 @@ def test_snapshot_load_save_errors(tmp_path, monkeypatch: pytest.MonkeyPatch) ->
     assert records == {}
     assert seq == 0
 
-    monkeypatch.setattr(
-        os, "makedirs", lambda *_a, **_k: (_ for _ in ()).throw(OSError("boom"))
-    )
+    monkeypatch.setattr(os, "makedirs", lambda *_a, **_k: (_ for _ in ()).throw(OSError("boom")))
     ok = journal.save_snapshot(zone, base_dir, {}, seq=1)
     assert ok is False
 
@@ -684,9 +678,7 @@ def test_journal_writer_acquire_lock_handles_dir_error(
       - None; asserts False on _ensure_dir error.
     """
     writer = journal.JournalWriter(zone_apex="example.com", base_dir=str(tmp_path))
-    monkeypatch.setattr(
-        writer, "_ensure_dir", lambda: (_ for _ in ()).throw(OSError("boom"))
-    )
+    monkeypatch.setattr(writer, "_ensure_dir", lambda: (_ for _ in ()).throw(OSError("boom")))
     assert writer.acquire_lock() is False
 
 
@@ -958,9 +950,7 @@ def test_sanitize_actor_and_validate_actions_matrix() -> None:
         is None
     )
     assert (
-        journal._validate_actions(
-            [{"type": "unknown", "owner": "owner.example.com", "qtype": 1}]
-        )
+        journal._validate_actions([{"type": "unknown", "owner": "owner.example.com", "qtype": 1}])
         is None
     )
 
@@ -1029,9 +1019,7 @@ def test_scan_journal_tail_handles_offsets_and_errors(
     Outputs:
       - None; asserts missing/corrupt file handling and valid tail hash extraction.
     """
-    missing_seq, missing_hash = journal._scan_journal_tail(
-        str(tmp_path / "missing.ndjson")
-    )
+    missing_seq, missing_hash = journal._scan_journal_tail(str(tmp_path / "missing.ndjson"))
     assert (missing_seq, missing_hash) == (0, None)
 
     journal_path = tmp_path / "journal.ndjson"
@@ -1071,9 +1059,7 @@ def test_journal_writer_initialize_state_and_persist_warn_branches(
         "load_manifest",
         lambda *_a, **_k: journal.Manifest(last_seq=2),
     )
-    monkeypatch.setattr(
-        journal, "_scan_journal_tail", lambda *_a, **_k: (7, "tail-hash")
-    )
+    monkeypatch.setattr(journal, "_scan_journal_tail", lambda *_a, **_k: (7, "tail-hash"))
     writer = journal.JournalWriter(zone_apex="example.com", base_dir=str(tmp_path))
     # Seq/hash recovery runs under acquire_lock (or lazy append), not __init__.
     assert writer.acquire_lock() is True
@@ -1399,10 +1385,7 @@ def test_save_snapshot_rejects_oversized_row(tmp_path) -> None:
             ["update"],
         )
     }
-    assert (
-        journal.save_snapshot(zone, base_dir, records, seq=3, max_line_bytes=512)
-        is False
-    )
+    assert journal.save_snapshot(zone, base_dir, records, seq=3, max_line_bytes=512) is False
     snapshot_path = os.path.join(base_dir, zone, "snapshot.ndjson")
     assert not os.path.exists(snapshot_path)
 

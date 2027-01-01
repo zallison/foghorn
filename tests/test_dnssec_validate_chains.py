@@ -133,9 +133,7 @@ def test_dnssec_cname_chain_secure(monkeypatch, monkeypatched_validate, apex_nam
     assert status == "dnssec_secure"
 
 
-def test_dnssec_cname_chain_missing_rrsig(
-    monkeypatch, monkeypatched_validate, apex_name
-):
+def test_dnssec_cname_chain_missing_rrsig(monkeypatch, monkeypatched_validate, apex_name):
     """CNAME chain without signatures is not considered secure.
 
     If either the CNAME or the final answer lacks an RRSIG, the chain should

@@ -238,9 +238,7 @@ def test_start_watchdog_no_observer_logs_warning(monkeypatch, tmp_path, caplog):
     plugin._start_watchdog()
 
     assert plugin._observer is None
-    assert any(
-        "automatic /etc/hosts reload disabled" in r.getMessage() for r in caplog.records
-    )
+    assert any("automatic /etc/hosts reload disabled" in r.getMessage() for r in caplog.records)
 
 
 def test_start_watchdog_with_no_directories(monkeypatch):
@@ -559,9 +557,7 @@ def test_etc_hosts_pre_resolve_ptr_from_ipv4(tmp_path):
 
     resp = DNSRecord.parse(decision.response)
     assert any(rr.rtype == QTYPE.PTR for rr in resp.rr)
-    assert any(
-        str(rr.rdata).rstrip(".") == hostname for rr in resp.rr if rr.rtype == QTYPE.PTR
-    )
+    assert any(str(rr.rdata).rstrip(".") == hostname for rr in resp.rr if rr.rtype == QTYPE.PTR)
 
 
 def test_get_config_model_returns_etchosts_config():

@@ -105,9 +105,7 @@ def test_discover_plugins_skips_missing_third_party(
         raise ModuleNotFoundError("No module named 'optional_dep'", name="optional_dep")
 
     _install_fake_importlib(monkeypatch, _fake_import)
-    monkeypatch.setattr(
-        registry_mod, "_iter_plugin_modules", lambda pkg: ["foghorn.plugins._fake"]
-    )
+    monkeypatch.setattr(registry_mod, "_iter_plugin_modules", lambda pkg: ["foghorn.plugins._fake"])
     registry = registry_mod.discover_plugins("foghorn.plugins")
     assert registry == {}
     assert "foghorn.plugins._fake" in registry_mod._DISCOVERY_IMPORT_ERRORS
@@ -131,9 +129,7 @@ def test_discover_plugins_raises_on_internal_import_error(
         )
 
     _install_fake_importlib(monkeypatch, _fake_import)
-    monkeypatch.setattr(
-        registry_mod, "_iter_plugin_modules", lambda pkg: ["foghorn.plugins._fake"]
-    )
+    monkeypatch.setattr(registry_mod, "_iter_plugin_modules", lambda pkg: ["foghorn.plugins._fake"])
     with pytest.raises(ModuleNotFoundError):
         registry_mod.discover_plugins("foghorn.plugins")
 
@@ -155,9 +151,7 @@ def test_discover_plugins_strict_raises_on_missing_dependency(
         raise ModuleNotFoundError("No module named 'optional_dep'", name="optional_dep")
 
     _install_fake_importlib(monkeypatch, _fake_import)
-    monkeypatch.setattr(
-        registry_mod, "_iter_plugin_modules", lambda pkg: ["foghorn.plugins._fake"]
-    )
+    monkeypatch.setattr(registry_mod, "_iter_plugin_modules", lambda pkg: ["foghorn.plugins._fake"])
     monkeypatch.setenv("FOGHORN_STRICT_PLUGIN_DISCOVERY", "1")
     with pytest.raises(ModuleNotFoundError):
         registry_mod.discover_plugins("foghorn.plugins")
@@ -188,9 +182,7 @@ def test_discover_plugins_rejects_duplicate_alias(
     _install_fake_importlib(
         monkeypatch,
         lambda name: (
-            fake_mod
-            if name.endswith("_dup_alias")
-            else (_ for _ in ()).throw(ImportError(name))
+            fake_mod if name.endswith("_dup_alias") else (_ for _ in ()).throw(ImportError(name))
         ),
     )
     monkeypatch.setattr(
