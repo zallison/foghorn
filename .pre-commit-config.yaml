@@ -11,12 +11,6 @@ repos:
       - id: check-added-large-files
         args: [--maxkb=2048]
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.11.12
-    hooks:
-      - id: ruff
-        alias: autoformat
-
 #  - repo: https://github.com/pycqa/isort
 #    rev: 6.0.1
 #    hooks:
@@ -32,6 +26,16 @@ repos:
   # "stages: [manual]" so it only runs when invoked explicitly.
   - repo: local
     hooks:
+      # Runs the project venv's ruff — the same binary devs invoke manually —
+      # so hook and manual runs enforce the identical rule set (the explicit
+      # [tool.ruff.lint] select in pyproject.toml). Check-only; fix locally
+      # with `./venv/bin/ruff check --fix`. Never SKIP this hook.
+      - id: ruff
+        name: ruff
+        language: system
+        entry: ./venv/bin/ruff
+        args: ["check", "--force-exclude"]
+        types: [python]
       - id: mypy
         name: mypy
         language: system
