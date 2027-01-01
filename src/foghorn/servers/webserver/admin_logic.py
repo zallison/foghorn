@@ -3308,7 +3308,7 @@ def execute_records_list(
     # 2. Plugin snapshot — in-memory records (permanent file/inline plus any
     #    runtime-applied records the plugin currently holds).
     snapshot_fn = getattr(plugin, "get_http_snapshot", None)
-    snap: Dict[str, object] = {}
+    snap: Dict[str, Any] = {}
     if callable(snapshot_fn):
         try:
             raw_snap = snapshot_fn()
@@ -3368,9 +3368,7 @@ def execute_records_list(
                 payload={"owner": owner, "qtype": qtype, "value": value},
             )
             seen_keys.add(key_text)
-            file_source = next(
-                (s for s in sources_text if s != "inline-config-records"), None
-            )
+            file_source = next((s for s in sources_text if s != "inline-config-records"), None)
             row = {
                 "owner": owner,
                 "qtype": qtype,
@@ -3408,9 +3406,7 @@ def execute_records_list(
 
     if not include_expired:
         items = [
-            it
-            for it in items
-            if not (it.get("record_kind") == "temporary" and it.get("expired"))
+            it for it in items if not (it.get("record_kind") == "temporary" and it.get("expired"))
         ]
 
     # Deterministic order: temporary records first (time-sensitive), then by

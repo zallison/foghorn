@@ -24,6 +24,7 @@ from foghorn.plugins.db_drivers import (
     normalize_mysql_driver_fallbacks,
     normalize_mysql_driver_name,
 )
+from tests.helpers.tls_fixtures import write_ca_pem, write_tls_material
 
 
 class FakeCursor:
@@ -161,9 +162,7 @@ def test_import_driver_explicit_mysql_alias_wins_over_mariadb(monkeypatch) -> No
     monkeypatch.setitem(sys.modules, "mysql", mysql_pkg)
     monkeypatch.setitem(sys.modules, "mysql.connector", mysql_connector)
 
-    driver, param_style = import_mysql_driver(
-        driver="mysql", consumer_name="MySQLTTLCache"
-    )
+    driver, param_style = import_mysql_driver(driver="mysql", consumer_name="MySQLTTLCache")
     assert driver is mysql_connector
     assert param_style == "format"
 
@@ -219,9 +218,7 @@ def _init_cache_with_fake_conn(
     """
     conn = FakeConn()
     driver = FakeDriver(conn)
-    monkeypatch.setattr(
-        mysql_mod, "import_mysql_driver", lambda **_kwargs: (driver, param_style)
-    )
+    monkeypatch.setattr(mysql_mod, "import_mysql_driver", lambda **_kwargs: (driver, param_style))
     if tls is None:
         tls = {"allow_insecure": True}
     cache = mysql_mod.MySQLTTLCache(
@@ -238,22 +235,17 @@ def _init_cache_with_fake_conn(
 
 
 def _tls_files(tmp_path) -> dict:
-    """Brief: Create dummy TLS files and return them as a tls config block.
+    """Brief: Create real-PEM TLS files and return them as a tls config block.
 
     Inputs:
       - tmp_path: pytest temporary directory fixture.
 
     Outputs:
       - dict: tls block with ca_file/cert_file/key_file paths. Contents are
-        intentionally inert; the backend only checks existence/readability.
+        real, parseable PEM material (the backend validates contents at
+        parse time).
     """
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
-    cert = tmp_path / "client.pem"
-    cert.write_text("dummy client certificate\n")
-    key = tmp_path / "client-key.pem"
-    key.write_text("dummy client key\n")
-    return {"ca_file": str(ca), "cert_file": str(cert), "key_file": str(key)}
+    return write_tls_material(tmp_path)
 
 
 def _bind_single_cursor(conn: FakeConn, cursor: FakeCursor) -> None:
@@ -271,9 +263,7 @@ def _bind_single_cursor(conn: FakeConn, cursor: FakeCursor) -> None:
 
 
 def test_init_builds_kwargs_and_creates_schema(monkeypatch) -> None:
-    cache, conn, driver = _init_cache_with_fake_conn(
-        monkeypatch, connect_kwargs={"opt": 1}
-    )
+    cache, conn, driver = _init_cache_with_fake_conn(monkeypatch, connect_kwargs={"opt": 1})
 
     # Validate connect kwargs
     assert driver.kwargs is not None
@@ -286,9 +276,7 @@ def test_init_builds_kwargs_and_creates_schema(monkeypatch) -> None:
 
     # Validate that schema was created: look for CREATE TABLE and INDEX executes
     joined_sql = (
-        "\n".join(sql for (sql, _p) in conn.last_cursor.executes)
-        if conn.last_cursor
-        else ""
+        "\n".join(sql for (sql, _p) in conn.last_cursor.executes) if conn.last_cursor else ""
     )
     assert "CREATE TABLE IF NOT EXISTS" in joined_sql
     assert "CREATE INDEX IF NOT EXISTS" in joined_sql
@@ -375,9 +363,7 @@ def test_driver_order_from_config_deduplicates_and_honors_none() -> None:
         "mariadb",
         "mysql-connector-python",
     ]
-    assert mysql_driver_order_from_config(driver="mariadb", driver_fallback="none") == [
-        "mariadb"
-    ]
+    assert mysql_driver_order_from_config(driver="mariadb", driver_fallback="none") == ["mariadb"]
     assert mysql_driver_order_from_config(
         driver="mysql",
         driver_fallback=["mysql", "mariadb", "mariadb"],
@@ -493,8 +479,9 @@ def test_init_tls_kwargs_identical_for_both_drivers(monkeypatch, tmp_path) -> No
         assert driver.kwargs["ssl_cert"] == files["cert_file"]
         assert driver.kwargs["ssl_key"] == files["key_file"]
         assert driver.kwargs["ssl_verify_cert"] is True
-        # ssl_verify_identity is opt-in (verify_identity); never set automatically.
-        assert "ssl_verify_identity" not in driver.kwargs
+        # verify_identity defaults to true; the FakeDriver is treated as
+        # capable, so the kwarg is included.
+        assert driver.kwargs["ssl_verify_identity"] is True
 
 
 def test_init_tls_verify_identity_opt_in(monkeypatch, tmp_path) -> None:
@@ -507,9 +494,7 @@ def test_init_tls_verify_identity_opt_in(monkeypatch, tmp_path) -> None:
     assert driver.kwargs["ssl_verify_cert"] is True
 
 
-def test_init_tls_allow_insecure_with_material_keeps_ssl_kwargs(
-    monkeypatch, tmp_path
-) -> None:
+def test_init_tls_allow_insecure_with_material_keeps_ssl_kwargs(monkeypatch, tmp_path) -> None:
     """allow_insecure alongside TLS material still passes the ssl kwargs."""
     files = _tls_files(tmp_path)
     files["allow_insecure"] = True
@@ -541,8 +526,7 @@ def test_init_tls_verify_defaults_to_true(monkeypatch, tmp_path) -> None:
 
 def test_init_tls_resolves_paths_to_absolute(monkeypatch, tmp_path) -> None:
     """~ and relative paths are expanded and absolutized for all tls fields."""
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
+    ca = write_ca_pem(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
 
@@ -605,9 +589,7 @@ def test_init_missing_tls_raises(monkeypatch) -> None:
     """Missing tls block fails closed (TLS required)."""
     conn = FakeConn()
     driver = FakeDriver(conn)
-    monkeypatch.setattr(
-        mysql_mod, "import_mysql_driver", lambda **_kwargs: (driver, "format")
-    )
+    monkeypatch.setattr(mysql_mod, "import_mysql_driver", lambda **_kwargs: (driver, "format"))
     with pytest.raises(ValueError, match="tls is required"):
         mysql_mod.MySQLTTLCache(
             host="h",
@@ -649,30 +631,25 @@ def test_init_tls_takes_precedence_over_connect_kwargs(monkeypatch, tmp_path) ->
 def test_init_logs_info_when_tls_enabled(monkeypatch, tmp_path, caplog) -> None:
     """INFO is logged after connect when TLS is enabled, naming what is on."""
     files = _tls_files(tmp_path)
-    with caplog.at_level(
-        logging.INFO, logger="foghorn.plugins.cache.backends.mysql_ttl"
-    ):
+    with caplog.at_level(logging.INFO, logger="foghorn.plugins.cache.backends.mysql_ttl"):
         _init_cache_with_fake_conn(monkeypatch, tls=files)
 
     info_records = [r for r in caplog.records if r.levelno == logging.INFO]
     assert any(
         "TLS enabled" in r.getMessage()
-        and "CA=" in r.getMessage()
-        and "client cert=" in r.getMessage()
+        and "ca_file" in r.getMessage()
+        and "cert_file" in r.getMessage()
         and "verify=true" in r.getMessage()
         for r in info_records
     )
     assert not any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
 
 
 def test_init_logs_warn_without_tls(monkeypatch, caplog) -> None:
     """WARN is logged when tls.allow_insecure permits plaintext."""
-    with caplog.at_level(
-        logging.WARNING, logger="foghorn.plugins.cache.backends.mysql_ttl"
-    ):
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.cache.backends.mysql_ttl"):
         _init_cache_with_fake_conn(monkeypatch, tls={"allow_insecure": True})
 
     assert any(

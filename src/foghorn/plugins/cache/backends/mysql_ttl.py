@@ -219,7 +219,7 @@ class MySQLTTLCache:
         if connect_kwargs:
             kwargs.update(dict(connect_kwargs))
         # Explicit tls fields take precedence over connect_kwargs.
-        kwargs.update(build_tls_connect_kwargs(tls_cfg))
+        kwargs.update(build_tls_connect_kwargs(tls_cfg, driver_mod=driver_mod))
 
         self._driver_mod = driver_mod
         self._connect_kwargs = dict(kwargs)

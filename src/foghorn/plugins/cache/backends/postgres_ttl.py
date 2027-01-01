@@ -208,7 +208,7 @@ class PostgresTTLCache:
         if connect_kwargs:
             kwargs.update(dict(connect_kwargs))
         # Explicit tls fields take precedence over connect_kwargs.
-        kwargs.update(build_tls_connect_kwargs(tls_cfg))
+        kwargs.update(build_tls_connect_kwargs(tls_cfg, connect_host=host))
 
         self._driver = driver
         self._connect_kwargs = dict(kwargs)

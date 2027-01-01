@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import types
 
 import pytest
 
@@ -21,27 +22,22 @@ from foghorn.plugins.mysql_tls import (
     log_connection_tls_status,
     parse_tls_block,
 )
+from tests.helpers.tls_fixtures import write_ca_pem, write_tls_material
 
 LOCATION = "server.cache.config.tls"
 
 
 def _tls_files(tmp_path) -> dict:
-    """Brief: Create dummy TLS files and return them as a tls config block.
+    """Brief: Create real-PEM TLS files and return them as a tls config block.
 
     Inputs:
       - tmp_path: pytest temporary directory fixture.
 
     Outputs:
       - dict: tls block with ca_file/cert_file/key_file paths. Contents are
-        intentionally inert; the helper only checks existence/readability.
+        real, parseable PEM material (the parse step validates contents).
     """
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
-    cert = tmp_path / "client.pem"
-    cert.write_text("dummy client certificate\n")
-    key = tmp_path / "client-key.pem"
-    key.write_text("dummy client key\n")
-    return {"ca_file": str(ca), "cert_file": str(cert), "key_file": str(key)}
+    return write_tls_material(tmp_path)
 
 
 # --- parse_tls_block ---
@@ -70,7 +66,7 @@ def test_parse_tls_block_full_material(tmp_path) -> None:
 
 
 def test_parse_tls_block_defaults(tmp_path) -> None:
-    """Brief: Absent flags default to verify=true, verify_identity/allow_insecure false.
+    """Brief: Absent flags default to verify=true, verify_identity follows verify.
 
     Inputs:
       - tmp_path: pytest temporary directory fixture.
@@ -81,9 +77,49 @@ def test_parse_tls_block_defaults(tmp_path) -> None:
     files = _tls_files(tmp_path)
     parsed = parse_tls_block(files, location=LOCATION)
     assert parsed["verify"] is True
-    assert parsed["verify_identity"] is False
+    # verify_identity defaults to the value of verify (true).
+    assert parsed["verify_identity"] is True
     assert parsed["allow_insecure"] is False
     assert parsed["ca_file"] == files["ca_file"]
+
+
+def test_parse_tls_block_verify_false_defaults_identity_false(tmp_path) -> None:
+    """Brief: verify=false makes verify_identity default to false as well.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts the identity default tracks verify when unset.
+    """
+    files = _tls_files(tmp_path)
+    files["verify"] = False
+    parsed = parse_tls_block(files, location=LOCATION)
+    assert parsed["verify"] is False
+    assert parsed["verify_identity"] is False
+
+
+def test_parse_tls_block_explicit_identity_with_verify_false_ignored(tmp_path, caplog) -> None:
+    """Brief: verify_identity=true with verify=false is ignored with a warning.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+      - caplog: pytest logging capture fixture.
+
+    Outputs:
+      - None; asserts identity stays false and the ignore warning logs.
+    """
+    files = _tls_files(tmp_path)
+    files["verify"] = False
+    files["verify_identity"] = True
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.mysql_tls"):
+        parsed = parse_tls_block(files, location=LOCATION)
+    assert parsed["verify_identity"] is False
+    assert any(
+        r.levelno == logging.WARNING
+        and "verify_identity is ignored because tls.verify is false" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_parse_tls_block_missing_raises() -> None:
@@ -125,6 +161,35 @@ def test_parse_tls_block_unknown_keys_raise(tmp_path) -> None:
     files["server_name"] = "db.example"
     with pytest.raises(ValueError, match="unknown tls option"):
         parse_tls_block(files, location=LOCATION)
+
+
+def test_parse_tls_block_tls_name_unsupported_raises() -> None:
+    """Brief: tls_name is rejected on MySQL with a clear unsupported error.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts ValueError explaining that neither MySQL driver can
+        override the verification hostname and pointing at the PostgreSQL
+        backend, which supports tls_name.
+    """
+    with pytest.raises(ValueError, match="tls.tls_name is not supported"):
+        parse_tls_block({"verify": True, "tls_name": "mysql.mycorp"}, location=LOCATION)
+
+
+def test_parse_tls_block_tls_name_null_rejected() -> None:
+    """Brief: An explicit null tls_name is rejected, not silently ignored.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; asserts the presence check catches ``tls_name:`` (YAML null)
+        with the same unsupported-option error.
+    """
+    with pytest.raises(ValueError, match="tls.tls_name is not supported"):
+        parse_tls_block({"verify": True, "tls_name": None}, location=LOCATION)
 
 
 def test_parse_tls_block_empty_raises() -> None:
@@ -226,9 +291,7 @@ def test_parse_tls_block_path_non_string_raises(tmp_path) -> None:
     """
     files = _tls_files(tmp_path)
     files["ca_file"] = 5
-    with pytest.raises(
-        ValueError, match=r"tls\.ca_file must be a non-empty file path string"
-    ):
+    with pytest.raises(ValueError, match=r"tls\.ca_file must be a non-empty file path string"):
         parse_tls_block(files, location=LOCATION)
 
 
@@ -243,9 +306,7 @@ def test_parse_tls_block_path_blank_string_raises(tmp_path) -> None:
     """
     files = _tls_files(tmp_path)
     files["ca_file"] = "   "
-    with pytest.raises(
-        ValueError, match=r"tls\.ca_file must be a non-empty file path string"
-    ):
+    with pytest.raises(ValueError, match=r"tls\.ca_file must be a non-empty file path string"):
         parse_tls_block(files, location=LOCATION)
 
 
@@ -291,8 +352,7 @@ def test_parse_tls_block_path_unreadable_raises(tmp_path) -> None:
     """
     if os.geteuid() == 0:
         pytest.skip("root bypasses file permission checks")
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
+    ca = write_ca_pem(tmp_path)
     os.chmod(ca, 0)
     try:
         with pytest.raises(ValueError, match="is not readable"):
@@ -311,8 +371,7 @@ def test_parse_tls_block_expands_home_and_relative_paths(tmp_path, monkeypatch) 
     Outputs:
       - None; asserts absolute resolved paths for both forms.
     """
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
+    ca = write_ca_pem(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
 
@@ -385,8 +444,10 @@ def test_build_tls_connect_kwargs_full_material(tmp_path) -> None:
     files = _tls_files(tmp_path)
     parsed = parse_tls_block(files, location=LOCATION)
     kwargs = build_tls_connect_kwargs(parsed)
+    # verify_identity defaults to true (following verify), so the kwarg is set.
     assert kwargs == {
         "ssl_verify_cert": True,
+        "ssl_verify_identity": True,
         "ssl_ca": files["ca_file"],
         "ssl_cert": files["cert_file"],
         "ssl_key": files["key_file"],
@@ -429,28 +490,121 @@ def test_build_tls_connect_kwargs_verify_identity_opt_in(tmp_path, caplog) -> No
     assert not any("hostname is not verified" in r.getMessage() for r in caplog.records)
 
 
-def test_build_tls_connect_kwargs_ca_without_identity_warns(tmp_path, caplog) -> None:
-    """Brief: ca_file with verify_identity false warns that hostname is unchecked.
+def test_parse_tls_block_ca_without_identity_warns(tmp_path, caplog) -> None:
+    """Brief: ca_file with explicit verify_identity false warns at parse time.
 
     Inputs:
       - tmp_path: pytest temporary directory fixture.
       - caplog: pytest logging capture fixture.
 
     Outputs:
-      - None; asserts ssl_ca is passed and a hostname warning logs.
+      - None; asserts a hostname warning logs during parse and the kwargs
+        carry ssl_ca without ssl_verify_identity.
     """
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
-    parsed = parse_tls_block({"ca_file": str(ca)}, location=LOCATION)
+    ca = write_ca_pem(tmp_path)
     with caplog.at_level(logging.WARNING, logger="foghorn.plugins.mysql_tls"):
-        kwargs = build_tls_connect_kwargs(parsed)
-    assert kwargs["ssl_ca"] == str(ca)
-    assert kwargs["ssl_verify_cert"] is True
-    assert "ssl_verify_identity" not in kwargs
+        parsed = parse_tls_block({"ca_file": ca, "verify_identity": False}, location=LOCATION)
     assert any(
         r.levelno == logging.WARNING and "hostname is not verified" in r.getMessage()
         for r in caplog.records
     )
+    kwargs = build_tls_connect_kwargs(parsed)
+    assert kwargs["ssl_ca"] == ca
+    assert kwargs["ssl_verify_cert"] is True
+    assert "ssl_verify_identity" not in kwargs
+
+
+def test_build_tls_connect_kwargs_mariadb_driver_skips_identity(tmp_path, caplog) -> None:
+    """Brief: The mariadb driver skips ssl_verify_identity with a warning.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+      - caplog: pytest logging capture fixture.
+
+    Outputs:
+      - None; asserts the keyword is omitted (mariadb rejects it) and a
+        capability warning logs instead.
+    """
+    mariadb_mod = types.ModuleType("mariadb")
+    files = _tls_files(tmp_path)
+    parsed = parse_tls_block(files, location=LOCATION)
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.mysql_tls"):
+        kwargs = build_tls_connect_kwargs(parsed, driver_mod=mariadb_mod)
+    assert "ssl_verify_identity" not in kwargs
+    assert kwargs["ssl_ca"] == files["ca_file"]
+    assert kwargs["ssl_verify_cert"] is True
+    assert any(
+        r.levelno == logging.WARNING and "does not support hostname verification" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_build_tls_connect_kwargs_connector_driver_passes_identity(tmp_path) -> None:
+    """Brief: mysql-connector-python receives ssl_verify_identity when on.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts the keyword reaches the kwargs for the capable driver.
+    """
+    connector_mod = types.ModuleType("mysql.connector")
+    files = _tls_files(tmp_path)
+    parsed = parse_tls_block(files, location=LOCATION)
+    kwargs = build_tls_connect_kwargs(parsed, driver_mod=connector_mod)
+    assert kwargs["ssl_verify_identity"] is True
+
+
+# --- PEM content validation ---
+
+
+def test_parse_tls_block_invalid_ca_pem_raises(tmp_path) -> None:
+    """Brief: A ca_file with non-PEM content raises naming the field.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts ValueError mentioning ca_file and PEM validation.
+    """
+    files = _tls_files(tmp_path)
+    garbage = tmp_path / "garbage-ca.pem"
+    garbage.write_text("dummy CA bundle\n")
+    files["ca_file"] = str(garbage)
+    with pytest.raises(ValueError, match=r"tls\.ca_file .* not a valid PEM"):
+        parse_tls_block(files, location=LOCATION)
+
+
+def test_parse_tls_block_invalid_cert_key_pair_raises(tmp_path) -> None:
+    """Brief: A cert/key pair with garbage key content raises naming the pair.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture.
+
+    Outputs:
+      - None; asserts ValueError mentioning the cert/key pair.
+    """
+    files = _tls_files(tmp_path)
+    with open(files["key_file"], "w") as handle:
+        handle.write("dummy client key\n")
+    with pytest.raises(ValueError, match=r"tls\.cert_file/tls\.key_file do not form a valid"):
+        parse_tls_block(files, location=LOCATION)
+
+
+def test_parse_tls_block_mismatched_cert_key_pair_raises(tmp_path) -> None:
+    """Brief: A cert and key from different pairs raise at validation.
+
+    Inputs:
+      - tmp_path: pytest temporary directory fixture (two material sets).
+
+    Outputs:
+      - None; asserts ValueError mentioning the cert/key pair.
+    """
+    files = write_tls_material(tmp_path / "set-a")
+    other = write_tls_material(tmp_path / "set-b")
+    files["key_file"] = other["key_file"]
+    with pytest.raises(ValueError, match=r"tls\.cert_file/tls\.key_file do not form a valid"):
+        parse_tls_block(files, location=LOCATION)
 
 
 # --- describe_tls_state ---
@@ -496,8 +650,8 @@ def test_describe_tls_state_full(tmp_path) -> None:
     files["allow_insecure"] = True
     parsed = parse_tls_block(files, location=LOCATION)
     state = describe_tls_state(parsed)
-    assert f"CA={files['ca_file']}" in state
-    assert f"client cert={files['cert_file']}" in state
+    assert "ca_file" in state
+    assert "cert_file" in state
     assert "verify=true" in state
     assert "verify_identity=true" in state
     assert "allow_insecure=true" in state
@@ -536,12 +690,10 @@ def test_log_connection_tls_status_info_with_material(tmp_path, caplog) -> None:
     with caplog.at_level(logging.INFO, logger=log.name):
         log_connection_tls_status(log, parsed)
     assert any(
-        r.levelno == logging.INFO and "TLS enabled" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.INFO and "TLS enabled" in r.getMessage() for r in caplog.records
     )
     assert not any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
 
 
@@ -559,8 +711,7 @@ def test_log_connection_tls_status_info_verify_only(caplog) -> None:
     with caplog.at_level(logging.INFO, logger=log.name):
         log_connection_tls_status(log, parsed)
     assert any(
-        r.levelno == logging.INFO and "TLS enabled" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.INFO and "TLS enabled" in r.getMessage() for r in caplog.records
     )
 
 

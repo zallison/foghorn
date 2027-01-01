@@ -342,7 +342,7 @@ class MySqlStatsStore(SqlStatsStoreBase):
         if connect_kwargs:
             kwargs.update(dict(connect_kwargs))
         # Explicit tls fields take precedence over connect_kwargs.
-        kwargs.update(build_tls_connect_kwargs(tls_cfg))
+        kwargs.update(build_tls_connect_kwargs(tls_cfg, driver_mod=driver_mod))
 
         self._driver = driver_mod
         self._connect_kwargs = dict(kwargs)
@@ -1056,9 +1056,7 @@ class MySqlStatsStore(SqlStatsStoreBase):
                         round(float(latency_ms_row), 3) if latency_ms_row is not None else None
                     ),
                     "server_id": (str(server_id_row) if server_id_row is not None else None),
-                    "listener_id": (
-                        str(listener_id_row) if listener_id_row is not None else None
-                    ),
+                    "listener_id": (str(listener_id_row) if listener_id_row is not None else None),
                     "protocol": (str(protocol_row) if protocol_row is not None else None),
                     "source": (source_val if isinstance(source_val, str) else None),
                 }

@@ -4959,7 +4959,8 @@
         "config_schema": {
           "$defs": {
             "UnifiEndpointConfig": {
-              "description": "Brief: Per-endpoint UniFi Network Integration API settings.\n\nInputs:\n  - url: Console origin (https://udm.lan) or full integration base URL.\n  - api_key: Integration / Site Manager API key (string or secret ref).\n  - console_id: Optional; when set with a bare api.ui.com host, builds the\n    cloud connector path.\n  - verify_tls: Verify HTTPS certificates (default True).\n  - tls_ca: Optional CA bundle path.\n  - tls_server_name: SNI / expected cert hostname (aliases: tls_name, server_name).\n  - use_ipv4 / use_ipv6: Optional host IP overrides for all published names.\n  - ttl / suffix / reload_interval_second: Per-endpoint overrides.\n  - site_ids: Optional site UUID allowlist for this endpoint.\n\nOutputs:\n  - UnifiEndpointConfig instance.",
+              "additionalProperties": false,
+              "description": "Brief: Per-endpoint UniFi Network Integration API settings.\n\nInputs:\n  - url: Console origin (https://udm.lan) or full integration base URL.\n  - api_key: Integration / Site Manager API key (string or secret ref);\n    token / token_secret are accepted aliases.\n  - console_id: Optional; when set with a bare api.ui.com host, builds the\n    cloud connector path.\n  - tls: Optional nested standard TLS block (UnifiEndpointTlsConfig) \u2014 the\n    only TLS mechanism; strict, unknown keys are rejected. When unset,\n    certificates are verified against the connect host (default). The\n    legacy flat knobs (verify_tls, tls_verify, tls_ca, ca_cert,\n    tls_server_name, tls_name, server_name) are removed and fail closed.\n  - use_ipv4 / use_ipv6: Optional host IP overrides for all published names.\n  - ttl / suffix / reload_interval_second: Per-endpoint overrides.\n  - site_ids: Optional site UUID allowlist for this endpoint.\n\nOutputs:\n  - UnifiEndpointConfig instance (strict: unknown keys are rejected).",
               "properties": {
                 "api_key": {
                   "anyOf": [
@@ -5051,11 +5052,10 @@
                   "description": "Types: string, null.",
                   "title": "Suffix"
                 },
-                "tls_ca": {
+                "tls": {
                   "anyOf": [
                     {
-                      "description": "Type: string.",
-                      "type": "string"
+                      "$ref": "#/$defs/UnifiEndpointTlsConfig"
                     },
                     {
                       "description": "Type: null.",
@@ -5063,14 +5063,18 @@
                     }
                   ],
                   "default": null,
-                  "description": "Types: string, null.",
-                  "title": "Tls Ca"
+                  "description": "Type: null."
                 },
-                "tls_server_name": {
+                "token": {
                   "anyOf": [
                     {
                       "description": "Type: string.",
                       "type": "string"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "description": "Type: object.",
+                      "type": "object"
                     },
                     {
                       "description": "Type: null.",
@@ -5078,8 +5082,28 @@
                     }
                   ],
                   "default": null,
-                  "description": "Types: string, null.",
-                  "title": "Tls Server Name"
+                  "description": "Types: string, object, null.",
+                  "title": "Token"
+                },
+                "token_secret": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "description": "Type: object.",
+                      "type": "object"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Types: string, object, null.",
+                  "title": "Token Secret"
                 },
                 "ttl": {
                   "anyOf": [
@@ -5131,18 +5155,101 @@
                   "default": null,
                   "description": "Types: string, null.",
                   "title": "Use Ipv6"
-                },
-                "verify_tls": {
-                  "default": true,
-                  "description": "Type: boolean. Default: true.",
-                  "title": "Verify Tls",
-                  "type": "boolean"
                 }
               },
               "required": [
                 "url"
               ],
               "title": "UnifiEndpointConfig",
+              "type": "object"
+            },
+            "UnifiEndpointTlsConfig": {
+              "additionalProperties": false,
+              "description": "Brief: Nested standard TLS block for one UniFi endpoint.\n\nInputs:\n  - verify / ca_file / cert_file / key_file / verify_identity / tls_name.\n\nOutputs:\n  - UnifiEndpointTlsConfig model (strict: unknown keys are rejected).",
+              "properties": {
+                "ca_file": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional CA bundle path used to verify.",
+                  "title": "Ca File"
+                },
+                "cert_file": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional mTLS client certificate path.",
+                  "title": "Cert File"
+                },
+                "key_file": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional mTLS client key path.",
+                  "title": "Key File"
+                },
+                "tls_name": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Hostname the certificate is verified against (sent as SNI).",
+                  "title": "Tls Name"
+                },
+                "verify": {
+                  "default": true,
+                  "description": "Verify the console TLS certificate; false disables checking. Default: true.",
+                  "title": "Verify",
+                  "type": "boolean"
+                },
+                "verify_identity": {
+                  "anyOf": [
+                    {
+                      "description": "Type: boolean.",
+                      "type": "boolean"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Hostname-verification toggle; defaults to verify.",
+                  "title": "Verify Identity"
+                }
+              },
+              "title": "UnifiEndpointTlsConfig",
               "type": "object"
             }
           },
@@ -14172,7 +14279,8 @@
         "config_schema": {
           "$defs": {
             "UnifiEndpointConfig": {
-              "description": "Brief: Per-endpoint UniFi Network Integration API settings.\n\nInputs:\n  - url: Console origin (https://udm.lan) or full integration base URL.\n  - api_key: Integration / Site Manager API key (string or secret ref).\n  - console_id: Optional; when set with a bare api.ui.com host, builds the\n    cloud connector path.\n  - verify_tls: Verify HTTPS certificates (default True).\n  - tls_ca: Optional CA bundle path.\n  - tls_server_name: SNI / expected cert hostname (aliases: tls_name, server_name).\n  - use_ipv4 / use_ipv6: Optional host IP overrides for all published names.\n  - ttl / suffix / reload_interval_second: Per-endpoint overrides.\n  - site_ids: Optional site UUID allowlist for this endpoint.\n\nOutputs:\n  - UnifiEndpointConfig instance.",
+              "additionalProperties": false,
+              "description": "Brief: Per-endpoint UniFi Network Integration API settings.\n\nInputs:\n  - url: Console origin (https://udm.lan) or full integration base URL.\n  - api_key: Integration / Site Manager API key (string or secret ref);\n    token / token_secret are accepted aliases.\n  - console_id: Optional; when set with a bare api.ui.com host, builds the\n    cloud connector path.\n  - tls: Optional nested standard TLS block (UnifiEndpointTlsConfig) \u2014 the\n    only TLS mechanism; strict, unknown keys are rejected. When unset,\n    certificates are verified against the connect host (default). The\n    legacy flat knobs (verify_tls, tls_verify, tls_ca, ca_cert,\n    tls_server_name, tls_name, server_name) are removed and fail closed.\n  - use_ipv4 / use_ipv6: Optional host IP overrides for all published names.\n  - ttl / suffix / reload_interval_second: Per-endpoint overrides.\n  - site_ids: Optional site UUID allowlist for this endpoint.\n\nOutputs:\n  - UnifiEndpointConfig instance (strict: unknown keys are rejected).",
               "properties": {
                 "api_key": {
                   "anyOf": [
@@ -14264,11 +14372,10 @@
                   "description": "Types: string, null.",
                   "title": "Suffix"
                 },
-                "tls_ca": {
+                "tls": {
                   "anyOf": [
                     {
-                      "description": "Type: string.",
-                      "type": "string"
+                      "$ref": "#/$defs/UnifiEndpointTlsConfig"
                     },
                     {
                       "description": "Type: null.",
@@ -14276,14 +14383,18 @@
                     }
                   ],
                   "default": null,
-                  "description": "Types: string, null.",
-                  "title": "Tls Ca"
+                  "description": "Type: null."
                 },
-                "tls_server_name": {
+                "token": {
                   "anyOf": [
                     {
                       "description": "Type: string.",
                       "type": "string"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "description": "Type: object.",
+                      "type": "object"
                     },
                     {
                       "description": "Type: null.",
@@ -14291,8 +14402,28 @@
                     }
                   ],
                   "default": null,
-                  "description": "Types: string, null.",
-                  "title": "Tls Server Name"
+                  "description": "Types: string, object, null.",
+                  "title": "Token"
+                },
+                "token_secret": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "description": "Type: object.",
+                      "type": "object"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Types: string, object, null.",
+                  "title": "Token Secret"
                 },
                 "ttl": {
                   "anyOf": [
@@ -14344,18 +14475,101 @@
                   "default": null,
                   "description": "Types: string, null.",
                   "title": "Use Ipv6"
-                },
-                "verify_tls": {
-                  "default": true,
-                  "description": "Type: boolean. Default: true.",
-                  "title": "Verify Tls",
-                  "type": "boolean"
                 }
               },
               "required": [
                 "url"
               ],
               "title": "UnifiEndpointConfig",
+              "type": "object"
+            },
+            "UnifiEndpointTlsConfig": {
+              "additionalProperties": false,
+              "description": "Brief: Nested standard TLS block for one UniFi endpoint.\n\nInputs:\n  - verify / ca_file / cert_file / key_file / verify_identity / tls_name.\n\nOutputs:\n  - UnifiEndpointTlsConfig model (strict: unknown keys are rejected).",
+              "properties": {
+                "ca_file": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional CA bundle path used to verify.",
+                  "title": "Ca File"
+                },
+                "cert_file": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional mTLS client certificate path.",
+                  "title": "Cert File"
+                },
+                "key_file": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional mTLS client key path.",
+                  "title": "Key File"
+                },
+                "tls_name": {
+                  "anyOf": [
+                    {
+                      "description": "Type: string.",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Hostname the certificate is verified against (sent as SNI).",
+                  "title": "Tls Name"
+                },
+                "verify": {
+                  "default": true,
+                  "description": "Verify the console TLS certificate; false disables checking. Default: true.",
+                  "title": "Verify",
+                  "type": "boolean"
+                },
+                "verify_identity": {
+                  "anyOf": [
+                    {
+                      "description": "Type: boolean.",
+                      "type": "boolean"
+                    },
+                    {
+                      "description": "Type: null.",
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Hostname-verification toggle; defaults to verify.",
+                  "title": "Verify Identity"
+                }
+              },
+              "title": "UnifiEndpointTlsConfig",
               "type": "object"
             }
           },

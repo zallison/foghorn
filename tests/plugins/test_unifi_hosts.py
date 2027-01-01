@@ -275,9 +275,7 @@ def test_normalize_integration_base_url():
         == "https://udm.lan/proxy/network/integration"
     )
     assert (
-        mod.normalize_integration_base_url(
-            "https://udm.lan/proxy/network/integration/v1"
-        )
+        mod.normalize_integration_base_url("https://udm.lan/proxy/network/integration/v1")
         == "https://udm.lan/proxy/network/integration"
     )
     assert (
@@ -328,7 +326,7 @@ def test_list_paginated_walks_pages():
         def __init__(self):
             self.verify = True
 
-        def get(self, url, params=None, headers=None, verify=None, timeout=None):
+        def get(self, url, params=None, headers=None, verify=None, cert=None, timeout=None):
             offset = int((params or {}).get("offset") or 0)
             limit = int((params or {}).get("limit") or 2)
             body = _page(items, offset=offset, limit=limit)
@@ -403,7 +401,7 @@ def test_reload_publishes_clients_devices_suffix_and_dns():
                 "id": "udm",
                 "url": "https://udm.lan",
                 "api_key": "secret-key",
-                "verify_tls": False,
+                "tls": {"verify": False},
             }
         ],
         suffix="unifi.example",
@@ -470,7 +468,7 @@ def test_ptr_answers_with_forward_domain_targets():
                 "id": "udm",
                 "url": "https://udm.lan",
                 "api_key": "secret-key",
-                "verify_tls": False,
+                "tls": {"verify": False},
             }
         ],
         suffix="dhcp.example",
@@ -524,7 +522,7 @@ def test_publish_mac_alias_and_include_types():
     """
 
     plugin = _make_plugin(
-        endpoints=[{"url": "https://udm.lan", "api_key": "k", "verify_tls": False}],
+        endpoints=[{"url": "https://udm.lan", "api_key": "k", "tls": {"verify": False}}],
         reload_interval_second=0,
         publish_mac=True,
         include_types=["wired"],
@@ -557,13 +555,13 @@ def test_site_name_filter_and_failover():
                 "id": "down",
                 "url": "https://down.lan",
                 "api_key": "k",
-                "verify_tls": False,
+                "tls": {"verify": False},
             },
             {
                 "id": "up",
                 "url": "https://up.lan",
                 "api_key": "k",
-                "verify_tls": False,
+                "tls": {"verify": False},
             },
         ],
         reload_interval_second=0,
@@ -613,7 +611,7 @@ def test_cidr_filter_drops_addresses():
 
     only = LAPTOP_V4
     plugin = _make_plugin(
-        endpoints=[{"url": "https://udm.lan", "api_key": "k", "verify_tls": False}],
+        endpoints=[{"url": "https://udm.lan", "api_key": "k", "tls": {"verify": False}}],
         reload_interval_second=0,
         include_cidrs=[f"{only}/32"],
         include_devices=False,
@@ -628,7 +626,7 @@ def test_cidr_filter_drops_addresses():
 
 
 def test_endpoint_url_normalization_and_tls_aliases():
-    """Brief: bare URL gains integration path; tls_name folds to SNI.
+    """Brief: bare URL gains integration path; tls block drives SNI.
 
     Inputs:
       - None.
@@ -642,8 +640,7 @@ def test_endpoint_url_normalization_and_tls_aliases():
                 "id": "udm",
                 "url": f"https://{EP_HOST}",
                 "api_key": "k",
-                "verify_tls": True,
-                "tls_name": "unifi.example",
+                "tls": {"verify": True, "tls_name": "unifi.example"},
             }
         ],
         reload_interval_second=0,
@@ -667,7 +664,7 @@ def test_admin_descriptor_and_config_model():
     mod = importlib.import_module("foghorn.plugins.resolve.unifi_hosts")
     assert mod.UnifiHosts.get_config_model() is mod.UnifiHostsConfig
     plugin = _make_plugin(
-        endpoints=[{"url": "https://udm.lan", "api_key": "k", "verify_tls": False}],
+        endpoints=[{"url": "https://udm.lan", "api_key": "k", "tls": {"verify": False}}],
         reload_interval_second=0,
         include_clients=False,
         include_devices=False,
@@ -693,7 +690,7 @@ def test_all_endpoints_fail_keeps_previous_maps():
     """
 
     plugin = _make_plugin(
-        endpoints=[{"url": "https://udm.lan", "api_key": "k", "verify_tls": False}],
+        endpoints=[{"url": "https://udm.lan", "api_key": "k", "tls": {"verify": False}}],
         reload_interval_second=0,
         include_devices=False,
     )
@@ -717,7 +714,7 @@ def test_strip_mac_suffix_can_be_disabled():
     """
 
     plugin = _make_plugin(
-        endpoints=[{"url": "https://udm.lan", "api_key": "k", "verify_tls": False}],
+        endpoints=[{"url": "https://udm.lan", "api_key": "k", "tls": {"verify": False}}],
         reload_interval_second=0,
         include_devices=False,
         strip_mac_suffix=False,
@@ -751,7 +748,7 @@ def test_insecure_tls_notice_prefers_endpoint_id(caplog):
                 "id": "udm-main",
                 "url": "https://udm.lan",
                 "api_key": "k",
-                "verify_tls": False,
+                "tls": {"verify": False},
             }
         ],
         reload_interval_second=0,
@@ -770,11 +767,7 @@ def test_insecure_tls_notice_prefers_endpoint_id(caplog):
             }
         )
     try:
-        msgs = [
-            r.getMessage()
-            for r in caplog.records
-            if "TLS verify disabled" in r.getMessage()
-        ]
+        msgs = [r.getMessage() for r in caplog.records if "TLS verify disabled" in r.getMessage()]
         assert msgs == ["TLS verify disabled for udm-main"]
     finally:
         if client is not None:
@@ -811,14 +804,8 @@ def test_insecure_tls_notice_falls_back_to_url_without_id(caplog):
             }
         )
     try:
-        msgs = [
-            r.getMessage()
-            for r in caplog.records
-            if "TLS verify disabled" in r.getMessage()
-        ]
-        assert msgs == [
-            "TLS verify disabled for https://udm.lan/proxy/network/integration"
-        ]
+        msgs = [r.getMessage() for r in caplog.records if "TLS verify disabled" in r.getMessage()]
+        assert msgs == ["TLS verify disabled for https://udm.lan/proxy/network/integration"]
     finally:
         if client is not None:
             client.close()

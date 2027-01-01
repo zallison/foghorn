@@ -31,6 +31,12 @@ server:
         key_file: ~/.foghorn/keys/foghorn_client-key.pem
         # Verify the server certificate against ca_file (default: true).
         verify: true
+        # Optional: verify the certificate against this hostname (sent as SNI)
+        # instead of the connect host — e.g. server1/server2.mysql.mycorp
+        # sharing one certificate with a common SAN name. Honored when
+        # verify_identity is true; the connect host is resolved to an IP for
+        # libpq hostaddr.
+        # tls_name: mysql.mycorp
       min_cache_ttl: 60
   dnssec:
     mode: passthrough

@@ -18,6 +18,7 @@ import pytest
 
 import foghorn.plugins.cache.backends.postgres_ttl as postgres_mod
 from foghorn.plugins.db_drivers import import_postgres_driver
+from tests.helpers.tls_fixtures import write_tls_material
 
 
 class FakeCursor:
@@ -146,35 +147,24 @@ def _init_cache_with_fake_conn(
         user=user,
         password=password,
         database="db",
-        connect_kwargs=(
-            connect_kwargs if connect_kwargs is not None else {"sslmode": "require"}
-        ),
+        connect_kwargs=(connect_kwargs if connect_kwargs is not None else {"sslmode": "require"}),
         tls=tls,
     )
     return cache, conn, driver
 
 
 def _tls_files(tmp_path) -> dict:
-    """Brief: Create dummy TLS files and return them as a tls config block.
+    """Brief: Create real-PEM TLS files and return them as a tls config block.
 
     Inputs:
       - tmp_path: pytest temporary directory fixture.
 
     Outputs:
       - dict: tls block with ca_file/cert_file/key_file paths. Contents are
-        intentionally inert; the helper only checks existence/readability.
+        real, parseable PEM material (the backend validates contents at
+        parse time).
     """
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
-    cert = tmp_path / "client.pem"
-    cert.write_text("dummy client certificate\n")
-    key = tmp_path / "client-key.pem"
-    key.write_text("dummy client key\n")
-    return {
-        "ca_file": str(ca),
-        "cert_file": str(cert),
-        "key_file": str(key),
-    }
+    return write_tls_material(tmp_path)
 
 
 def test_init_builds_kwargs_and_creates_schema(monkeypatch) -> None:
@@ -312,8 +302,7 @@ def test_set_and_purge(monkeypatch) -> None:
     # Test set
     cache.set(b"key", 300, b"value")
     assert any(
-        "INSERT INTO" in sql and "ON CONFLICT" in sql
-        for (sql, _p) in conn.last_cursor.executes
+        "INSERT INTO" in sql and "ON CONFLICT" in sql for (sql, _p) in conn.last_cursor.executes
     )
 
     # Test purge
@@ -388,9 +377,7 @@ def test_close_when_connection_attribute_missing(monkeypatch) -> None:
     cache.close()
 
 
-def test_init_warns_when_allow_insecure_without_tls_material(
-    monkeypatch, caplog
-) -> None:
+def test_init_warns_when_allow_insecure_without_tls_material(monkeypatch, caplog) -> None:
     """Brief: allow_insecure with no TLS material logs a plaintext warning."""
     with caplog.at_level(logging.WARNING, logger=postgres_mod.logger.name):
         _init_cache_with_fake_conn(monkeypatch, connect_kwargs={})
@@ -438,8 +425,8 @@ def test_init_tls_kwargs_map_sslmode(monkeypatch, tmp_path) -> None:
     files = _tls_files(tmp_path)
     _cache, _conn, driver = _init_cache_with_fake_conn(monkeypatch, tls=files)
     assert driver.kwargs is not None
-    # Default verify=true, verify_identity=false maps to sslmode=verify-ca.
-    assert driver.kwargs["sslmode"] == "verify-ca"
+    # verify_identity defaults to true, so sslmode is verify-full.
+    assert driver.kwargs["sslmode"] == "verify-full"
     assert driver.kwargs["sslrootcert"] == files["ca_file"]
     assert driver.kwargs["sslcert"] == files["cert_file"]
     assert driver.kwargs["sslkey"] == files["key_file"]

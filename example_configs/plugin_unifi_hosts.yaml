@@ -90,15 +90,22 @@ plugins:
         - id: udm
           url: https://unifi.${DOMAIN}
           api_key: "${UNIFI_API_KEY}"
-          verify_tls: false
-          # tls_ca: keys/unifi-ca.pem
-          # tls_server_name: unifi.example.com
+          # Standard nested TLS block (same keys as the MySQL/PostgreSQL
+          # backends) — the only TLS mechanism. Paths are resolved and
+          # PEM-checked at startup. Legacy flat knobs (verify_tls, tls_ca,
+          # tls_server_name, ...) are removed and fail closed.
+          tls:
+            verify: false  # home console self-signed cert; prefer ca_file:
+            # ca_file: keys/unifi-ca.pem
+            # tls_name: unifi.example.com  # verify cert against this name (SNI)
+            # cert_file / key_file: optional mTLS client certificate pair
         # Site Manager cloud connector example:
         # - id: cloud
         #   url: https://api.ui.com
         #   console_id: YOUR_CONSOLE_ID
         #   api_key: "${UNIFI_SM_API_KEY}"
-        #   verify_tls: true
+        #   tls:
+        #     verify: true
 
 server:
   listen:

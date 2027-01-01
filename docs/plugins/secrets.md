@@ -338,7 +338,9 @@ Aliases: `mysql`, `mariadb`, `mysql_secrets`, `mariadb_secrets`.
 - `tls` (required): nested TLS block (`ca_file`, `cert_file`, `key_file`,
   `verify`, `verify_identity`, `allow_insecure`) mapped to driver `ssl_*`
   connect kwargs; explicit tls fields take precedence over `connect_kwargs`.
-  Missing `tls` fails closed. `tls.allow_insecure: true` with no CA/cert
+  Missing `tls` fails closed. `tls_name` is not supported here (both MySQL
+  drivers verify the connect host); setting it fails startup with a clear
+  error — the PostgreSQL backends are the ones that support `tls_name`. `tls.allow_insecure: true` with no CA/cert
   material is plaintext (also needs top-level `secrets.allow_insecure`); a
   block with CA/cert material classifies as encrypted (see Transport security)
 - Stores TLS/TSIG/token/DNSSEC rows; supports `put()`

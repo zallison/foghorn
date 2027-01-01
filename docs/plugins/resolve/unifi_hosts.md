@@ -57,11 +57,16 @@ plugins:
         - id: udm
           url: https://192.168.1.1
           api_key: "${UNIFI_API_KEY}"
-          verify_tls: false
-          # Prefer pinning the console CA when possible:
-          # verify_tls: true
-          # tls_ca: keys/unifi-ca.pem
-          # tls_server_name: unifi.lan
+          # Default: certificates verify against the connect host. Local
+          # consoles often use a self-signed cert — either disable checking
+          # or pin the console CA (standard nested TLS block, same keys as
+          # the MySQL/PostgreSQL backends):
+          # tls:
+          #   verify: false
+          # tls:
+          #   verify: true
+          #   ca_file: keys/unifi-ca.pem
+          #   # tls_name: unifi.lan  # verify cert against this name (SNI)
 ```
 
 Multiple endpoints are **failover** only. Foghorn talks to the first healthy
@@ -72,14 +77,30 @@ console each reload. For independent consoles you want merged in DNS, configure
 
 ### Plugin-specific
 
-- `endpoints: list`
+- `endpoints: list` (strictly typed: unknown endpoint keys fail at config
+  load, not silently ignored)
   - `id` (optional): Short label preferred in logs and admin UI
   - `url` (required): Console origin or full integration base URL
-  - `api_key` (required): Integration / Site Manager API key (string or secret ref)
+  - `api_key` (required): Integration / Site Manager API key (string or secret
+    ref); `token` / `token_secret` are accepted aliases
   - `console_id` (optional): When `url` is `https://api.ui.com`, builds the
     connector path for that console
-  - `verify_tls` (default true), `tls_ca` / `ca_cert`: TLS settings
-  - `tls_server_name` (aliases `tls_name`, `server_name`): SNI / expected cert hostname
+  - `tls` (optional): nested standard TLS block — `verify`, `ca_file`,
+    `cert_file`, `key_file`, `verify_identity`, `tls_name` (same shape as the
+    MySQL/PostgreSQL backend blocks); the only TLS mechanism, enforced by a
+    strict typed model — unknown keys inside the block fail at config load.
+    When unset, certificates verify against the connect host. Paths are
+    resolved and PEM-checked at startup, so bad TLS material fails closed.
+    `verify_identity` defaults to the value of `verify`; the HTTP client
+    verifies the certificate and its hostname in one step, so contradictory
+    combinations are ignored with a warning. `tls_name` is the hostname the
+    certificate is verified against (sent as SNI) instead of the connect host
+    — honored only when `verify_identity` is true. `cert_file`/`key_file` are
+    passed as mTLS client certificates. `allow_insecure` is not part of this
+    block; `verify: false` is the explicit insecure opt-in. The legacy flat
+    knobs (`verify_tls`, `tls_verify`, `tls_ca`, `ca_cert`, `tls_server_name`,
+    `tls_name`, `server_name`) are removed: an endpoint carrying any of them
+    fails startup with a clear error.
   - `use_ipv4` / `use_ipv6`: Answer with these host IPs for all names from the endpoint
   - `ttl`, `suffix`, `reload_interval_second`: Per-endpoint overrides
   - `site_ids`: Optional per-endpoint site UUID allowlist
@@ -203,9 +224,14 @@ curl -sS ${CURL_K:--k} -H "X-API-KEY: $UNIFI_API_KEY" \
   | jq '.totalCount,.data[0]'
 ```
 
-TLS: local consoles often use a self-signed cert → either `verify_tls: false`
-(sticky insecure notice) or export/trust the console CA via `tls_ca` +
-`tls_server_name`.
+TLS: local consoles often use a self-signed cert → either `tls.verify: false`
+(sticky insecure notice) or export/trust the console CA via `tls.ca_file` +
+`tls.tls_name`. The nested standard `tls:` block (`verify`, `ca_file`,
+`cert_file`, `key_file`, `verify_identity`, `tls_name`) uses the
+MySQL/PostgreSQL-backend key shape and is the only TLS mechanism; see Options
+above. When a console is reached under a different name than its certificate
+presents (or several consoles share one SAN), set `tls_name` to the verified
+hostname.
 
 ### Site Manager / cloud connector key (application + site scope)
 
@@ -232,7 +258,8 @@ endpoints:
     url: https://api.ui.com
     console_id: YOUR_CONSOLE_ID
     api_key: "${UNIFI_SM_API_KEY}"
-    verify_tls: true
+    # tls:
+    #   verify: true
 ```
 
 Or set the full connector URL:
@@ -260,7 +287,7 @@ No client actions, adopt/unadopt, or network mutations.
 
 - Dedicated automation identity; rotate on compromise or admin departure
 - Env/secret plugin refs — never commit raw keys
-- Prefer `tls_ca` over `verify_tls: false` on local consoles
+- Prefer `tls.ca_file` over `tls.verify: false` on local consoles
 - Keep `discovery` / `expose_txt_in_additional` off on untrusted resolvers
   (hostname/MAC leakage)
 - Separate Foghorn plugin instances per security domain if one key must not see

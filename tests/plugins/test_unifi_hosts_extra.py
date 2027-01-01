@@ -10,12 +10,14 @@ Outputs:
 from __future__ import annotations
 
 import ipaddress
+import logging
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from foghorn.plugins.resolve import unifi_hosts as mod
+from tests.helpers.tls_fixtures import write_ca_pem, write_tls_material
 
 V4 = str(ipaddress.IPv4Address(0xC000020A))
 V6 = "fd00::42"
@@ -83,9 +85,7 @@ class _FakeResp:
       - Response with raise_for_status() and json().
     """
 
-    def __init__(
-        self, body: Any = None, content: bytes = b"x", status: int = 200
-    ) -> None:
+    def __init__(self, body: Any = None, content: bytes = b"x", status: int = 200) -> None:
         self._body = body
         self.content = content
         self.status = status
@@ -136,18 +136,25 @@ class _FakeSession:
         params: Any = None,
         headers: Any = None,
         verify: Any = None,
+        cert: Any = None,
         timeout: Any = None,
     ) -> _FakeResp:
         """Brief: Record the call and pop the next canned response.
 
         Inputs:
-          - url/params/headers/verify/timeout: request arguments.
+          - url/params/headers/verify/cert/timeout: request arguments.
         Outputs:
           - Next queued _FakeResp (or an empty one).
         """
 
         self.calls.append(
-            {"url": url, "params": params, "headers": headers, "verify": verify}
+            {
+                "url": url,
+                "params": params,
+                "headers": headers,
+                "verify": verify,
+                "cert": cert,
+            }
         )
         if self.responses:
             return self.responses.pop(0)
@@ -377,21 +384,27 @@ def _publish_ready(**config: Any) -> mod.UnifiHosts:
 # ---------------------------------------------------------------------------
 
 
-def test_endpoint_config_tls_aliases() -> None:
-    """Brief: UnifiEndpointConfig folds tls_name/server_name aliases.
+def test_endpoint_config_no_legacy_tls_fields() -> None:
+    """Brief: the endpoint model declares no legacy flat TLS knobs.
 
     Inputs:
       - None.
     Outputs:
-      - None; asserts tls_server_name population.
+      - None; asserts the tls block is declared and flat fields are gone.
     """
 
-    cfg = mod.UnifiEndpointConfig(url="https://udm.lan", tls_name="sni-a")
-    assert cfg.tls_server_name == "sni-a"
-    cfg2 = mod.UnifiEndpointConfig(url="https://udm.lan", server_name="sni-b")
-    assert cfg2.tls_server_name == "sni-b"
-    cfg3 = mod.UnifiEndpointConfig(url="https://udm.lan")
-    assert cfg3.tls_server_name is None
+    fields = mod.UnifiEndpointConfig.model_fields
+    assert "tls" in fields
+    for legacy in (
+        "verify_tls",
+        "tls_verify",
+        "tls_ca",
+        "ca_cert",
+        "tls_server_name",
+        "tls_name",
+        "server_name",
+    ):
+        assert legacy not in fields
 
 
 def test_normalize_base_url_edge_cases() -> None:
@@ -406,8 +419,7 @@ def test_normalize_base_url_edge_cases() -> None:
     assert mod.normalize_integration_base_url("") == ""
     assert mod.normalize_integration_base_url("   ") == ""
     assert (
-        mod.normalize_integration_base_url("udm.lan")
-        == "https://udm.lan/proxy/network/integration"
+        mod.normalize_integration_base_url("udm.lan") == "https://udm.lan/proxy/network/integration"
     )
     assert (
         mod.normalize_integration_base_url("https://udm.lan//weird")
@@ -484,9 +496,7 @@ def test_client_empty_body_returns_none(monkeypatch: pytest.MonkeyPatch) -> None
       - None; asserts get_json returns None.
     """
 
-    client, _ = _make_client(
-        monkeypatch, responses=[_FakeResp(body={"x": 1}, content=b"")]
-    )
+    client, _ = _make_client(monkeypatch, responses=[_FakeResp(body={"x": 1}, content=b"")])
     assert client.get_json("sites") is None
 
 
@@ -529,9 +539,7 @@ def test_list_paginated_bare_list(monkeypatch: pytest.MonkeyPatch) -> None:
       - None; asserts dict items kept, others skipped.
     """
 
-    client, _ = _make_client(
-        monkeypatch, responses=[_FakeResp(body=[{"a": 1}, "junk", 5])]
-    )
+    client, _ = _make_client(monkeypatch, responses=[_FakeResp(body=[{"a": 1}, "junk", 5])])
     out = client.list_paginated("sites")
     assert out == [{"a": 1}]
 
@@ -545,9 +553,7 @@ def test_list_paginated_missing_data(monkeypatch: pytest.MonkeyPatch) -> None:
       - None; asserts empty output.
     """
 
-    client, _ = _make_client(
-        monkeypatch, responses=[_FakeResp(body={"count": 0, "totalCount": 0})]
-    )
+    client, _ = _make_client(monkeypatch, responses=[_FakeResp(body={"count": 0, "totalCount": 0})])
     out = client.list_paginated("sites")
     assert out == []
 
@@ -563,9 +569,7 @@ def test_list_paginated_bad_total_and_count(monkeypatch: pytest.MonkeyPatch) -> 
 
     client, _ = _make_client(
         monkeypatch,
-        responses=[
-            _FakeResp(body={"data": [{"a": 1}], "totalCount": "oops", "count": "bad"})
-        ],
+        responses=[_FakeResp(body={"data": [{"a": 1}], "totalCount": "oops", "count": "bad"})],
     )
     out = client.list_paginated("sites")
     assert out == [{"a": 1}]
@@ -746,9 +750,7 @@ def test_parse_endpoints_empty_after_normalize(monkeypatch: pytest.MonkeyPatch) 
       - None; asserts empty output when normalizer returns "".
     """
 
-    monkeypatch.setattr(
-        mod, "normalize_integration_base_url", lambda url, console_id=None: ""
-    )
+    monkeypatch.setattr(mod, "normalize_integration_base_url", lambda url, console_id=None: "")
     plugin = _bare()
     out = plugin._parse_endpoints([{"url": "https://x", "api_key": "k"}])
     assert out == []
@@ -785,9 +787,7 @@ def test_parse_endpoints_dict_api_key_resolves(monkeypatch: pytest.MonkeyPatch) 
 
     import foghorn.plugins.secrets.resolve as sec
 
-    monkeypatch.setattr(
-        sec, "resolve_secret_string", lambda ref, prefer=(): "resolved-key"
-    )
+    monkeypatch.setattr(sec, "resolve_secret_string", lambda ref, prefer=(): "resolved-key")
     plugin = _bare()
     out = plugin._parse_endpoints([{"url": "https://a", "api_key": {"ref": "x"}}])
     assert out[0]["api_key"] == "resolved-key"
@@ -894,37 +894,155 @@ def test_parse_endpoints_ttl() -> None:
     assert [ep["ttl"] for ep in out] == [300, None, None, None]
 
 
-def test_parse_endpoints_tls_options(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Brief: verify_tls/tls_verify/tls_ca/ca_cert drive the verify value.
+def test_parse_endpoints_rejects_legacy_tls_knobs() -> None:
+    """Brief: every legacy flat TLS knob fails closed with a clear error.
 
     Inputs:
-      - monkeypatch: pytest monkeypatch fixture.
+      - None.
     Outputs:
-      - None; asserts verify False/False/path/True.
+      - None; asserts ValueError for each removed knob and default verify.
     """
 
-    monkeypatch.setattr(mod, "resolve_plugin_tls_path", lambda p: "/resolved" + p)
     plugin = _bare()
-    out = plugin._parse_endpoints(
-        [
-            {"url": "https://a", "api_key": "k", "verify_tls": False},
-            {"url": "https://b", "api_key": "k", "tls_verify": False},
-            {"url": "https://c", "api_key": "k", "tls_ca": "/ca.pem"},
-            {"url": "https://d", "api_key": "k", "ca_cert": "/ca2.pem"},
-            {"url": "https://e", "api_key": "k"},
-        ]
+    samples = {
+        "verify_tls": False,
+        "tls_verify": False,
+        "tls_ca": "/ca.pem",
+        "ca_cert": "/ca2.pem",
+        "tls_server_name": "sni.example",
+        "tls_name": "sni.example",
+        "server_name": "sni.example",
+    }
+    for knob, value in samples.items():
+        with pytest.raises(ValueError, match="legacy TLS knobs are removed"):
+            plugin._parse_endpoints([{"url": "https://a", "api_key": "k", knob: value}])
+    # Without a tls block the certificate is verified against the host.
+    out = plugin._parse_endpoints([{"url": "https://e", "api_key": "k"}])
+    assert out[0]["verify"] is True
+
+
+def test_load_time_rejects_legacy_tls_knobs() -> None:
+    """Brief: the loader's typed validation rejects removed flat TLS knobs.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts ValueError from _validate_plugin_config for each knob.
+    """
+
+    from foghorn.config.config_parser import _validate_plugin_config
+
+    samples = {
+        "verify_tls": False,
+        "tls_verify": False,
+        "tls_ca": "/ca.pem",
+        "ca_cert": "/ca2.pem",
+        "tls_server_name": "sni.example",
+        "tls_name": "sni.example",
+        "server_name": "sni.example",
+    }
+    for knob, value in samples.items():
+        with pytest.raises(ValueError, match="legacy TLS knobs are removed"):
+            _validate_plugin_config(
+                mod.UnifiHosts,
+                {"endpoints": [{"url": "https://a", "api_key": "k", knob: value}]},
+            )
+
+
+def test_load_time_rejects_unknown_keys() -> None:
+    """Brief: strict models reject unknown endpoint and tls keys at load.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts extra_forbidden errors for both levels.
+    """
+
+    from foghorn.config.config_parser import _validate_plugin_config
+
+    with pytest.raises(ValueError, match="apik_key"):
+        _validate_plugin_config(
+            mod.UnifiHosts,
+            {"endpoints": [{"url": "https://a", "api_key": "k", "apik_key": "typo"}]},
+        )
+    with pytest.raises(ValueError, match="bogus"):
+        _validate_plugin_config(
+            mod.UnifiHosts,
+            {"endpoints": [{"url": "https://a", "api_key": "k", "tls": {"bogus": 1}}]},
+        )
+
+
+def test_load_time_tls_block_types() -> None:
+    """Brief: the tls block enforces its schema types at load time.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts non-mapping tls and non-bool verify are rejected while
+        an empty tls block is accepted.
+    """
+
+    from foghorn.config.config_parser import _validate_plugin_config
+
+    with pytest.raises(ValueError):
+        _validate_plugin_config(
+            mod.UnifiHosts,
+            {"endpoints": [{"url": "https://a", "api_key": "k", "tls": "yes"}]},
+        )
+    with pytest.raises(ValueError):
+        _validate_plugin_config(
+            mod.UnifiHosts,
+            {"endpoints": [{"url": "https://a", "api_key": "k", "tls": {"verify": "maybe"}}]},
+        )
+    validated = _validate_plugin_config(
+        mod.UnifiHosts,
+        {"endpoints": [{"url": "https://a", "api_key": "k", "tls": {}}]},
     )
-    assert [ep["verify"] for ep in out] == [
-        False,
-        False,
-        "/resolved/ca.pem",
-        "/resolved/ca2.pem",
-        True,
-    ]
+    assert validated["endpoints"][0]["tls"] == {
+        "verify": True,
+        "ca_file": None,
+        "cert_file": None,
+        "key_file": None,
+        "verify_identity": None,
+        "tls_name": None,
+    }
+
+
+def test_load_time_token_alias_and_dump_round_trip() -> None:
+    """Brief: token aliases survive validation and the dumped config parses.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts the dumped endpoint feeds _parse_endpoints cleanly.
+    """
+
+    from foghorn.config.config_parser import _validate_plugin_config
+
+    validated = _validate_plugin_config(
+        mod.UnifiHosts,
+        {
+            "endpoints": [
+                {
+                    "url": "https://udm.lan",
+                    "token": "t1",
+                    "tls": {"verify": True, "tls_name": "sni-a"},
+                }
+            ]
+        },
+    )
+    endpoint = validated["endpoints"][0]
+    assert endpoint["token"] == "t1"
+    assert endpoint["api_key"] is None
+
+    plugin = _make_plugin(**validated)
+    parsed = plugin._parse_endpoints(validated["endpoints"])
+    assert parsed[0]["verify"] is True
+    assert parsed[0]["tls_server_name"] == "sni-a"
 
 
 def test_parse_endpoints_misc_fields() -> None:
-    """Brief: id/suffix/site_ids/tls_name/console_id fold into the endpoint.
+    """Brief: id/suffix/site_ids/console_id and the tls block fold in.
 
     Inputs:
       - None.
@@ -941,7 +1059,7 @@ def test_parse_endpoints_misc_fields() -> None:
                 "id": " lab ",
                 "suffix": "Home.Lan",
                 "site_ids": [" s1 ", "", "s2"],
-                "tls_name": "sni-a",
+                "tls": {"tls_name": "sni-a"},
                 "console_id": "c1",
             }
         ]
@@ -952,6 +1070,326 @@ def test_parse_endpoints_misc_fields() -> None:
     assert ep["site_ids"] == ["s1", "s2"]
     assert ep["tls_server_name"] == "sni-a"
     assert ep["url"].endswith("/proxy/network/integration")
+
+
+# ---------------------------------------------------------------------------
+# Nested standard tls block (endpoints)
+# ---------------------------------------------------------------------------
+
+
+def test_endpoint_tls_block_happy_path(tmp_path: Any) -> None:
+    """Brief: ca_file/tls_name drive verify and SNI; cert stays unset.
+
+    Inputs:
+      - tmp_path: pytest tmp dir holding real CA PEM material.
+    Outputs:
+      - None; asserts endpoint verify is the CA path and SNI is set.
+    """
+
+    ca = write_ca_pem(tmp_path)
+    plugin = _bare()
+    out = plugin._parse_endpoints(
+        [
+            {
+                "url": "https://udm.lan",
+                "api_key": "k",
+                "tls": {"ca_file": ca, "tls_name": "udm.example"},
+            }
+        ]
+    )
+    ep = out[0]
+    assert ep["verify"] == ca
+    assert ep["tls_server_name"] == "udm.example"
+    assert ep["cert"] is None
+
+
+def test_endpoint_tls_block_mtls(tmp_path: Any) -> None:
+    """Brief: cert_file/key_file become the requests client cert pair.
+
+    Inputs:
+      - tmp_path: pytest tmp dir holding real CA/client PEM material.
+    Outputs:
+      - None; asserts the cert pair and verify CA path.
+    """
+
+    material = write_tls_material(tmp_path)
+    plugin = _bare()
+    out = plugin._parse_endpoints(
+        [
+            {
+                "url": "https://udm.lan",
+                "api_key": "k",
+                "tls": {
+                    "ca_file": material["ca_file"],
+                    "cert_file": material["cert_file"],
+                    "key_file": material["key_file"],
+                },
+            }
+        ]
+    )
+    ep = out[0]
+    assert ep["verify"] == material["ca_file"]
+    assert ep["cert"] == (material["cert_file"], material["key_file"])
+
+
+def test_endpoint_tls_block_empty_defaults() -> None:
+    """Brief: an empty tls block means defaults (verify on, no SNI/cert).
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts verify True and unset cert/SNI.
+    """
+
+    plugin = _bare()
+    out = plugin._parse_endpoints([{"url": "https://udm.lan", "api_key": "k", "tls": {}}])
+    ep = out[0]
+    assert ep["verify"] is True
+    assert ep["tls_server_name"] is None
+    assert ep["cert"] is None
+
+
+def test_endpoint_tls_block_rejects_unknown_keys() -> None:
+    """Brief: unknown tls keys fail closed with a clear error.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts ValueError naming the unknown key.
+    """
+
+    plugin = _bare()
+    with pytest.raises(ValueError, match=r"unknown tls option\(s\): allow_insecure"):
+        plugin._parse_endpoints(
+            [
+                {
+                    "url": "https://udm.lan",
+                    "api_key": "k",
+                    "tls": {"allow_insecure": True},
+                }
+            ]
+        )
+
+
+def test_endpoint_tls_block_requires_mapping() -> None:
+    """Brief: a non-mapping tls value fails closed.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts ValueError for a scalar tls value.
+    """
+
+    plugin = _bare()
+    with pytest.raises(ValueError, match="tls must be a mapping"):
+        plugin._parse_endpoints([{"url": "https://udm.lan", "api_key": "k", "tls": "yes"}])
+
+
+def test_endpoint_tls_block_rejects_non_bool_flags() -> None:
+    """Brief: verify/verify_identity must be booleans.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts ValueError for a string verify and int verify_identity.
+    """
+
+    plugin = _bare()
+    with pytest.raises(ValueError, match="tls.verify must be true or false"):
+        plugin._parse_endpoints(
+            [{"url": "https://udm.lan", "api_key": "k", "tls": {"verify": "yes"}}]
+        )
+    with pytest.raises(ValueError, match="tls.verify_identity must be true or false"):
+        plugin._parse_endpoints(
+            [{"url": "https://udm.lan", "api_key": "k", "tls": {"verify_identity": 1}}]
+        )
+
+
+def test_endpoint_tls_block_cert_key_pairing(tmp_path: Any) -> None:
+    """Brief: cert_file without key_file (and vice versa) fails closed.
+
+    Inputs:
+      - tmp_path: pytest tmp dir holding real PEM material.
+    Outputs:
+      - None; asserts ValueError for a one-sided pair.
+    """
+
+    material = write_tls_material(tmp_path)
+    plugin = _bare()
+    with pytest.raises(ValueError, match="must be set together"):
+        plugin._parse_endpoints(
+            [
+                {
+                    "url": "https://udm.lan",
+                    "api_key": "k",
+                    "tls": {"cert_file": material["cert_file"]},
+                }
+            ]
+        )
+
+
+def test_endpoint_tls_block_missing_file() -> None:
+    """Brief: a tls path that does not exist fails closed.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts ValueError naming the missing file.
+    """
+
+    plugin = _bare()
+    with pytest.raises(ValueError, match="does not exist"):
+        plugin._parse_endpoints(
+            [
+                {
+                    "url": "https://udm.lan",
+                    "api_key": "k",
+                    "tls": {"ca_file": "/nonexistent/unifi-ca.pem"},
+                }
+            ]
+        )
+
+
+def test_endpoint_tls_block_invalid_pem(tmp_path: Any) -> None:
+    """Brief: garbage CA material fails closed at parse time.
+
+    Inputs:
+      - tmp_path: pytest tmp dir receiving a non-PEM file.
+    Outputs:
+      - None; asserts ValueError for invalid PEM content.
+    """
+
+    bogus = tmp_path / "bogus.pem"
+    bogus.write_text("not a certificate at all\n")
+    plugin = _bare()
+    with pytest.raises(ValueError, match="not a valid PEM"):
+        plugin._parse_endpoints(
+            [
+                {
+                    "url": "https://udm.lan",
+                    "api_key": "k",
+                    "tls": {"ca_file": str(bogus)},
+                }
+            ]
+        )
+
+
+def test_endpoint_tls_block_verify_identity_conflicts(caplog: Any) -> None:
+    """Brief: contradictory verify_identity is ignored with a warning.
+
+    Inputs:
+      - caplog: pytest caplog fixture.
+    Outputs:
+      - None; asserts warnings for both contradiction directions.
+    """
+
+    plugin = _bare()
+    # identity on, verify off → ignored (no cert checking happens at all).
+    with caplog.at_level(logging.WARNING, logger=mod.logger.name):
+        out = plugin._parse_endpoints(
+            [
+                {
+                    "url": "https://udm.lan",
+                    "api_key": "k",
+                    "tls": {"verify": False, "verify_identity": True},
+                }
+            ]
+        )
+    assert out[0]["verify"] is False
+    assert "tls.verify_identity is ignored because tls.verify is false" in caplog.text
+
+    caplog.clear()
+    # identity off, verify on → hostname verification stays enabled.
+    with caplog.at_level(logging.WARNING, logger=mod.logger.name):
+        out = plugin._parse_endpoints(
+            [
+                {
+                    "url": "https://udm.lan",
+                    "api_key": "k",
+                    "tls": {"verify": True, "verify_identity": False},
+                }
+            ]
+        )
+    assert out[0]["verify"] is True
+    assert "hostname verification stays enabled" in caplog.text
+
+
+def test_endpoint_tls_block_tls_name_without_identity(caplog: Any) -> None:
+    """Brief: tls_name with verify_identity off warns it has no effect.
+
+    Inputs:
+      - caplog: pytest caplog fixture.
+    Outputs:
+      - None; asserts the no-effect warning.
+    """
+
+    plugin = _bare()
+    with caplog.at_level(logging.WARNING, logger=mod.logger.name):
+        plugin._parse_endpoints(
+            [
+                {
+                    "url": "https://udm.lan",
+                    "api_key": "k",
+                    "tls": {"verify_identity": False, "tls_name": "udm.example"},
+                }
+            ]
+        )
+    assert "tls_name has no effect" in caplog.text
+
+
+def test_endpoint_tls_block_ca_file_verify_false(tmp_path: Any, caplog: Any) -> None:
+    """Brief: ca_file with verify off warns the CA bundle is unused.
+
+    Inputs:
+      - tmp_path: pytest tmp dir holding real CA PEM material.
+      - caplog: pytest caplog fixture.
+    Outputs:
+      - None; asserts the unused-CA warning and verify False.
+    """
+
+    ca = write_ca_pem(tmp_path)
+    plugin = _bare()
+    with caplog.at_level(logging.WARNING, logger=mod.logger.name):
+        out = plugin._parse_endpoints(
+            [
+                {
+                    "url": "https://udm.lan",
+                    "api_key": "k",
+                    "tls": {"verify": False, "ca_file": ca},
+                }
+            ]
+        )
+    assert out[0]["verify"] is False
+    assert "CA bundle is" in caplog.text
+
+
+def test_client_passes_cert_to_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Brief: the client forwards its cert pair on every request.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+    Outputs:
+      - None; asserts the recorded cert pair.
+    """
+
+    client, sess = _make_client(monkeypatch, cert=("c.pem", "k.pem"))
+    client.get_json("info")
+    assert sess.calls[-1]["cert"] == ("c.pem", "k.pem")
+
+
+def test_endpoint_config_accepts_tls_block() -> None:
+    """Brief: the typed endpoint model carries the tls block through.
+
+    Inputs:
+      - None.
+    Outputs:
+      - None; asserts the tls block is parsed into the strict model.
+    """
+
+    cfg = mod.UnifiEndpointConfig(url="https://udm.lan", tls={"verify": True, "tls_name": "sni-a"})
+    assert cfg.tls is not None
+    assert cfg.tls.verify is True
+    assert cfg.tls.tls_name == "sni-a"
 
 
 # ---------------------------------------------------------------------------
@@ -1089,9 +1527,7 @@ def test_names_for_row_basic_and_suffix() -> None:
     """
 
     plugin = _bare()
-    canonical, names = plugin._names_for_row(
-        name="Host One", mac=MAC, suffix="lab.example"
-    )
+    canonical, names = plugin._names_for_row(name="Host One", mac=MAC, suffix="lab.example")
     assert canonical == "host-one.lab.example"
     assert names == ["host-one.lab.example"]
 
@@ -1380,10 +1816,7 @@ def test_network_allowed_no_filters() -> None:
     """
 
     plugin = _net_plugin()
-    assert (
-        plugin._network_allowed(row_meta={"network_id": "x"}, networks=[], ip_text=V4)
-        is True
-    )
+    assert plugin._network_allowed(row_meta={"network_id": "x"}, networks=[], ip_text=V4) is True
 
 
 def test_network_allowed_identity_resolution() -> None:
@@ -1402,9 +1835,7 @@ def test_network_allowed_identity_resolution() -> None:
     ]
     # Matched by id, name token matches exclude glob → rejected.
     assert (
-        plugin._network_allowed(
-            row_meta={"network_id": "n1"}, networks=networks, ip_text=V4
-        )
+        plugin._network_allowed(row_meta={"network_id": "n1"}, networks=networks, ip_text=V4)
         is False
     )
     # Matched by name case-insensitively → rejected.
@@ -1416,9 +1847,7 @@ def test_network_allowed_identity_resolution() -> None:
     )
     # Unrelated network passes.
     assert (
-        plugin._network_allowed(
-            row_meta={"network_id": "n2"}, networks=networks, ip_text=V4
-        )
+        plugin._network_allowed(row_meta={"network_id": "n2"}, networks=networks, ip_text=V4)
         is True
     )
 
@@ -1435,17 +1864,11 @@ def test_network_allowed_vlan_filters() -> None:
     networks = [{"id": "n1", "name": "Main", "vlan": "10"}]
     exc = _net_plugin(exclude_vlans={"10"})
     assert (
-        exc._network_allowed(
-            row_meta={"network_id": "n1"}, networks=networks, ip_text=V4
-        )
-        is False
+        exc._network_allowed(row_meta={"network_id": "n1"}, networks=networks, ip_text=V4) is False
     )
     inc = _net_plugin(include_vlans={"10"})
     assert (
-        inc._network_allowed(
-            row_meta={"network_id": "n1"}, networks=networks, ip_text=V4
-        )
-        is True
+        inc._network_allowed(row_meta={"network_id": "n1"}, networks=networks, ip_text=V4) is True
     )
     # Inventory vlan wins over the row's own vlan when matched by id.
     assert (
@@ -1457,10 +1880,7 @@ def test_network_allowed_vlan_filters() -> None:
     # A matched network without the included vlan fails.
     no_vlan = [{"id": "n2", "name": "Main", "vlan": ""}]
     assert (
-        inc._network_allowed(
-            row_meta={"network_id": "n2"}, networks=no_vlan, ip_text=V4
-        )
-        is False
+        inc._network_allowed(row_meta={"network_id": "n2"}, networks=no_vlan, ip_text=V4) is False
     )
 
 
@@ -1493,17 +1913,11 @@ def test_network_allowed_include_net_match() -> None:
     networks = [{"id": "n1", "name": "Guest-Net", "vlan": ""}]
     inc = _net_plugin(include_networks=["guest-*"])
     assert (
-        inc._network_allowed(
-            row_meta={"network_id": "n1"}, networks=networks, ip_text=V4
-        )
-        is True
+        inc._network_allowed(row_meta={"network_id": "n1"}, networks=networks, ip_text=V4) is True
     )
     inc2 = _net_plugin(include_networks=["other"])
     assert (
-        inc2._network_allowed(
-            row_meta={"network_id": "n1"}, networks=networks, ip_text=V4
-        )
-        is False
+        inc2._network_allowed(row_meta={"network_id": "n1"}, networks=networks, ip_text=V4) is False
     )
 
 

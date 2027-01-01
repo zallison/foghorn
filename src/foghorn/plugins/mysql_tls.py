@@ -13,13 +13,16 @@ Inputs:
       - key_file (str): Optional client private key path (PEM). Must be
         provided together with cert_file.
       - verify (bool): Verify the server certificate (default: true).
-      - verify_identity (bool): Opt-in hostname verification (default: false).
+      - verify_identity (bool): Verify the server certificate hostname
+        (default: true, following verify; ignored with a warning when verify
+        is false).
       - allow_insecure (bool): When true, plaintext (no TLS kwargs) is
         permitted. When false/absent, TLS is required.
 
 Outputs:
   - Parsed TLS mappings with absolute, existence-checked paths and normalized
-    flags. A missing ``tls`` block raises (fail closed).
+    flags. A missing ``tls`` block raises (fail closed). File contents are
+    validated as PEM at parse time.
   - Driver ``connect`` kwargs translated from a parsed TLS mapping.
 
 Notes:
@@ -29,19 +32,32 @@ Notes:
       cert_file -> ssl_cert
       key_file  -> ssl_key
       verify    -> ssl_verify_cert
-      verify_identity -> ssl_verify_identity (when true)
+      verify_identity -> ssl_verify_identity (when true and the driver
+        supports it; the mariadb driver has no such keyword, so Foghorn warns
+        and skips it instead of failing at connect time)
   - TLS is required by default. Operators must set ``tls.allow_insecure: true``
     to permit plaintext connections.
   - mysql-connector-python requires ssl_cert/ssl_key both or neither; the
     parse step enforces that for both drivers with a clearer error.
+  - PEM contents are validated at parse time: ca_file via
+    ``ssl.load_verify_locations`` and the cert/key pair via
+    ``ssl.load_cert_chain``. Invalid or mismatched material raises ValueError;
+    passphrase-encrypted keys fail the same way (drivers cannot prompt).
   - Explicit ``tls`` fields take precedence over ``connect_kwargs``.
+  - tls_name is not a supported option: both MySQL drivers verify the connect
+    host and cannot override the verification hostname, so setting tls_name
+    fails at startup with a clear error. The PostgreSQL backend supports
+    tls_name (libpq host/hostaddr split).
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import ssl
 from typing import Any
+
+from foghorn.plugins.db_drivers import mysql_driver_supports_verify_identity
 
 _TLS_PATH_FIELDS: tuple[str, ...] = ("ca_file", "cert_file", "key_file")
 _TLS_OPTION_KEYS: frozenset[str] = frozenset(
@@ -87,11 +103,53 @@ def _resolve_tls_path(raw: object, *, field: str, location: str) -> str:
         with open(path, "rb"):
             pass
     except OSError as exc:
-        raise ValueError(
-            f"{location}: tls.{field} file {path!r} is not readable: {exc}"
-        ) from exc
+        raise ValueError(f"{location}: tls.{field} file {path!r} is not readable: {exc}") from exc
 
     return path
+
+
+def _validate_tls_material(tls: dict[str, Any], *, location: str) -> None:
+    """Brief: Verify PEM content of the configured TLS files.
+
+    Inputs:
+      - tls: Parsed TLS mapping with resolved absolute paths.
+      - location: Config location prefix used in error messages.
+
+    Outputs:
+      - None.
+
+    Raises:
+      - ValueError: When ca_file is not a parseable PEM certificate bundle, or
+        when cert_file/key_file do not form a loadable client certificate pair.
+        Mismatched keys and passphrase-encrypted keys fail the same way (the
+        drivers cannot prompt for a passphrase either).
+
+    Notes:
+      - Error messages name the field and path; key material is never included.
+    """
+
+    ca_file = tls.get("ca_file")
+    if ca_file:
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cafile=str(ca_file))
+        except (ssl.SSLError, ValueError, OSError) as exc:
+            raise ValueError(
+                f"{location}: tls.ca_file file {ca_file!r} is not a valid PEM "
+                f"certificate bundle: {exc}"
+            ) from exc
+
+    cert_file = tls.get("cert_file")
+    key_file = tls.get("key_file")
+    if cert_file and key_file:
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_cert_chain(
+                certfile=str(cert_file), keyfile=str(key_file)
+            )
+        except (ssl.SSLError, ValueError, OSError) as exc:
+            raise ValueError(
+                f"{location}: tls.cert_file/tls.key_file do not form a valid "
+                f"PEM client certificate pair: {exc}"
+            ) from exc
 
 
 def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
@@ -109,11 +167,18 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
     Raises:
       - ValueError: When tls is missing, not a mapping, contains unknown keys,
         is empty without allow_insecure, has non-bool flags, provides only one
-        of cert_file/key_file, or names a missing/unreadable file.
+        of cert_file/key_file, names a missing/unreadable file, or names file
+        content that is not valid PEM material.
 
     Notes:
       - TLS is required unless ``allow_insecure: true``. A missing tls block
         always fails closed.
+      - ``verify_identity`` defaults to the value of ``verify``: an explicit
+        ``verify_identity: true`` together with ``verify: false`` is ignored
+        with a warning (neither driver can express hostname checking without
+        certificate verification).
+      - File contents are validated as PEM (ca_file bundle and client
+        cert/key pair) so bad material fails at startup, not at connect time.
     """
 
     if raw is None:
@@ -126,6 +191,15 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
         raise ValueError(
             f"{location}: tls must be a mapping with optional keys "
             "ca_file, cert_file, key_file, verify, verify_identity, allow_insecure"
+        )
+
+    if "tls_name" in raw:
+        raise ValueError(
+            f"{location}: tls.tls_name is not supported by MySQL/MariaDB "
+            "backends: both drivers verify the connect host and cannot "
+            "override the verification hostname. Remove tls_name, or use the "
+            "PostgreSQL backend, which supports tls_name via libpq "
+            "host/hostaddr."
         )
 
     unknown = sorted(str(key) for key in raw if key not in _TLS_OPTION_KEYS)
@@ -152,19 +226,33 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
     verify_raw = raw.get("verify", True)
     if not isinstance(verify_raw, bool):
         raise ValueError(
-            f"{location}: tls.verify must be true or false, "
-            f"got {type(verify_raw).__name__}"
+            f"{location}: tls.verify must be true or false, " f"got {type(verify_raw).__name__}"
         )
-    verify_identity_raw = raw.get("verify_identity", False)
-    if not isinstance(verify_identity_raw, bool):
+    verify_identity_raw = raw.get("verify_identity", None)
+    if verify_identity_raw is not None and not isinstance(verify_identity_raw, bool):
         raise ValueError(
             f"{location}: tls.verify_identity must be true or false, "
             f"got {type(verify_identity_raw).__name__}"
         )
 
+    if verify_identity_raw is None:
+        # Default: hostname verification follows certificate verification.
+        verify_identity = bool(verify_raw)
+    else:
+        verify_identity = bool(verify_identity_raw)
+        if verify_identity and not verify_raw:
+            # Hostname checking without certificate verification is not a
+            # state mysql-connector-python accepts (check_hostname without
+            # verify raises), so the request is ignored with a warning.
+            logging.getLogger(__name__).warning(
+                "%s: tls.verify_identity is ignored because tls.verify is false",
+                location,
+            )
+            verify_identity = False
+
     tls: dict[str, Any] = {
         "verify": verify_raw,
-        "verify_identity": verify_identity_raw,
+        "verify_identity": verify_identity,
         "allow_insecure": bool(allow_insecure_raw),
     }
     for field in _TLS_PATH_FIELDS:
@@ -179,25 +267,41 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
             "(client certificate authentication requires both certificate and key)"
         )
 
+    _validate_tls_material(tls, location=location)
+
+    if tls.get("ca_file") and bool(tls.get("verify", True)) and not verify_identity:
+        logging.getLogger(__name__).warning(
+            "%s: tls.ca_file is set but tls.verify_identity is false; "
+            "hostname is not verified against the certificate",
+            location,
+        )
+
     return tls
 
 
-def build_tls_connect_kwargs(tls: dict[str, Any] | None) -> dict[str, Any]:
+def build_tls_connect_kwargs(
+    tls: dict[str, Any] | None, *, driver_mod: object | None = None
+) -> dict[str, Any]:
     """Brief: Translate a parsed TLS block into driver ``connect`` kwargs.
 
     Inputs:
       - tls: Parsed TLS mapping from parse_tls_block, or None.
+      - driver_mod: Optional selected driver module. When given and the driver
+        cannot honor tls.verify_identity (mariadb), the keyword is skipped
+        with a warning instead of raising TypeError at connect time.
 
     Outputs:
-      - dict: Driver kwargs (ssl_ca/ssl_cert/ssl_key/ssl_verify_cert when TLS
-        is active). Empty dict when plaintext is explicitly allowed via
-        allow_insecure and no TLS material is configured.
+      - dict: Driver kwargs (ssl_ca/ssl_cert/ssl_key/ssl_verify_cert and
+        ssl_verify_identity when TLS is active). Empty dict when plaintext is
+        explicitly allowed via allow_insecure and no TLS material is
+        configured.
 
     Notes:
-      - Both supported drivers use these keyword names; absolute paths
-        satisfy mariadb's requirement for all TLS files.
+      - Both supported drivers use these keyword names, except
+        ssl_verify_identity: the mariadb (Connector/Python) driver rejects it.
       - ssl_verify_cert is set explicitly because both drivers default it
         to False.
+      - Absolute paths satisfy mariadb's requirement for all TLS files.
     """
 
     if not tls:
@@ -212,13 +316,14 @@ def build_tls_connect_kwargs(tls: dict[str, Any] | None) -> dict[str, Any]:
         "ssl_verify_cert": bool(tls.get("verify", True)),
     }
     if bool(tls.get("verify_identity", False)):
-        kwargs["ssl_verify_identity"] = True
-    elif tls.get("ca_file") and not bool(tls.get("verify_identity", False)):
-        logging.getLogger(__name__).warning(
-            "%s: tls.ca_file is set but tls.verify_identity is false; "
-            "hostname is not verified against the certificate",
-            "mysql_tls",
-        )
+        if driver_mod is None or mysql_driver_supports_verify_identity(driver_mod):
+            kwargs["ssl_verify_identity"] = True
+        else:
+            logging.getLogger(__name__).warning(
+                "tls.verify_identity is enabled but the %s driver does not "
+                "support hostname verification",
+                getattr(driver_mod, "__name__", "configured"),
+            )
     if tls.get("ca_file"):
         kwargs["ssl_ca"] = tls["ca_file"]
     if tls.get("cert_file"):
@@ -241,16 +346,14 @@ def describe_tls_state(tls: dict[str, Any] | None) -> str:
 
     if not tls:
         return "TLS disabled"
-    if bool(tls.get("allow_insecure")) and not any(
-        tls.get(field) for field in _TLS_PATH_FIELDS
-    ):
+    if bool(tls.get("allow_insecure")) and not any(tls.get(field) for field in _TLS_PATH_FIELDS):
         return "TLS disabled (allow_insecure=true)"
 
     parts: list[str] = []
     if tls.get("ca_file"):
-        parts.append(f"CA={tls['ca_file']}")
+        parts.append("ca_file")
     if tls.get("cert_file"):
-        parts.append(f"client cert={tls['cert_file']}")
+        parts.append("cert_file")
     parts.append(f"verify={str(bool(tls.get('verify', True))).lower()}")
     if bool(tls.get("verify_identity")):
         parts.append("verify_identity=true")
@@ -284,9 +387,7 @@ def log_connection_tls_status(
         return
 
     if tls and bool(tls.get("allow_insecure")):
-        logger_obj.warning(
-            "connected without TLS; allowed because tls.allow_insecure is true"
-        )
+        logger_obj.warning("connected without TLS; allowed because tls.allow_insecure is true")
         return
 
     logger_obj.warning(

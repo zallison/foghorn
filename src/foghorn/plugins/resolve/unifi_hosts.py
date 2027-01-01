@@ -12,7 +12,9 @@ from __future__ import annotations
 import fnmatch
 import ipaddress
 import logging
+import os
 import re
+import ssl
 from typing import Any
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -27,7 +29,6 @@ from foghorn.plugins.resolve.hosts_common import (
     apply_address_limit,
     build_hosts_admin_descriptor,
     discovery_owner,
-    fold_tls_aliases,
     get_sni_session,
     hosts_admin_page_base_title,
     ip_passes_cidr_filters,
@@ -64,32 +65,298 @@ _PURE_MAC_RE = re.compile(
 
 _INTEGRATION_SUFFIX = "/proxy/network/integration"
 
+# Nested ``tls`` block option keys for endpoints: the same standard shape as
+# the MySQL/PostgreSQL backend tls blocks (foghorn.plugins.mysql_tls /
+# postgres_tls). ``allow_insecure`` is deliberately not part of this block:
+# ``verify: false`` is UniFi's explicit insecure opt-in (encryption stays on,
+# certificate checking is skipped).
+_TLS_OPTION_KEYS: frozenset[str] = frozenset(
+    {
+        "verify",
+        "ca_file",
+        "cert_file",
+        "key_file",
+        "verify_identity",
+        "tls_name",
+    }
+)
+_TLS_PATH_FIELDS: tuple[str, ...] = ("ca_file", "cert_file", "key_file")
+
+# Endpoint-level flat TLS knobs from before the nested tls block. They are
+# removed; an endpoint config still carrying any of them fails closed with a
+# clear pointer to the block (a silent ignore would flip verify back on).
+_LEGACY_TLS_KEYS: frozenset[str] = frozenset(
+    {
+        "verify_tls",
+        "tls_verify",
+        "tls_ca",
+        "ca_cert",
+        "tls_server_name",
+        "tls_name",
+        "server_name",
+    }
+)
+
+
+def _resolve_tls_file(raw: object, *, field: str, location: str) -> str:
+    """Brief: Validate and resolve one TLS file path from an endpoint tls block.
+
+    Inputs:
+      - raw: Candidate value for ca_file/cert_file/key_file.
+      - field: Config field name used in error messages.
+      - location: Endpoint label prefix used in error messages.
+
+    Outputs:
+      - str: Resolved path with existence and readability checked.
+
+    Raises:
+      - ValueError: When the value is not a non-empty string, or the file is
+        missing, not a regular file, or not readable.
+    """
+
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(
+            f"{location}: tls.{field} must be a non-empty file path string, "
+            f"got {type(raw).__name__}"
+        )
+    path = resolve_plugin_tls_path(raw.strip())
+    if not os.path.exists(path):
+        raise ValueError(f"{location}: tls.{field} file {path!r} does not exist")
+    if not os.path.isfile(path):
+        raise ValueError(f"{location}: tls.{field} file {path!r} is not a regular file")
+    try:
+        with open(path, "rb"):
+            pass
+    except OSError as exc:
+        raise ValueError(f"{location}: tls.{field} file {path!r} is not readable: {exc}") from exc
+    return path
+
+
+def _validate_tls_material(tls: dict[str, Any], *, location: str) -> None:
+    """Brief: Verify PEM content of the configured endpoint TLS files.
+
+    Inputs:
+      - tls: Parsed tls mapping with resolved paths.
+      - location: Endpoint label prefix used in error messages.
+
+    Outputs:
+      - None.
+
+    Raises:
+      - ValueError: When ca_file is not a parseable PEM certificate bundle, or
+        cert_file/key_file do not form a loadable client certificate pair.
+        Mismatched keys and passphrase-encrypted keys fail the same way (the
+        client cannot prompt for a passphrase either).
+    """
+
+    ca_file = tls.get("ca_file")
+    if ca_file:
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cafile=str(ca_file))
+        except (ssl.SSLError, ValueError, OSError) as exc:
+            raise ValueError(
+                f"{location}: tls.ca_file file {ca_file!r} is not a valid PEM "
+                f"certificate bundle: {exc}"
+            ) from exc
+
+    cert_file = tls.get("cert_file")
+    key_file = tls.get("key_file")
+    if cert_file and key_file:
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_cert_chain(
+                certfile=str(cert_file), keyfile=str(key_file)
+            )
+        except (ssl.SSLError, ValueError, OSError) as exc:
+            raise ValueError(
+                f"{location}: tls.cert_file/tls.key_file do not form a valid "
+                f"PEM client certificate pair: {exc}"
+            ) from exc
+
+
+def _parse_endpoint_tls(raw: object, *, location: str) -> dict[str, Any]:
+    """Brief: Validate and normalize the nested ``tls`` block of one endpoint.
+
+    Inputs:
+      - raw: Raw ``tls`` mapping from the endpoint config (the only TLS
+        mechanism; legacy flat knobs are rejected by the caller).
+      - location: Endpoint label prefix used in error and warning messages.
+
+    Outputs:
+      - dict: Mapping with verify, verify_identity, tls_name (when set), and
+        ca_file/cert_file/key_file (resolved paths or absent).
+
+    Raises:
+      - ValueError: When tls is not a mapping, contains unknown keys, has
+        non-bool flags, provides only one of cert_file/key_file, names a
+        missing/unreadable file, or names content that is not valid PEM.
+
+    Notes:
+      - ``verify_identity`` defaults to the value of ``verify``. The HTTP
+        client verifies the certificate and its hostname in one step, so an
+        explicit ``verify_identity`` that contradicts ``verify`` is ignored
+        with a warning in either direction.
+      - ``tls_name`` is the hostname to verify the certificate against (and
+        send as SNI) instead of the connect host; honored only when
+        ``verify_identity`` is true.
+      - PEM contents are validated at parse time so bad material fails at
+        startup, not at first request.
+    """
+
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"{location}: tls must be a mapping with optional keys "
+            "verify, ca_file, cert_file, key_file, verify_identity, tls_name"
+        )
+
+    unknown = sorted(str(key) for key in raw if key not in _TLS_OPTION_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{location}: unknown tls option(s): {', '.join(unknown)}; "
+            "allowed keys are verify, ca_file, cert_file, key_file, "
+            "verify_identity, tls_name"
+        )
+
+    verify_raw = raw.get("verify", True)
+    if not isinstance(verify_raw, bool):
+        raise ValueError(
+            f"{location}: tls.verify must be true or false, got {type(verify_raw).__name__}"
+        )
+    verify_identity_raw = raw.get("verify_identity", None)
+    if verify_identity_raw is not None and not isinstance(verify_identity_raw, bool):
+        raise ValueError(
+            f"{location}: tls.verify_identity must be true or false, "
+            f"got {type(verify_identity_raw).__name__}"
+        )
+
+    if verify_identity_raw is None:
+        # Default: hostname verification follows certificate verification.
+        verify_identity = bool(verify_raw)
+    else:
+        verify_identity = bool(verify_identity_raw)
+        if verify_identity and not verify_raw:
+            logger.warning(
+                "%s: tls.verify_identity is ignored because tls.verify is false "
+                "(no certificate checking happens when verification is off)",
+                location,
+            )
+            verify_identity = False
+        elif not verify_identity and verify_raw:
+            # requests verifies the CA and the certificate hostname in a
+            # single step; there is no CA-only mode, so hostname checking
+            # stays enabled.
+            logger.warning(
+                "%s: tls.verify_identity is false but tls.verify is true; the "
+                "HTTP client always verifies the certificate hostname, so "
+                "hostname verification stays enabled",
+                location,
+            )
+
+    tls_name_raw = raw.get("tls_name")
+    tls_name: str | None = None
+    if tls_name_raw is not None:
+        if not isinstance(tls_name_raw, str):
+            raise ValueError(
+                f"{location}: tls.tls_name must be a hostname string, got "
+                f"{type(tls_name_raw).__name__}"
+            )
+        tls_name = tls_name_raw.strip()
+        if not tls_name:
+            raise ValueError(f"{location}: tls.tls_name must be a non-empty hostname")
+
+    tls: dict[str, Any] = {"verify": verify_raw, "verify_identity": verify_identity}
+    if tls_name is not None:
+        tls["tls_name"] = tls_name
+    for field in _TLS_PATH_FIELDS:
+        value = raw.get(field)
+        if value is None:
+            continue
+        tls[field] = _resolve_tls_file(value, field=field, location=location)
+
+    if bool(tls.get("cert_file")) != bool(tls.get("key_file")):
+        raise ValueError(
+            f"{location}: tls.cert_file and tls.key_file must be set together "
+            "(client certificate authentication requires both certificate and key)"
+        )
+
+    _validate_tls_material(tls, location=location)
+
+    if tls.get("ca_file") and not verify_raw:
+        logger.warning(
+            "%s: tls.ca_file is set but tls.verify is false; the CA bundle is "
+            "unused because certificate verification is disabled",
+            location,
+        )
+    if tls_name is not None and not verify_identity:
+        logger.warning(
+            "%s: tls.tls_name is set but hostname verification is disabled "
+            "(tls.verify_identity is false); tls_name has no effect",
+            location,
+        )
+
+    return tls
+
+
+class UnifiEndpointTlsConfig(BaseModel):
+    """Brief: Nested standard TLS block for one UniFi endpoint.
+
+    Inputs:
+      - verify / ca_file / cert_file / key_file / verify_identity / tls_name.
+
+    Outputs:
+      - UnifiEndpointTlsConfig model (strict: unknown keys are rejected).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    verify: bool = Field(
+        default=True,
+        description="Verify the console TLS certificate; false disables checking.",
+    )
+    ca_file: str | None = Field(default=None, description="Optional CA bundle path used to verify.")
+    cert_file: str | None = Field(
+        default=None, description="Optional mTLS client certificate path."
+    )
+    key_file: str | None = Field(default=None, description="Optional mTLS client key path.")
+    verify_identity: bool | None = Field(
+        default=None,
+        description="Hostname-verification toggle; defaults to verify.",
+    )
+    tls_name: str | None = Field(
+        default=None,
+        description="Hostname the certificate is verified against (sent as SNI).",
+    )
+
 
 class UnifiEndpointConfig(BaseModel):
     """Brief: Per-endpoint UniFi Network Integration API settings.
 
     Inputs:
       - url: Console origin (https://udm.lan) or full integration base URL.
-      - api_key: Integration / Site Manager API key (string or secret ref).
+      - api_key: Integration / Site Manager API key (string or secret ref);
+        token / token_secret are accepted aliases.
       - console_id: Optional; when set with a bare api.ui.com host, builds the
         cloud connector path.
-      - verify_tls: Verify HTTPS certificates (default True).
-      - tls_ca: Optional CA bundle path.
-      - tls_server_name: SNI / expected cert hostname (aliases: tls_name, server_name).
+      - tls: Optional nested standard TLS block (UnifiEndpointTlsConfig) — the
+        only TLS mechanism; strict, unknown keys are rejected. When unset,
+        certificates are verified against the connect host (default). The
+        legacy flat knobs (verify_tls, tls_verify, tls_ca, ca_cert,
+        tls_server_name, tls_name, server_name) are removed and fail closed.
       - use_ipv4 / use_ipv6: Optional host IP overrides for all published names.
       - ttl / suffix / reload_interval_second: Per-endpoint overrides.
       - site_ids: Optional site UUID allowlist for this endpoint.
 
     Outputs:
-      - UnifiEndpointConfig instance.
+      - UnifiEndpointConfig instance (strict: unknown keys are rejected).
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     url: str
     api_key: str | dict[str, object] | None = None
+    token: str | dict[str, object] | None = None
+    token_secret: str | dict[str, object] | None = None
     console_id: str | None = None
-    verify_tls: bool = True
-    tls_ca: str | None = None
-    tls_server_name: str | None = None
+    tls: UnifiEndpointTlsConfig | None = None
     use_ipv4: str | None = None
     use_ipv6: str | None = None
     ttl: int | None = Field(default=None, ge=0)
@@ -100,22 +367,29 @@ class UnifiEndpointConfig(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _coerce_tls_aliases(cls, data: Any) -> Any:
-        """Brief: Map tls_name/server_name onto tls_server_name.
+    def _reject_legacy_tls_knobs(cls, data: Any) -> Any:
+        """Brief: Fail closed on removed legacy flat TLS knobs.
 
         Inputs:
-          - data: Raw endpoint mapping or other value.
+          - data: Raw endpoint mapping (or other value).
         Outputs:
-          - Mapping with SNI aliases folded, or the original value.
+          - The mapping unchanged, or raises when a legacy knob is present.
+
+        Raises:
+          - ValueError: When the endpoint still carries a removed legacy flat
+            TLS knob (verify_tls, tls_verify, tls_ca, ca_cert, tls_server_name,
+            tls_name, server_name). A nested ``tls.tls_name`` is not affected.
         """
 
-        return fold_tls_aliases(
-            data,
-            pairs=(
-                ("tls_name", "tls_server_name"),
-                ("server_name", "tls_server_name"),
-            ),
-        )
+        if isinstance(data, dict):
+            legacy = sorted(str(key) for key in data if key in _LEGACY_TLS_KEYS)
+            if legacy:
+                raise ValueError(
+                    f"legacy TLS knobs are removed ({', '.join(legacy)}); use the "
+                    "nested tls block (verify, ca_file, cert_file, key_file, "
+                    "verify_identity, tls_name)"
+                )
+        return data
 
 
 class UnifiHostsConfig(BaseModel):
@@ -381,6 +655,7 @@ class _UnifiClient:
         api_key: str,
         verify: bool | str,
         tls_server_name: str | None = None,
+        cert: tuple[str, str] | None = None,
         timeout: float = 15.0,
         page_limit: int = 200,
         label: str | None = None,
@@ -393,6 +668,7 @@ class _UnifiClient:
         self.page_limit = max(1, min(200, int(page_limit)))
         sni = str(tls_server_name or "").strip() or None
         self.tls_server_name = sni
+        self.cert = cert
         self._session = get_sni_session(sni)
         self._session.verify = verify
         if verify is False:
@@ -443,6 +719,7 @@ class _UnifiClient:
             params=params,
             headers=headers,
             verify=self.verify,
+            cert=self.cert,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -508,9 +785,7 @@ class _UnifiClient:
                 break
             # Safety: avoid infinite loops on broken totalCount.
             if offset > 100_000:
-                logger.warning(
-                    "pagination safety stop at offset=%s for %s", offset, path
-                )
+                logger.warning("pagination safety stop at offset=%s for %s", offset, path)
                 break
         return out
 
@@ -580,9 +855,7 @@ class UnifiHosts(DynamicHostsPlugin):
         self._init_dynamic_hosts_state(default_ttl=60 if ttl_cfg is None else ttl_cfg)
         self._suffix = normalize_suffix(self.config.get("suffix"))
         self._discovery = bool(self.config.get("discovery", False))
-        self._expose_txt_in_additional = bool(
-            self.config.get("expose_txt_in_additional", False)
-        )
+        self._expose_txt_in_additional = bool(self.config.get("expose_txt_in_additional", False))
         self._include_clients = bool(self.config.get("include_clients", True))
         self._include_devices = bool(self.config.get("include_devices", True))
         self._publish_mac = bool(self.config.get("publish_mac", False))
@@ -604,12 +877,8 @@ class UnifiHosts(DynamicHostsPlugin):
         else:
             self._address_limit = max(0, address_limit_raw)
 
-        self._include_kinds = {
-            k for k in parse_str_list(self.config.get("include_kinds")) if k
-        }
-        self._exclude_kinds = {
-            k for k in parse_str_list(self.config.get("exclude_kinds")) if k
-        }
+        self._include_kinds = {k for k in parse_str_list(self.config.get("include_kinds")) if k}
+        self._exclude_kinds = {k for k in parse_str_list(self.config.get("exclude_kinds")) if k}
         self._include_types = parse_str_list(self.config.get("include_types"))
         self._exclude_types = parse_str_list(self.config.get("exclude_types"))
 
@@ -625,17 +894,15 @@ class UnifiHosts(DynamicHostsPlugin):
                 state_items = [str(x) for x in raw_states]
             else:
                 state_items = [str(raw_states)]
-            self._include_states = [
-                s.strip().upper() for s in state_items if str(s).strip()
-            ] or ["ONLINE"]
+            self._include_states = [s.strip().upper() for s in state_items if str(s).strip()] or [
+                "ONLINE"
+            ]
         else:
             self._include_states = [
                 s.upper() for s in parse_str_list(raw_inc_states, lower=False) if s
             ]
         self._exclude_states = {
-            s.upper()
-            for s in parse_str_list(self.config.get("exclude_states"), lower=False)
-            if s
+            s.upper() for s in parse_str_list(self.config.get("exclude_states"), lower=False) if s
         }
 
         self._site_ids = {
@@ -655,17 +922,11 @@ class UnifiHosts(DynamicHostsPlugin):
         }
         self._exclude_site_names = {
             str(x).strip().lower()
-            for x in as_list(
-                self.config.get("exclude_site_names"), "exclude_site_names"
-            )
+            for x in as_list(self.config.get("exclude_site_names"), "exclude_site_names")
             if str(x).strip()
         }
-        self._include_names = parse_str_list(
-            self.config.get("include_names"), lower=False
-        )
-        self._exclude_names = parse_str_list(
-            self.config.get("exclude_names"), lower=False
-        )
+        self._include_names = parse_str_list(self.config.get("include_names"), lower=False)
+        self._exclude_names = parse_str_list(self.config.get("exclude_names"), lower=False)
         self._include_macs = {
             normalize_mac_key(x)
             for x in as_list(self.config.get("include_macs"), "include_macs")
@@ -676,12 +937,8 @@ class UnifiHosts(DynamicHostsPlugin):
             for x in as_list(self.config.get("exclude_macs"), "exclude_macs")
             if normalize_mac_key(x)
         }
-        self._include_networks = parse_str_list(
-            self.config.get("include_networks"), lower=False
-        )
-        self._exclude_networks = parse_str_list(
-            self.config.get("exclude_networks"), lower=False
-        )
+        self._include_networks = parse_str_list(self.config.get("include_networks"), lower=False)
+        self._exclude_networks = parse_str_list(self.config.get("exclude_networks"), lower=False)
         self._include_vlans = {
             str(x).strip()
             for x in as_list(self.config.get("include_vlans"), "include_vlans")
@@ -744,13 +1001,18 @@ class UnifiHosts(DynamicHostsPlugin):
             if not isinstance(raw_item, dict):
                 logger.warning("ignoring non-mapping endpoint %r", raw_item)
                 continue
-            item = fold_tls_aliases(
-                raw_item,
-                pairs=(
-                    ("tls_name", "tls_server_name"),
-                    ("server_name", "tls_server_name"),
-                ),
-            )
+            item = raw_item
+            # Legacy flat TLS knobs are removed; an endpoint still carrying
+            # any of them fails closed (a silent ignore would flip
+            # verification back on or silently unpin the CA).
+            legacy = sorted(str(key) for key in item if key in _LEGACY_TLS_KEYS)
+            if legacy:
+                raise ValueError(
+                    f"endpoint {item.get('url')!r}: legacy TLS knobs are removed "
+                    f"({', '.join(legacy)}); use the nested tls block "
+                    "(verify, ca_file, cert_file, key_file, verify_identity, "
+                    "tls_name)"
+                )
             url_raw = str(item.get("url") or "").strip()
             if not url_raw:
                 logger.warning("endpoint missing url; skipping %r", item)
@@ -776,17 +1038,12 @@ class UnifiHosts(DynamicHostsPlugin):
                 except Exception:
                     api_key = None
             else:
-                api_key = (
-                    str(api_key_raw).strip() if api_key_raw is not None else None
-                ) or None
+                api_key = (str(api_key_raw).strip() if api_key_raw is not None else None) or None
             if not api_key:
                 logger.warning("endpoint %s needs api_key", base_url)
                 continue
 
-            if (
-                "reload_interval_second" in item
-                and item.get("reload_interval_second") is not None
-            ):
+            if "reload_interval_second" in item and item.get("reload_interval_second") is not None:
                 interval_raw = item.get("reload_interval_second")
             else:
                 interval_raw = self.config.get("reload_interval_second", 120.0)
@@ -831,31 +1088,44 @@ class UnifiHosts(DynamicHostsPlugin):
                 except (TypeError, ValueError):
                     logger.warning("invalid ttl %r for %s", ttl_raw, base_url)
 
-            verify_tls = bool(item.get("verify_tls", True))
-            # Also accept tls_verify alias (k8s/docker style).
-            if "tls_verify" in item and "verify_tls" not in item:
-                verify_tls = bool(item.get("tls_verify"))
-            tls_ca = (
-                str(item.get("tls_ca") or item.get("ca_cert") or "").strip() or None
-            )
-            if tls_ca:
-                tls_ca = resolve_plugin_tls_path(tls_ca)
-            verify: bool | str
-            if not verify_tls:
-                verify = False
-            elif tls_ca:
-                verify = tls_ca
-            else:
-                verify = True
+            # The nested tls block is the only TLS mechanism (legacy flat
+            # knobs are rejected above). Errors raise so bad TLS material
+            # fails startup (respecting the plugin's abort_on_failure), not
+            # first request.
+            tls_raw = item.get("tls")
+            tls_block: dict[str, Any] | None = None
+            if tls_raw is not None:
+                if not isinstance(tls_raw, dict):
+                    raise ValueError(
+                        f"endpoint {base_url}: tls must be a mapping with "
+                        "optional keys verify, ca_file, cert_file, key_file, "
+                        "verify_identity, tls_name"
+                    )
+                tls_block = _parse_endpoint_tls(tls_raw, location=f"endpoint {base_url}")
 
-            tls_server_name = str(item.get("tls_server_name") or "").strip() or None
-            ep_suffix = (
-                normalize_suffix(item.get("suffix")) if item.get("suffix") else ""
-            )
+            verify: bool | str
+            cert_pair: tuple[str, str] | None = None
+            tls_server_name: str | None = None
+            if tls_block is not None:
+                if not tls_block["verify"]:
+                    verify = False
+                elif tls_block.get("ca_file"):
+                    verify = tls_block["ca_file"]
+                else:
+                    verify = True
+                tls_server_name = tls_block.get("tls_name")
+                if tls_block.get("cert_file"):
+                    cert_pair = (
+                        str(tls_block["cert_file"]),
+                        str(tls_block["key_file"]),
+                    )
+            else:
+                # No tls block: verify the certificate against the connect
+                # host (default).
+                verify = True
+            ep_suffix = normalize_suffix(item.get("suffix")) if item.get("suffix") else ""
             ep_id = str(item.get("id") or "").strip() or None
-            ep_site_ids = [
-                str(x).strip() for x in (item.get("site_ids") or []) if str(x).strip()
-            ]
+            ep_site_ids = [str(x).strip() for x in (item.get("site_ids") or []) if str(x).strip()]
 
             endpoints_cfg.append(
                 {
@@ -864,6 +1134,7 @@ class UnifiHosts(DynamicHostsPlugin):
                     "api_key": api_key,
                     "verify": verify,
                     "tls_server_name": tls_server_name,
+                    "cert": cert_pair,
                     "interval": interval,
                     "host_ipv4": host_ipv4,
                     "host_ipv6": host_ipv6,
@@ -893,6 +1164,7 @@ class UnifiHosts(DynamicHostsPlugin):
                 api_key=str(endpoint["api_key"]),
                 verify=endpoint["verify"],  # type: ignore[arg-type]
                 tls_server_name=endpoint.get("tls_server_name"),  # type: ignore[arg-type]
+                cert=endpoint.get("cert"),  # type: ignore[arg-type]
                 label=label,
             )
         except Exception as exc:
@@ -1120,9 +1392,7 @@ class UnifiHosts(DynamicHostsPlugin):
                 break
         return out
 
-    def _networks_for_site(
-        self, client: _UnifiClient, site_id: str
-    ) -> list[dict[str, str]]:
+    def _networks_for_site(self, client: _UnifiClient, site_id: str) -> list[dict[str, str]]:
         """Brief: List site networks as {id,name,vlan} dicts.
 
         Inputs:
@@ -1146,11 +1416,7 @@ class UnifiHosts(DynamicHostsPlugin):
             vlan = item.get("vlanId")
             if vlan is None:
                 vlan = item.get("vlan")
-            vlan_s = (
-                str(vlan).strip()
-                if vlan is not None and str(vlan).strip() != ""
-                else ""
-            )
+            vlan_s = str(vlan).strip() if vlan is not None and str(vlan).strip() != "" else ""
             if not (nid or name or vlan_s):
                 continue
             out.append({"id": nid, "name": name, "vlan": vlan_s})
@@ -1383,9 +1649,7 @@ class UnifiHosts(DynamicHostsPlugin):
 
         ip_raw = str(row.get("ipAddress") or row.get("ip") or "").strip()
         net_meta = self._network_meta_from_row(row)
-        if not self._network_allowed(
-            row_meta=net_meta, networks=networks, ip_text=ip_raw
-        ):
+        if not self._network_allowed(row_meta=net_meta, networks=networks, ip_text=ip_raw):
             return False
         v4, v6 = self._split_ip(ip_raw) if ip_raw else ([], [])
         host_v4 = endpoint.get("host_ipv4")
@@ -1471,9 +1735,7 @@ class UnifiHosts(DynamicHostsPlugin):
                 "model": model or None,
                 "site": site_name or None,
                 "site_id": site_id or None,
-                "network": net_meta.get("network_name")
-                or net_meta.get("network_id")
-                or None,
+                "network": net_meta.get("network_name") or net_meta.get("network_id") or None,
                 "vlan": net_meta.get("vlan") or None,
                 "endpoint": ep_label,
                 "ttl": ep_ttl,
@@ -1544,9 +1806,7 @@ class UnifiHosts(DynamicHostsPlugin):
                 except Exception:
                     ep_ttl = int(self._ttl)
 
-                ep_suffix = str(
-                    endpoint.get("suffix") or getattr(self, "_suffix", "") or ""
-                )
+                ep_suffix = str(endpoint.get("suffix") or getattr(self, "_suffix", "") or "")
                 if ep_suffix:
                     ep_suffix = normalize_suffix(ep_suffix)
 
@@ -1558,9 +1818,7 @@ class UnifiHosts(DynamicHostsPlugin):
                     sites_owner = discovery_owner("_sites", ep_suffix)
                     for site in sites:
                         sid = str(site.get("id") or "").strip()
-                        sname = str(
-                            site.get("name") or site.get("internalName") or ""
-                        ).strip()
+                        sname = str(site.get("name") or site.get("internalName") or "").strip()
                         line = sanitize_txt_chunk(
                             f"site={sname or sid} id={sid} endpoint={ep_label}"
                         )

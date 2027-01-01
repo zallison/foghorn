@@ -39,8 +39,7 @@ def import_mqtt_driver() -> Any:
         return mqtt
     except Exception as exc:  # pragma: no cover - environment specific
         raise RuntimeError(
-            "No supported MQTT client library found; install 'paho-mqtt' to "
-            "use the MqttLogging"
+            "No supported MQTT client library found; install 'paho-mqtt' to " "use the MqttLogging"
         ) from exc
 
 
@@ -63,8 +62,7 @@ def import_mongo_driver() -> Any:
         return pymongo
     except Exception as exc:  # pragma: no cover - environment specific
         raise RuntimeError(
-            "No supported MongoDB driver found; install 'pymongo' to use the "
-            "MongoStatsStore"
+            "No supported MongoDB driver found; install 'pymongo' to use the " "MongoStatsStore"
         ) from exc
 
 
@@ -131,8 +129,7 @@ def normalize_mysql_driver_name(raw: object) -> str | None:
         return "mysql-connector-python"
 
     raise ValueError(
-        "mysql driver must be one of 'auto', 'mariadb', 'mysql', or "
-        "'mysql-connector-python'"
+        "mysql driver must be one of 'auto', 'mariadb', 'mysql', or " "'mysql-connector-python'"
     )
 
 
@@ -255,3 +252,21 @@ def import_mysql_driver(
         "No supported MySQL/MariaDB driver found; install either 'mariadb' "
         f"or 'mysql-connector-python' to use the {consumer_name}"
     ) from last_exc
+
+
+def mysql_driver_supports_verify_identity(driver_mod: object) -> bool:
+    """Brief: Whether a MySQL/MariaDB driver module supports ssl_verify_identity.
+
+    Inputs:
+      - driver_mod: Imported driver module, or None when the driver is unknown.
+
+    Outputs:
+      - bool: True when the driver accepts the ssl_verify_identity connect
+        keyword. mysql-connector-python does; the mariadb (Connector/Python)
+        driver does not — passing it raises TypeError at connect time. None
+        and unknown modules are assumed capable so test doubles keep working.
+    """
+
+    if driver_mod is None:
+        return True
+    return getattr(driver_mod, "__name__", "") != "mariadb"

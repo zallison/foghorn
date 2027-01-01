@@ -17,6 +17,7 @@ import pytest
 
 from foghorn.plugins.secrets.base import SecretRecord
 from foghorn.plugins.secrets.mysql_mariadb import MySqlSecrets
+from tests.helpers.tls_fixtures import write_tls_material
 
 
 @pytest.fixture
@@ -290,9 +291,7 @@ def test_mysql_secrets_init_legacy_kind_column_raises(mock_driver_info, mock_con
             )
 
 
-def test_mysql_secrets_init_both_kind_and_type_warns(
-    mock_driver_info, mock_conn, caplog
-):
+def test_mysql_secrets_init_both_kind_and_type_warns(mock_driver_info, mock_conn, caplog):
     """Brief: Kind+type columns coexist with a warning; 'type' wins.
 
     Inputs:
@@ -323,9 +322,7 @@ def test_mysql_secrets_init_both_kind_and_type_warns(
     assert "both 'kind' and 'type'" in caplog.text
 
 
-def test_mysql_secrets_init_migrated_schema_is_quiet(
-    mock_driver_info, mock_conn, caplog
-):
+def test_mysql_secrets_init_migrated_schema_is_quiet(mock_driver_info, mock_conn, caplog):
     """Brief: Migrated schema (type only) constructs without warnings.
 
     Inputs:
@@ -739,23 +736,17 @@ def _init_with_tls_config(monkeypatch, *, tls=None, connect_kwargs=None):
 
 
 def _tls_files(tmp_path) -> dict:
-    """Brief: Create dummy TLS files and return them as a tls config block.
+    """Brief: Create real-PEM TLS files and return them as a tls config block.
 
     Inputs:
       - tmp_path: pytest temporary directory fixture.
 
     Outputs:
-      - dict: tls block with ca_file/cert_file/key_file paths (inert content;
-        the backend only checks existence/readability).
+      - dict: tls block with ca_file/cert_file/key_file paths (real,
+        parseable PEM material; the backend validates contents at parse).
     """
 
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
-    cert = tmp_path / "client.pem"
-    cert.write_text("dummy client certificate\n")
-    key = tmp_path / "client-key.pem"
-    key.write_text("dummy client key\n")
-    return {"ca_file": str(ca), "cert_file": str(cert), "key_file": str(key)}
+    return write_tls_material(tmp_path)
 
 
 def test_mysql_secrets_tls_passes_driver_kwargs(monkeypatch, tmp_path) -> None:
@@ -804,9 +795,7 @@ def test_mysql_secrets_warn_without_tls(monkeypatch, caplog) -> None:
       - None; asserts a WARNING record mentioning 'without TLS'.
     """
 
-    with caplog.at_level(
-        logging.WARNING, logger="foghorn.plugins.secrets.mysql_mariadb"
-    ):
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.secrets.mysql_mariadb"):
         _init_with_tls_config(monkeypatch, tls={"allow_insecure": True})
 
     assert any(
@@ -858,18 +847,14 @@ def test_mysql_secrets_info_with_tls(monkeypatch, tmp_path, caplog) -> None:
     """
 
     files = _tls_files(tmp_path)
-    with caplog.at_level(
-        logging.INFO, logger="foghorn.plugins.secrets.mysql_mariadb"
-    ):
+    with caplog.at_level(logging.INFO, logger="foghorn.plugins.secrets.mysql_mariadb"):
         _init_with_tls_config(monkeypatch, tls=files)
 
     assert any(
-        r.levelno == logging.INFO and "TLS enabled" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.INFO and "TLS enabled" in r.getMessage() for r in caplog.records
     )
     assert not any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
 
 
@@ -933,9 +918,7 @@ def test_mysql_secrets_tls_non_mapping_raises(monkeypatch) -> None:
         _init_with_tls_config(monkeypatch, tls="yes")
 
 
-def test_mysql_secrets_tls_precedence_over_connect_kwargs(
-    monkeypatch, tmp_path
-) -> None:
+def test_mysql_secrets_tls_precedence_over_connect_kwargs(monkeypatch, tmp_path) -> None:
     """Brief: Explicit tls fields win over conflicting connect_kwargs entries.
 
     Inputs:
@@ -1011,9 +994,7 @@ def test_mysql_secrets_tls_allow_insecure_with_material_keeps_ssl_kwargs(
     assert kwargs["ssl_verify_cert"] is True
 
 
-def test_mysql_secrets_tls_allow_insecure_non_bool_raises(
-    monkeypatch, tmp_path
-) -> None:
+def test_mysql_secrets_tls_allow_insecure_non_bool_raises(monkeypatch, tmp_path) -> None:
     """Brief: A non-boolean allow_insecure raises instead of coercing.
 
     Inputs:
@@ -1029,9 +1010,7 @@ def test_mysql_secrets_tls_allow_insecure_non_bool_raises(
         _init_with_tls_config(monkeypatch, tls=files)
 
 
-def test_mysql_secrets_tls_verify_identity_non_bool_raises(
-    monkeypatch, tmp_path
-) -> None:
+def test_mysql_secrets_tls_verify_identity_non_bool_raises(monkeypatch, tmp_path) -> None:
     """Brief: A non-boolean verify_identity raises instead of coercing.
 
     Inputs:

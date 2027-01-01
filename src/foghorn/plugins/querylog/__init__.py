@@ -89,14 +89,10 @@ class MultiStatsStore(BaseStatsStore):
         if effective_max is not None:
             try:
                 self._max_logging_queue = int(effective_max)
-            except (
-                Exception
-            ):  # pragma: nocover - effective_max is already normalized to int
+            except Exception:  # pragma: nocover - effective_max is already normalized to int
                 self._max_logging_queue = 16384
 
-    def _log_backend_error(
-        self, op: str, backend: BaseStatsStore, exc: BaseException
-    ) -> None:
+    def _log_backend_error(self, op: str, backend: BaseStatsStore, exc: BaseException) -> None:
         """Brief: Log a per-backend fan-out failure without aborting siblings.
 
         Inputs:
@@ -321,9 +317,7 @@ class MultiStatsStore(BaseStatsStore):
         """
         for backend in self._backends:
             try:
-                backend.rebuild_counts_if_needed(
-                    force_rebuild=force_rebuild, logger_obj=logger_obj
-                )
+                backend.rebuild_counts_if_needed(force_rebuild=force_rebuild, logger_obj=logger_obj)
             except Exception as exc:
                 self._log_backend_error("rebuild_counts_if_needed", backend, exc)
 
@@ -721,6 +715,11 @@ def load_stats_store_backend(
         backends are configured, returns a MultiStatsStore that writes to
         all backends and reads from the effective primary backend (first
         configured backend unless primary_backend selects another one).
+
+    Raises:
+      - RuntimeError: When the effective primary backend fails to construct.
+        Startup must abort rather than silently degrade; secondary backend
+        failures warn and continue instead.
     """
 
     if not isinstance(persistence_cfg, dict):
@@ -736,11 +735,25 @@ def load_stats_store_backend(
     log = logging.getLogger(__name__)
 
     if isinstance(backends_cfg, list) and backends_cfg:
-        # Track whether the configured primary slot failed so secondaries remain
-        # best-effort while a missing/broken primary stays fatal for callers.
-        primary_slot_failed = False
-        primary_slot_error: Exception | None = None
-        primary_slot_label = "primary"
+        # Determine the effective primary before construction: the entry whose
+        # instance name (name/id) or backend alias matches the primary_backend
+        # hint, else the first entry. Mirrors the labels the post-loop
+        # reordering matches against. Its construction failure is fatal; other
+        # entries are secondary fan-out targets and only warn (matching
+        # MultiStatsStore.validate_connection's documented semantics).
+        primary_index = 0
+        if primary_name:
+            for idx, entry in enumerate(backends_cfg):
+                if not isinstance(entry, dict):
+                    continue
+                raw_name = entry.get("name") or entry.get("id")
+                if isinstance(raw_name, str) and raw_name:
+                    entry_label = _normalize_backend_name(raw_name)
+                else:
+                    entry_label = _normalize_backend_name(str(entry.get("backend", "sqlite")))
+                if entry_label == primary_name:
+                    primary_index = idx
+                    break
 
         for index, entry in enumerate(backends_cfg):
             if not isinstance(entry, dict):
@@ -749,9 +762,7 @@ def load_stats_store_backend(
             cfg = (
                 entry.get("config")
                 if isinstance(entry.get("config"), dict)
-                else {
-                    k: v for k, v in entry.items() if k not in {"backend", "name", "id"}
-                }
+                else {k: v for k, v in entry.items() if k not in {"backend", "name", "id"}}
             )
             # Prefer an explicit logical instance name when provided so that
             # primary_backend can reference either a backend alias or a
@@ -771,33 +782,26 @@ def load_stats_store_backend(
             try:
                 backends.append(_build_backend_from_config(model))
             except Exception as exc:
-                # Until primary_backend reordering runs, index 0 is the default
-                # primary. Construction failures there are fatal; later entries
-                # are secondary fan-out targets and only warn.
-                if index == 0 and not backends:
-                    primary_slot_failed = True
-                    primary_slot_error = exc
-                    primary_slot_label = label
+                if index == primary_index:
+                    # The effective primary failed: abort startup rather than
+                    # silently degrading to the remaining secondary backends.
                     log.error(
                         "Primary stats backend %s failed to initialize: %s",
                         label,
                         exc,
                         exc_info=True,
                     )
-                else:
-                    log.warning(
-                        "Secondary stats backend %s failed to initialize; continuing without it: %s",
-                        label,
-                        exc,
-                        exc_info=True,
-                    )
+                    raise RuntimeError(
+                        f"primary stats backend {label} failed to initialize: {exc}"
+                    ) from exc
+                log.warning(
+                    "Secondary stats backend %s failed to initialize; continuing without it: %s",
+                    label,
+                    exc,
+                    exc_info=True,
+                )
 
         if not backends:
-            if primary_slot_failed and primary_slot_error is not None:
-                raise RuntimeError(
-                    f"primary stats backend {primary_slot_label} failed to initialize: "
-                    f"{primary_slot_error}"
-                ) from primary_slot_error
             return None
         if len(backends) == 1:
             return backends[0]
@@ -808,9 +812,7 @@ def load_stats_store_backend(
             for idx, b in enumerate(backends):
                 name = getattr(b, "name", None)
                 cls_name = b.__class__.__name__.lower()
-                if (
-                    isinstance(name, str) and name == primary_name
-                ) or cls_name == primary_name:
+                if (isinstance(name, str) and name == primary_name) or cls_name == primary_name:
                     if idx != 0:
                         backends = [b] + backends[:idx] + backends[idx + 1 :]
                     break

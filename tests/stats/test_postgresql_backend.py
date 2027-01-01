@@ -22,6 +22,7 @@ from foghorn.plugins.querylog.base import BaseStatsStore
 from foghorn.plugins.querylog.common import QueryLogSchemaError
 from foghorn.plugins.querylog.postgresql import PostgresStatsStore
 from foghorn.utils import dns_names
+from tests.helpers.tls_fixtures import write_ca_pem, write_tls_material
 
 # Current query_log columns reported by the fake information_schema lookup;
 # mirrors CREATE TABLE query_log in foghorn.plugins.querylog.postgresql.
@@ -291,26 +292,17 @@ def _make_backend(fake_postgres_driver, **kwargs: Any) -> PostgresStatsStore:  #
 
 
 def _tls_files(tmp_path) -> dict:
-    """Brief: Create dummy TLS files and return them as a tls config block.
+    """Brief: Create real-PEM TLS files and return them as a tls config block.
 
     Inputs:
       - tmp_path: pytest temporary directory fixture.
 
     Outputs:
       - dict: tls block with ca_file/cert_file/key_file paths. Contents are
-        intentionally inert; the helper only checks existence/readability.
+        real, parseable PEM material (the backend validates contents at
+        parse time).
     """
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
-    cert = tmp_path / "client.pem"
-    cert.write_text("dummy client certificate\n")
-    key = tmp_path / "client-key.pem"
-    key.write_text("dummy client key\n")
-    return {
-        "ca_file": str(ca),
-        "cert_file": str(cert),
-        "key_file": str(key),
-    }
+    return write_tls_material(tmp_path)
 
 
 def test_constructor_builds_connection_kwargs(fake_postgres_driver) -> None:  # type: ignore[no-untyped-def]
@@ -1774,8 +1766,7 @@ def test_init_logs_tls_enabled_with_ca_file(
         TLS' warning, and sslmode=verify-full/sslrootcert wiring.
     """
 
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
+    ca = write_ca_pem(tmp_path)
 
     with caplog.at_level(logging.INFO, logger=pg_mod.logger.name):
         backend = PostgresStatsStore(
@@ -1811,15 +1802,15 @@ def test_constructor_tls_kwargs_map_sslmode(
       - tmp_path: pytest temporary directory fixture.
 
     Outputs:
-      - None; asserts default verify maps to sslmode=verify-ca with the file
-        kwargs set.
+      - None; asserts default verify maps to sslmode=verify-full (identity
+        defaults on) with the file kwargs set.
     """
 
     files = _tls_files(tmp_path)
     backend = _make_backend(fake_postgres_driver, tls=dict(files), connect_kwargs=None)
     conn = backend._conn  # type: ignore[attr-defined]
     assert isinstance(conn, _FakeConn)
-    assert conn.kwargs["sslmode"] == "verify-ca"
+    assert conn.kwargs["sslmode"] == "verify-full"
     assert conn.kwargs["sslrootcert"] == files["ca_file"]
     assert conn.kwargs["sslcert"] == files["cert_file"]
     assert conn.kwargs["sslkey"] == files["key_file"]
@@ -1946,5 +1937,5 @@ def test_constructor_tls_allow_insecure_with_material_keeps_ssl_kwargs(
     files["allow_insecure"] = True
     backend = _make_backend(fake_postgres_driver, tls=files, connect_kwargs=None)
     conn = backend._conn  # type: ignore[attr-defined]
-    assert conn.kwargs["sslmode"] == "verify-ca"
+    assert conn.kwargs["sslmode"] == "verify-full"
     assert conn.kwargs["sslrootcert"] == files["ca_file"]

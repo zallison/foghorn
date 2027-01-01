@@ -212,20 +212,37 @@ server:
 
 - `ca_file`, `cert_file`, `key_file`: PEM file paths. `~` is expanded and each
   path is resolved to an absolute path and checked for existence/readability at
-  load time (mariadb requires absolute paths for all TLS files).
+  load time (mariadb requires absolute paths for all TLS files). Their contents
+  are also validated as parseable PEM at load time (`ssl.load_verify_locations`
+  for `ca_file`, `ssl.load_cert_chain` for the cert/key pair), so invalid or
+  mismatched PEM — or a passphrase-encrypted client key — aborts startup with a
+  clear error naming the field.
 - `cert_file` and `key_file` must be provided together (client certificate
   authentication); a missing pair raises a clear error naming the field.
 - `verify` (default `true`, matching the upstream `tls` convention) controls
   server certificate verification. Both drivers default to *not* verifying, so
   the flag is passed explicitly as `ssl_verify_cert`.
+- `verify_identity` (default: follows `verify`, so `true` by default) additionally
+  checks that the server certificate's hostname matches the host being connected
+  to. An explicit `verify_identity: true` with `verify: false` is contradictory
+  and is ignored with a warning.
 - Driver mapping (identical keyword names for both supported drivers):
   `ca_file`→`ssl_ca`, `cert_file`→`ssl_cert`, `key_file`→`ssl_key`,
-  `verify`→`ssl_verify_cert`.
-- Per-driver differences: mariadb (Connector/Python) has no
-  `ssl_verify_identity`; mysql-connector-python enforces `ssl_cert`/`ssl_key`
+  `verify`→`ssl_verify_cert`, `verify_identity`→`ssl_verify_identity`.
+- Per-driver differences: mysql-connector-python enforces `ssl_cert`/`ssl_key`
   both-or-neither and defaults `ssl_verify_cert`/`ssl_verify_identity` to
-  `false`. Foghorn never sets `ssl_verify_identity` (it breaks self-signed local
-  setups); pass it via `connect_kwargs` if needed.
+  `false`, so Foghorn passes both explicitly. mariadb (Connector/Python) has no
+  `ssl_verify_identity` keyword (passing it raises `TypeError` at connect time),
+  so Foghorn omits it for that driver and logs one warning that hostname
+  verification is unavailable.
+- Because `verify_identity` defaults to `true`, connections now verify the
+  server hostname against its certificate. Self-signed/local setups whose
+  certificate does not carry the connect hostname should set
+  `verify_identity: false` (keeping `verify: true` still validates the CA).
+- `tls_name` is **not supported** here: both MySQL drivers verify the connect
+  host and cannot override the verification hostname, so setting it fails at
+  startup with a clear error naming the field. The PostgreSQL backend does
+  support `tls_name` (see below).
 - Explicit `tls` fields take precedence over `connect_kwargs` (which remains a
   pass-through escape hatch). Omitting the `tls` block passes no TLS kwargs and
   preserves driver-default behavior exactly.
@@ -236,6 +253,24 @@ server:
 The same `tls` block is accepted under `logging.backends[].config` for the
 `mysql`/`mariadb` statistics backend (see §4.3).
 
+#### PostgreSQL TLS and `tls_name`
+
+The PostgreSQL cache and stats/query-log backends accept the same `tls` block
+keys (`ca_file`, `cert_file`, `key_file`, `verify`, `verify_identity`,
+`allow_insecure`), validated by `src/foghorn/plugins/postgres_tls.py` and mapped
+to libpq kwargs (`ca_file`→`sslrootcert`, `cert_file`→`sslcert`,
+`key_file`→`sslkey`; `verify`/`verify_identity` select `sslmode`). They add one
+option MySQL does not have: `tls_name` — the hostname to verify the server
+certificate against (and send as SNI) instead of the connect host. It takes
+effect only when `verify_identity` is true: libpq then receives `host` =
+`tls_name` and `hostaddr` = the connect host resolved to an IP literal (libpq
+rejects hostnames in `hostaddr`), so Foghorn dials the configured server but
+verifies the certificate against `tls_name`. Useful when several servers (e.g.
+`server1.mysql.mycorp`, `server2.mysql.mycorp`) share one certificate whose
+SAN carries a common name. Setting `tls_name` with `verify_identity: false`
+warns that it has no effect; a connect host that does not resolve fails
+startup with a clear error.
+
 ### 4.3 Statistics/query-log backends
 
 Statistics and query-log backends live under `src/foghorn/plugins/querylog` and subclass `BaseStatsStore`.
@@ -244,7 +279,7 @@ Statistics and query-log backends live under `src/foghorn/plugins/querylog` and 
 - `querylog/registry.py`:
   - Walks `foghorn.plugins.querylog` and registers each `BaseStatsStore` subclass under a default alias plus explicit aliases.
   - `get_stats_backend_class()` resolves aliases or dotted import paths.
-  - `load_stats_store_backend()` builds one or more backends from the `logging.backends` config (plus `stats.source_backend`) and wraps multiple backends in a `MultiStatsStore` when needed.
+  - `load_stats_store_backend()` builds one or more backends from the `logging.backends` config (plus `stats.source_backend`) and wraps multiple backends in a `MultiStatsStore` when needed. Construction failure of the effective primary backend (the `primary_backend` hint match, else the first entry) is fatal — startup aborts rather than silently degrading — while secondary backend failures log a warning and are skipped.
 
 Built‑in backends include aliases such as:
 

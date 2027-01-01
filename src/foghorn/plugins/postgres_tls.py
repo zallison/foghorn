@@ -21,19 +21,30 @@ Inputs:
       - key_file (str): Optional client private key path (PEM). Must be
         provided together with cert_file.
       - verify (bool): Verify the server certificate (default: true).
-      - verify_identity (bool): Opt-in hostname verification (default: false).
+      - verify_identity (bool): Verify the server certificate hostname
+        (default: true, following verify; ignored with a warning when verify
+        is false).
+      - tls_name (str): Optional hostname to verify the server certificate
+        against (and send as SNI) instead of the connect host. Honored only
+        when verify_identity is true; libpq verifies against tls_name while
+        hostaddr pins the TCP destination to the connect host resolved to an
+        IP literal.
       - allow_insecure (bool): When true, plaintext (no TLS kwargs) is
         permitted. When false/absent, TLS is required.
 
 Outputs:
   - parse_tls_block validates and normalizes the block (absolute paths,
-    typed flags), raising ValueError with the config location for mistakes.
+    typed flags, PEM content), raising ValueError with the config location
+    for mistakes.
   - build_tls_connect_kwargs maps a parsed block to driver connect kwargs:
       ca_file        -> sslrootcert
       cert_file      -> sslcert
       key_file       -> sslkey
       verify         -> sslmode (verify-ca when true, require when false)
       verify_identity -> sslmode=verify-full (when true)
+      tls_name       -> host, with hostaddr=connect host resolved to an IP
+                        (when verify_identity is true and a connect host is
+                        supplied)
   - describe_tls_state summarizes a block for startup logging (no secrets).
   - log_connection_tls_status logs INFO when TLS is enabled and WARN when
     plaintext is used via allow_insecure.
@@ -43,6 +54,14 @@ Notes:
     to permit plaintext connections.
   - Both supported drivers accept these libpq-style keywords in connect();
     sslmode controls verification level, so no separate verify flag is sent.
+  - PEM contents are validated at parse time: ca_file via
+    ``ssl.load_verify_locations`` and the cert/key pair via
+    ``ssl.load_cert_chain``. Invalid or mismatched material raises ValueError;
+    passphrase-encrypted keys fail the same way (drivers cannot prompt).
+  - tls_name uses libpq's host/hostaddr split: host carries the hostname to
+    verify (and the SNI name), hostaddr pins the TCP destination to the
+    connect host resolved to an IP literal — libpq rejects hostnames in
+    hostaddr, so the connect host is resolved when the split is applied.
   - Explicit ``tls`` fields take precedence over ``connect_kwargs``.
   - The option keys and validation rules intentionally mirror
     ``foghorn.plugins.mysql_tls`` so operators configure both families alike;
@@ -54,6 +73,8 @@ from __future__ import annotations
 
 import logging
 import os
+import socket
+import ssl
 from typing import Any
 
 _TLS_PATH_FIELDS: tuple[str, ...] = ("ca_file", "cert_file", "key_file")
@@ -64,6 +85,7 @@ _TLS_OPTION_KEYS: frozenset[str] = frozenset(
         "key_file",
         "verify",
         "verify_identity",
+        "tls_name",
         "allow_insecure",
     }
 )
@@ -100,11 +122,53 @@ def _resolve_tls_path(raw: object, *, field: str, location: str) -> str:
         with open(path, "rb"):
             pass
     except OSError as exc:
-        raise ValueError(
-            f"{location}: tls.{field} file {path!r} is not readable: {exc}"
-        ) from exc
+        raise ValueError(f"{location}: tls.{field} file {path!r} is not readable: {exc}") from exc
 
     return path
+
+
+def _validate_tls_material(tls: dict[str, Any], *, location: str) -> None:
+    """Brief: Verify PEM content of the configured TLS files.
+
+    Inputs:
+      - tls: Parsed TLS mapping with resolved absolute paths.
+      - location: Config location prefix used in error messages.
+
+    Outputs:
+      - None.
+
+    Raises:
+      - ValueError: When ca_file is not a parseable PEM certificate bundle, or
+        when cert_file/key_file do not form a loadable client certificate pair.
+        Mismatched keys and passphrase-encrypted keys fail the same way (the
+        drivers cannot prompt for a passphrase either).
+
+    Notes:
+      - Error messages name the field and path; key material is never included.
+    """
+
+    ca_file = tls.get("ca_file")
+    if ca_file:
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cafile=str(ca_file))
+        except (ssl.SSLError, ValueError, OSError) as exc:
+            raise ValueError(
+                f"{location}: tls.ca_file file {ca_file!r} is not a valid PEM "
+                f"certificate bundle: {exc}"
+            ) from exc
+
+    cert_file = tls.get("cert_file")
+    key_file = tls.get("key_file")
+    if cert_file and key_file:
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_cert_chain(
+                certfile=str(cert_file), keyfile=str(key_file)
+            )
+        except (ssl.SSLError, ValueError, OSError) as exc:
+            raise ValueError(
+                f"{location}: tls.cert_file/tls.key_file do not form a valid "
+                f"PEM client certificate pair: {exc}"
+            ) from exc
 
 
 def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
@@ -117,16 +181,24 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
 
     Outputs:
       - dict: Mapping with keys ca_file/cert_file/key_file (absolute paths or
-        absent), verify, verify_identity, and allow_insecure.
+        absent), verify, verify_identity, tls_name (when set), and
+        allow_insecure.
 
     Raises:
       - ValueError: When tls is missing, not a mapping, contains unknown keys,
         is empty without allow_insecure, has non-bool flags, provides only one
-        of cert_file/key_file, or names a missing/unreadable file.
+        of cert_file/key_file, names a missing/unreadable file, or names file
+        content that is not valid PEM material.
 
     Notes:
       - TLS is required unless ``allow_insecure: true``. A missing tls block
         always fails closed.
+      - ``verify_identity`` defaults to the value of ``verify``: an explicit
+        ``verify_identity: true`` together with ``verify: false`` is ignored
+        with a warning (libpq sslmode cannot express hostname checking
+        without certificate verification).
+      - File contents are validated as PEM (ca_file bundle and client
+        cert/key pair) so bad material fails at startup, not at connect time.
     """
 
     if raw is None:
@@ -138,7 +210,8 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(
             f"{location}: tls must be a mapping with optional keys "
-            "ca_file, cert_file, key_file, verify, verify_identity, allow_insecure"
+            "ca_file, cert_file, key_file, verify, verify_identity, tls_name, "
+            "allow_insecure"
         )
 
     unknown = sorted(str(key) for key in raw if key not in _TLS_OPTION_KEYS)
@@ -146,7 +219,7 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
         raise ValueError(
             f"{location}: unknown tls option(s): {', '.join(unknown)}; "
             "allowed keys are ca_file, cert_file, key_file, verify, "
-            "verify_identity, allow_insecure"
+            "verify_identity, tls_name, allow_insecure"
         )
 
     allow_insecure_raw = raw.get("allow_insecure", False)
@@ -165,21 +238,49 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
     verify_raw = raw.get("verify", True)
     if not isinstance(verify_raw, bool):
         raise ValueError(
-            f"{location}: tls.verify must be true or false, "
-            f"got {type(verify_raw).__name__}"
+            f"{location}: tls.verify must be true or false, " f"got {type(verify_raw).__name__}"
         )
-    verify_identity_raw = raw.get("verify_identity", False)
-    if not isinstance(verify_identity_raw, bool):
+    verify_identity_raw = raw.get("verify_identity", None)
+    if verify_identity_raw is not None and not isinstance(verify_identity_raw, bool):
         raise ValueError(
             f"{location}: tls.verify_identity must be true or false, "
             f"got {type(verify_identity_raw).__name__}"
         )
 
+    if verify_identity_raw is None:
+        # Default: hostname verification follows certificate verification.
+        verify_identity = bool(verify_raw)
+    else:
+        verify_identity = bool(verify_identity_raw)
+        if verify_identity and not verify_raw:
+            # libpq sslmode cannot express hostname checking without
+            # certificate verification (verify-full verifies the CA), so the
+            # request is ignored with a warning.
+            logging.getLogger(__name__).warning(
+                "%s: tls.verify_identity is ignored because tls.verify is false",
+                location,
+            )
+            verify_identity = False
+
+    tls_name_raw = raw.get("tls_name")
+    tls_name: str | None = None
+    if tls_name_raw is not None:
+        if not isinstance(tls_name_raw, str):
+            raise ValueError(
+                f"{location}: tls.tls_name must be a hostname string, got "
+                f"{type(tls_name_raw).__name__}"
+            )
+        tls_name = tls_name_raw.strip()
+        if not tls_name:
+            raise ValueError(f"{location}: tls.tls_name must be a non-empty hostname")
+
     tls: dict[str, Any] = {
         "verify": verify_raw,
-        "verify_identity": verify_identity_raw,
+        "verify_identity": verify_identity,
         "allow_insecure": bool(allow_insecure_raw),
     }
+    if tls_name is not None:
+        tls["tls_name"] = tls_name
     for field in _TLS_PATH_FIELDS:
         value = raw.get(field)
         if value is None:
@@ -192,14 +293,72 @@ def parse_tls_block(raw: object, *, location: str) -> dict[str, Any]:
             "(client certificate authentication requires both certificate and key)"
         )
 
+    _validate_tls_material(tls, location=location)
+
+    if tls.get("ca_file") and bool(tls.get("verify", True)) and not verify_identity:
+        logging.getLogger(__name__).warning(
+            "%s: tls.ca_file is set but tls.verify_identity is false; "
+            "hostname is not verified against the certificate",
+            location,
+        )
+
+    if tls_name is not None and not verify_identity:
+        logging.getLogger(__name__).warning(
+            "%s: tls.tls_name is set but hostname verification is disabled "
+            "(tls.verify_identity is false); tls_name has no effect",
+            location,
+        )
+
     return tls
 
 
-def build_tls_connect_kwargs(tls: dict[str, Any] | None) -> dict[str, Any]:
+def _resolve_connect_host_addr(host: str) -> str:
+    """Brief: Resolve a connect host to an IP literal for libpq hostaddr.
+
+    Inputs:
+      - host: The configured connection host (hostname or IP literal).
+
+    Outputs:
+      - str: A numeric IP address suitable for libpq hostaddr.
+
+    Raises:
+      - ValueError: When the host does not resolve to any address.
+
+    Notes:
+      - libpq's hostaddr only accepts IP literals, so a hostname connect
+        target must be resolved before it can pin the TCP destination while
+        tls_name supplies the verified hostname. The first resolved address
+        is used.
+    """
+
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(
+            f"tls.tls_name requires the connect host {host!r} to resolve to "
+            f"an IP address for libpq hostaddr: {exc}"
+        ) from exc
+    if not infos:
+        raise ValueError(
+            f"tls.tls_name requires the connect host {host!r} to resolve to "
+            "an IP address for libpq hostaddr; it resolved to no addresses"
+        )
+    # sockaddr's host component is textual for the inet families getaddrinfo
+    # returns; str() keeps the return type honest for mypy's sockaddr union.
+    return str(infos[0][4][0])
+
+
+def build_tls_connect_kwargs(
+    tls: dict[str, Any] | None, *, connect_host: str | None = None
+) -> dict[str, Any]:
     """Brief: Translate a parsed TLS block into driver ``connect`` kwargs.
 
     Inputs:
       - tls: Parsed TLS mapping from parse_tls_block, or None.
+      - connect_host: Optional configured connection host. When tls_name is
+        set and hostname verification is active, libpq verifies against
+        tls_name while hostaddr pins the TCP destination to connect_host
+        (resolved to an IP literal).
 
     Outputs:
       - dict: Driver kwargs (sslmode, sslrootcert/sslcert/sslkey when TLS is
@@ -213,6 +372,10 @@ def build_tls_connect_kwargs(tls: dict[str, Any] | None) -> dict[str, Any]:
       - sslrootcert/sslcert/sslkey are only set when the matching file is
         configured; without sslrootcert libpq falls back to the system trust
         store.
+      - When tls_name is set and verify_identity is active, host is set to
+        tls_name and hostaddr to the connect host resolved to an IP, so libpq
+        dials the configured server but verifies the certificate against
+        tls_name.
     """
 
     if not tls:
@@ -231,18 +394,19 @@ def build_tls_connect_kwargs(tls: dict[str, Any] | None) -> dict[str, Any]:
         sslmode = "require"
     kwargs: dict[str, Any] = {"sslmode": sslmode}
 
-    if tls.get("ca_file") and not bool(tls.get("verify_identity", False)):
-        logging.getLogger(__name__).warning(
-            "%s: tls.ca_file is set but tls.verify_identity is false; "
-            "hostname is not verified against the certificate",
-            "postgres_tls",
-        )
     if tls.get("ca_file"):
         kwargs["sslrootcert"] = tls["ca_file"]
     if tls.get("cert_file"):
         kwargs["sslcert"] = tls["cert_file"]
     if tls.get("key_file"):
         kwargs["sslkey"] = tls["key_file"]
+
+    tls_name = tls.get("tls_name")
+    if tls_name and bool(tls.get("verify_identity", False)) and connect_host:
+        # Verify the certificate against tls_name (sent as the SNI name) while
+        # hostaddr pins the TCP destination to the configured connect host.
+        kwargs["host"] = tls_name
+        kwargs["hostaddr"] = _resolve_connect_host_addr(connect_host)
     return kwargs
 
 
@@ -259,19 +423,19 @@ def describe_tls_state(tls: dict[str, Any] | None) -> str:
 
     if not tls:
         return "TLS disabled"
-    if bool(tls.get("allow_insecure")) and not any(
-        tls.get(field) for field in _TLS_PATH_FIELDS
-    ):
+    if bool(tls.get("allow_insecure")) and not any(tls.get(field) for field in _TLS_PATH_FIELDS):
         return "TLS disabled (allow_insecure=true)"
 
     parts: list[str] = []
     if tls.get("ca_file"):
-        parts.append(f"CA={tls['ca_file']}")
+        parts.append("ca_file")
     if tls.get("cert_file"):
-        parts.append(f"client cert={tls['cert_file']}")
+        parts.append("cert_file")
     parts.append(f"verify={str(bool(tls.get('verify', True))).lower()}")
     if bool(tls.get("verify_identity")):
         parts.append("verify_identity=true")
+    if tls.get("tls_name"):
+        parts.append(f"tls_name={tls['tls_name']}")
     if bool(tls.get("allow_insecure")):
         parts.append("allow_insecure=true")
     return ", ".join(parts)
@@ -302,9 +466,7 @@ def log_connection_tls_status(
         return
 
     if tls and bool(tls.get("allow_insecure")):
-        logger_obj.warning(
-            "connected without TLS; allowed because tls.allow_insecure is true"
-        )
+        logger_obj.warning("connected without TLS; allowed because tls.allow_insecure is true")
         return
 
     logger_obj.warning(

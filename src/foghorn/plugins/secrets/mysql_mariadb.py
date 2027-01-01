@@ -122,10 +122,8 @@ class MySqlSecrets(SecretsStore):
             kwargs.update(dict(connect_kwargs))
 
         # TLS is required unless tls.allow_insecure: true (fail closed).
-        tls_cfg = parse_tls_block(
-            config.get("tls"), location="secrets.backends[].config.tls"
-        )
-        kwargs.update(build_tls_connect_kwargs(tls_cfg))
+        tls_cfg = parse_tls_block(config.get("tls"), location="secrets.backends[].config.tls")
+        kwargs.update(build_tls_connect_kwargs(tls_cfg, driver_mod=driver))
 
         self._lock = threading.RLock()
         self._conn = driver.connect(**kwargs)
@@ -168,9 +166,7 @@ class MySqlSecrets(SecretsStore):
             )
             self._check_legacy_kind_column(cur)
             try:
-                cur.execute(
-                    f"CREATE INDEX IF NOT EXISTS {table}_type_idx ON {table} (type)"
-                )
+                cur.execute(f"CREATE INDEX IF NOT EXISTS {table}_type_idx ON {table} (type)")
             except Exception:
                 logger.debug(
                     "CREATE INDEX IF NOT EXISTS %s_type_idx failed; retrying without IF NOT EXISTS",
@@ -180,9 +176,7 @@ class MySqlSecrets(SecretsStore):
                 try:
                     cur.execute(f"CREATE INDEX {table}_type_idx ON {table} (type)")
                 except Exception:
-                    logger.debug(
-                        "CREATE INDEX %s_type_idx failed", table, exc_info=True
-                    )
+                    logger.debug("CREATE INDEX %s_type_idx failed", table, exc_info=True)
             try:
                 cur.execute(
                     f"CREATE INDEX IF NOT EXISTS {table}_zone_idx ON {table} (zone, key_type)"
@@ -194,13 +188,9 @@ class MySqlSecrets(SecretsStore):
                     exc_info=True,
                 )
                 try:
-                    cur.execute(
-                        f"CREATE INDEX {table}_zone_idx ON {table} (zone, key_type)"
-                    )
+                    cur.execute(f"CREATE INDEX {table}_zone_idx ON {table} (zone, key_type)")
                 except Exception:
-                    logger.debug(
-                        "CREATE INDEX %s_zone_idx failed", table, exc_info=True
-                    )
+                    logger.debug("CREATE INDEX %s_zone_idx failed", table, exc_info=True)
             self._conn.commit()
 
     def _check_legacy_kind_column(self, cur: Any) -> None:
@@ -321,29 +311,21 @@ class MySqlSecrets(SecretsStore):
         if extra_json:
             try:
                 parsed = json.loads(
-                    extra_json
-                    if isinstance(extra_json, str)
-                    else bytes(extra_json).decode("utf-8")
+                    extra_json if isinstance(extra_json, str) else bytes(extra_json).decode("utf-8")
                 )
                 if isinstance(parsed, dict):
                     extra = parsed
             except Exception:
-                logger.debug(
-                    "Failed to parse extra_json for secret %s", sid, exc_info=True
-                )
+                logger.debug("Failed to parse extra_json for secret %s", sid, exc_info=True)
         if meta_json:
             try:
                 parsed = json.loads(
-                    meta_json
-                    if isinstance(meta_json, str)
-                    else bytes(meta_json).decode("utf-8")
+                    meta_json if isinstance(meta_json, str) else bytes(meta_json).decode("utf-8")
                 )
                 if isinstance(parsed, dict):
                     meta = parsed
             except Exception:
-                logger.debug(
-                    "Failed to parse meta_json for secret %s", sid, exc_info=True
-                )
+                logger.debug("Failed to parse meta_json for secret %s", sid, exc_info=True)
 
         type_s = str(secret_type)
         secret_text = self._text_from_blob(secret)
@@ -373,9 +355,7 @@ class MySqlSecrets(SecretsStore):
             ca_pem=bytes(ca_pem) if ca_pem is not None else None,
             zone=str(zone) if zone is not None else None,
             key_type=str(key_type) if key_type is not None else None,
-            private_key_pem=(
-                bytes(private_key_pem) if private_key_pem is not None else None
-            ),
+            private_key_pem=(bytes(private_key_pem) if private_key_pem is not None else None),
             extra=extra,
             meta=meta,
         )

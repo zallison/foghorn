@@ -29,6 +29,7 @@ from foghorn.plugins.querylog.mysql_mariadb import (
     MySqlStatsStore,
     _retry_log_level,
 )
+from tests.helpers.tls_fixtures import write_tls_material
 
 # Current query_log columns reported by the fake information_schema lookup;
 # mirrors CREATE TABLE query_log in foghorn.plugins.querylog.mysql_mariadb.
@@ -67,9 +68,7 @@ class _FakeCursor:
         self._idx = 0
         self._gen = 0
 
-    def execute(
-        self, sql: str, params: Tuple[Any, ...] | List[Any] | None = None
-    ) -> None:
+    def execute(self, sql: str, params: Tuple[Any, ...] | List[Any] | None = None) -> None:
         """Brief: Execute a subset of SQL statements against in-memory state.
 
         Inputs:
@@ -124,9 +123,7 @@ class _FakeCursor:
             return
 
         if s.startswith("select scope, key, value from counts"):
-            self._rows = [
-                (scope, key, value) for (scope, key), value in self._conn.counts.items()
-            ]
+            self._rows = [(scope, key, value) for (scope, key), value in self._conn.counts.items()]
             return
 
         # Query-log presence checks.
@@ -449,11 +446,8 @@ def test_retention_default_prune_cadence_is_consistent(
 
     backend = _make_backend(retention_max_records=10)
     assert backend._query_log_retention_prune_interval_seconds is None  # type: ignore[attr-defined]
-    assert (
-        backend._query_log_retention_prune_every_n_inserts
-        == int(  # type: ignore[attr-defined]
-            BaseStatsStore.DEFAULT_RETENTION_PRUNE_EVERY_N_INSERTS
-        )
+    assert backend._query_log_retention_prune_every_n_inserts == int(  # type: ignore[attr-defined]
+        BaseStatsStore.DEFAULT_RETENTION_PRUNE_EVERY_N_INSERTS
     )
 
 
@@ -829,9 +823,7 @@ def test_aggregate_query_log_counts_percentiles(fake_mysql_driver) -> None:  # t
         (0, 50.0),
     ]
 
-    res = backend.aggregate_query_log_counts(
-        start_ts=0.0, end_ts=10.0, interval_seconds=10
-    )
+    res = backend.aggregate_query_log_counts(start_ts=0.0, end_ts=10.0, interval_seconds=10)
     item = res["items"][0]
     assert item["p50_ms"] == 30.0
     assert item["p90_ms"] == 50.0
@@ -887,9 +879,7 @@ def test_aggregate_query_log_counts_dense_buckets_not_truncated(
 
     start = 44 * 1800
     end = start + 48 * 1800
-    res = backend.aggregate_query_log_counts(
-        start_ts=start, end_ts=end, interval_seconds=1800
-    )
+    res = backend.aggregate_query_log_counts(start_ts=start, end_ts=end, interval_seconds=1800)
     items = res["items"]
     assert len(items) == 48
 
@@ -936,9 +926,7 @@ def test_aggregate_query_log_counts_percentiles_omitted_past_cap(
     # Cap + 1 rows fetched -> truncation detected -> percentiles omitted.
     conn.latency_sample_rows = [(0, float(i)) for i in range(4)]
 
-    res = backend.aggregate_query_log_counts(
-        start_ts=0.0, end_ts=10.0, interval_seconds=10
-    )
+    res = backend.aggregate_query_log_counts(start_ts=0.0, end_ts=10.0, interval_seconds=10)
     item = res["items"][0]
     assert item["p50_ms"] is None
     assert item["p90_ms"] is None
@@ -1126,9 +1114,7 @@ def test_batch_flush_retries_record_changed_error(
             return real_cursor().execute(sql, params)
 
     monkeypatch.setattr(conn, "cursor", lambda: _ConflictCursor())
-    monkeypatch.setattr(
-        "foghorn.plugins.querylog.mysql_mariadb.time.sleep", lambda _s: None
-    )
+    monkeypatch.setattr("foghorn.plugins.querylog.mysql_mariadb.time.sleep", lambda _s: None)
 
     backend._flush_pending_writes()
     assert backend._pending_ops == []
@@ -1149,9 +1135,7 @@ def test_batch_flush_retries_record_changed_error(
         (7, 5, logging.ERROR),
     ],
 )
-def test_retry_log_level_mapping(
-    attempt: int, max_attempts: int, expected: int
-) -> None:
+def test_retry_log_level_mapping(attempt: int, max_attempts: int, expected: int) -> None:
     """Brief: Retry attempt numbers map to escalating conflict log levels.
 
     Inputs:
@@ -1196,16 +1180,12 @@ def test_batch_flush_conflict_log_escalates(
     class _DeadlockCursor:
         def execute(self, sql: str, params: Any = None) -> None:
             attempts["n"] += 1
-            err = Exception(
-                "Deadlock found when trying to get lock; try restarting transaction"
-            )
+            err = Exception("Deadlock found when trying to get lock; try restarting transaction")
             err.errno = 1213  # type: ignore[attr-defined]
             raise err
 
     monkeypatch.setattr(conn, "cursor", lambda: _DeadlockCursor())
-    monkeypatch.setattr(
-        "foghorn.plugins.querylog.mysql_mariadb.time.sleep", lambda _s: None
-    )
+    monkeypatch.setattr("foghorn.plugins.querylog.mysql_mariadb.time.sleep", lambda _s: None)
 
     caplog.set_level(logging.DEBUG, logger="foghorn.plugins.querylog.mysql_mariadb")
 
@@ -1371,22 +1351,17 @@ def test_prune_query_log_to_max_bytes_branches(fake_mysql_driver) -> None:  # ty
 
 
 def _tls_files(tmp_path) -> dict:
-    """Brief: Create dummy TLS files and return them as a tls config block.
+    """Brief: Create real-PEM TLS files and return them as a tls config block.
 
     Inputs:
       - tmp_path: pytest temporary directory fixture.
 
     Outputs:
       - dict: tls block with ca_file/cert_file/key_file paths. Contents are
-        intentionally inert; the backend only checks existence/readability.
+        real, parseable PEM material (the backend validates contents at
+        parse time).
     """
-    ca = tmp_path / "ca.pem"
-    ca.write_text("dummy CA bundle\n")
-    cert = tmp_path / "client.pem"
-    cert.write_text("dummy client certificate\n")
-    key = tmp_path / "client-key.pem"
-    key.write_text("dummy client key\n")
-    return {"ca_file": str(ca), "cert_file": str(cert), "key_file": str(key)}
+    return write_tls_material(tmp_path)
 
 
 def test_constructor_tls_kwargs_mariadb_driver(
@@ -1412,7 +1387,8 @@ def test_constructor_tls_kwargs_mariadb_driver(
     assert conn.kwargs["ssl_cert"] == files["cert_file"]
     assert conn.kwargs["ssl_key"] == files["key_file"]
     assert conn.kwargs["ssl_verify_cert"] is True
-    # ssl_verify_identity is opt-in (verify_identity); never set automatically.
+    # verify_identity defaults to true, but the mariadb driver has no
+    # ssl_verify_identity keyword, so Foghorn skips it with a warning.
     assert "ssl_verify_identity" not in conn.kwargs
 
 
@@ -1427,12 +1403,10 @@ def test_constructor_tls_kwargs_mysql_connector_driver(
 
     Outputs:
       - None; asserts the connector driver receives the same ssl_* kwargs and
-        that ssl_verify_identity is not set.
+        that ssl_verify_identity defaults on for the capable driver.
     """
     files = _tls_files(tmp_path)
-    backend = _make_backend(
-        tls=dict(files), connect_kwargs=None, driver="mysql-connector-python"
-    )
+    backend = _make_backend(tls=dict(files), connect_kwargs=None, driver="mysql-connector-python")
     conn = backend._conn  # type: ignore[attr-defined]
     assert isinstance(conn, _FakeConn)
     assert backend._driver is fake_mysql_driver  # type: ignore[attr-defined]
@@ -1440,30 +1414,38 @@ def test_constructor_tls_kwargs_mysql_connector_driver(
     assert conn.kwargs["ssl_cert"] == files["cert_file"]
     assert conn.kwargs["ssl_key"] == files["key_file"]
     assert conn.kwargs["ssl_verify_cert"] is True
-    assert "ssl_verify_identity" not in conn.kwargs
+    # verify_identity defaults to true; the connector driver accepts it.
+    assert conn.kwargs["ssl_verify_identity"] is True
 
 
-def test_constructor_tls_verify_identity_opt_in_mariadb_driver(
-    fake_mysql_driver, fake_mariadb_driver, tmp_path
+def test_constructor_tls_verify_identity_skipped_for_mariadb_driver(
+    fake_mysql_driver, fake_mariadb_driver, tmp_path, caplog
 ) -> None:  # type: ignore[no-untyped-def]
-    """Brief: verify_identity=true maps to ssl_verify_identity for mariadb.
+    """Brief: verify_identity is skipped for the mariadb driver with a warning.
 
     Inputs:
       - fake_mysql_driver: fixture installing fake connector driver.
       - fake_mariadb_driver: fixture installing fake mariadb driver.
       - tmp_path: pytest temporary directory fixture.
+      - caplog: pytest logging capture fixture.
 
     Outputs:
-      - None; asserts ssl_verify_identity=True reaches the connect kwargs.
+      - None; asserts ssl_verify_identity is omitted (the mariadb driver has
+        no such keyword) and a capability warning logs instead.
     """
     files = _tls_files(tmp_path)
     files["verify_identity"] = True
-    backend = _make_backend(tls=files, connect_kwargs=None)
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.mysql_tls"):
+        backend = _make_backend(tls=files, connect_kwargs=None)
     conn = backend._conn  # type: ignore[attr-defined]
     assert isinstance(conn, _FakeConn)
     assert backend._driver is fake_mariadb_driver  # type: ignore[attr-defined]
-    assert conn.kwargs["ssl_verify_identity"] is True
+    assert "ssl_verify_identity" not in conn.kwargs
     assert conn.kwargs["ssl_verify_cert"] is True
+    assert any(
+        r.levelno == logging.WARNING and "does not support hostname verification" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_constructor_tls_verify_identity_opt_in_mysql_connector_driver(
@@ -1480,9 +1462,7 @@ def test_constructor_tls_verify_identity_opt_in_mysql_connector_driver(
     """
     files = _tls_files(tmp_path)
     files["verify_identity"] = True
-    backend = _make_backend(
-        tls=files, connect_kwargs=None, driver="mysql-connector-python"
-    )
+    backend = _make_backend(tls=files, connect_kwargs=None, driver="mysql-connector-python")
     conn = backend._conn  # type: ignore[attr-defined]
     assert isinstance(conn, _FakeConn)
     assert backend._driver is fake_mysql_driver  # type: ignore[attr-defined]
@@ -1522,9 +1502,7 @@ def test_constructor_tls_takes_precedence_over_connect_kwargs(
       - None; asserts tls ssl_ca overrides a connect_kwargs ssl_ca value.
     """
     files = _tls_files(tmp_path)
-    backend = _make_backend(
-        tls=files, connect_kwargs={"ssl_ca": "ignored.pem", "autocommit": True}
-    )
+    backend = _make_backend(tls=files, connect_kwargs={"ssl_ca": "ignored.pem", "autocommit": True})
     conn = backend._conn  # type: ignore[attr-defined]
     assert conn.kwargs["ssl_ca"] == files["ca_file"]
     assert conn.kwargs["autocommit"] is True
@@ -1680,16 +1658,14 @@ def test_constructor_logs_info_when_tls_enabled(
       - None; asserts the INFO record names CA, client cert, and verify state.
     """
     files = _tls_files(tmp_path)
-    with caplog.at_level(
-        logging.INFO, logger="foghorn.plugins.querylog.mysql_mariadb"
-    ):
+    with caplog.at_level(logging.INFO, logger="foghorn.plugins.querylog.mysql_mariadb"):
         _make_backend(tls=files, connect_kwargs=None)
 
     info_records = [r for r in caplog.records if r.levelno == logging.INFO]
     assert any(
         "TLS enabled" in r.getMessage()
-        and "CA=" in r.getMessage()
-        and "client cert=" in r.getMessage()
+        and "ca_file" in r.getMessage()
+        and "cert_file" in r.getMessage()
         and "verify=true" in r.getMessage()
         for r in info_records
     )
@@ -1707,9 +1683,7 @@ def test_constructor_logs_warn_without_tls(
     Outputs:
       - None; asserts a WARN record mentioning without TLS + allow_insecure.
     """
-    with caplog.at_level(
-        logging.WARNING, logger="foghorn.plugins.querylog.mysql_mariadb"
-    ):
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.querylog.mysql_mariadb"):
         _make_backend(tls={"allow_insecure": True}, connect_kwargs=None)
 
     assert any(

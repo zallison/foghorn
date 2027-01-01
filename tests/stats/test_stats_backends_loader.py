@@ -702,9 +702,7 @@ def test_multi_stats_store_insert_query_log_processed_in_worker_thread(
 
     # Poll for the async worker to record at least one insert_query_log call.
     deadline = time.time() + 2.0
-    while time.time() < deadline and not any(
-        b.calls.get("insert_query_log", 0) for b in created
-    ):
+    while time.time() < deadline and not any(b.calls.get("insert_query_log", 0) for b in created):
         time.sleep(0.01)
 
     assert any(b.calls.get("insert_query_log", 0) for b in created)
@@ -834,8 +832,155 @@ def test_resolve_backend_credential_fields_expands_secret_refs(monkeypatch) -> N
     assert aliased["user"] == "foghorn"
     assert aliased["password"] == "s3cret"
 
-    plain = qlb._resolve_backend_credential_fields(
-        {"user": "plain-user", "password": "plain-pw"}
-    )
+    plain = qlb._resolve_backend_credential_fields({"user": "plain-user", "password": "plain-pw"})
     assert plain["user"] == "plain-user"
     assert plain["password"] == "plain-pw"
+
+
+# --- Effective-primary fatality (TLS/config failures must abort startup) ---
+
+
+def test_loader_primary_failure_aborts_startup(monkeypatch) -> None:
+    """Brief: A failed primary backend raises instead of degrading silently.
+
+    Inputs:
+      - monkeypatch fixture; the first backend entry raises during
+        construction while the second stays healthy.
+
+    Outputs:
+      - None; asserts RuntimeError naming the failed primary label.
+    """
+
+    def _dummy_ctor(cfg: StatsStoreBackendConfig) -> BaseStatsStore:
+        if cfg.backend == "broken":
+            raise ValueError("tls.ca_file is set but the file is missing")
+        return DummyBackend(name=cfg.name or cfg.backend)
+
+    from foghorn.plugins import querylog as qlb
+
+    monkeypatch.setattr(qlb, "_build_backend_from_config", _dummy_ctor)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"primary stats backend broken failed to initialize",
+    ):
+        load_stats_store_backend(
+            {
+                "backends": [
+                    {"backend": "broken", "config": {}},
+                    {"backend": "sqlite", "config": {"db_path": ":memory:"}},
+                ],
+            }
+        )
+
+
+def test_loader_secondary_failure_warns_and_continues(monkeypatch, caplog) -> None:
+    """Brief: A failed secondary backend warns and the store still loads.
+
+    Inputs:
+      - monkeypatch fixture; the second backend entry raises during
+        construction while the primary stays healthy.
+      - caplog: pytest logging capture fixture.
+
+    Outputs:
+      - None; asserts a WARNING record and a usable MultiStatsStore of one.
+    """
+
+    def _dummy_ctor(cfg: StatsStoreBackendConfig) -> BaseStatsStore:
+        if cfg.backend == "broken":
+            raise ValueError("secondary backend config is invalid")
+        return DummyBackend(name=cfg.name or cfg.backend)
+
+    from foghorn.plugins import querylog as qlb
+
+    monkeypatch.setattr(qlb, "_build_backend_from_config", _dummy_ctor)
+
+    with caplog.at_level(logging.WARNING, logger="foghorn.plugins.querylog"):
+        backend = load_stats_store_backend(
+            {
+                "backends": [
+                    {"backend": "sqlite", "config": {"db_path": ":memory:"}},
+                    {"backend": "broken", "config": {}},
+                ],
+            }
+        )
+
+    assert backend is not None
+    assert isinstance(backend, DummyBackend)
+    assert not isinstance(backend, MultiStatsStore)
+    assert any(
+        r.levelno == logging.WARNING
+        and "Secondary stats backend broken failed to initialize" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_loader_hint_matched_primary_failure_aborts_startup(monkeypatch) -> None:
+    """Brief: When primary_backend selects a later entry, that failure is fatal.
+
+    Inputs:
+      - monkeypatch fixture; the hinted (non-zero) backend entry raises while
+        the first entry stays healthy.
+
+    Outputs:
+      - None; asserts RuntimeError naming the hinted primary label.
+    """
+
+    def _dummy_ctor(cfg: StatsStoreBackendConfig) -> BaseStatsStore:
+        if cfg.name == "analytics":
+            raise ValueError("mysql driver is not installed")
+        return DummyBackend(name=cfg.name or cfg.backend)
+
+    from foghorn.plugins import querylog as qlb
+
+    monkeypatch.setattr(qlb, "_build_backend_from_config", _dummy_ctor)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"primary stats backend analytics failed to initialize",
+    ):
+        load_stats_store_backend(
+            {
+                "primary_backend": "analytics",
+                "backends": [
+                    {"backend": "sqlite", "config": {"db_path": ":memory:"}},
+                    {"name": "analytics", "backend": "mysql", "config": {}},
+                ],
+            }
+        )
+
+
+def test_loader_unmatched_hint_keeps_index_zero_primary(monkeypatch) -> None:
+    """Brief: An unmatched primary_backend hint keeps index zero primary.
+
+    Inputs:
+      - monkeypatch fixture; the first entry raises while the hint matches
+        nothing.
+
+    Outputs:
+      - None; asserts RuntimeError for the index-zero backend, proving the
+        hint did not rescue it as a secondary.
+    """
+
+    def _dummy_ctor(cfg: StatsStoreBackendConfig) -> BaseStatsStore:
+        if cfg.backend == "first":
+            raise ValueError("first backend is misconfigured")
+        return DummyBackend(name=cfg.name or cfg.backend)
+
+    from foghorn.plugins import querylog as qlb
+
+    monkeypatch.setattr(qlb, "_build_backend_from_config", _dummy_ctor)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"primary stats backend first failed to initialize",
+    ):
+        load_stats_store_backend(
+            {
+                "primary_backend": "does-not-exist",
+                "backends": [
+                    {"backend": "first", "config": {}},
+                    {"backend": "sqlite", "config": {"db_path": ":memory:"}},
+                ],
+            }
+        )
