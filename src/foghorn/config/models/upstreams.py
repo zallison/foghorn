@@ -229,7 +229,8 @@ class UpstreamsConfig(StrictModel):
     """Brief: Top-level upstreams configuration.
 
     Inputs:
-      - endpoints: Primary upstream list (required at schema level).
+      - endpoints: Primary upstream list (required unless use_os_upstreams).
+      - use_os_upstreams: Discover resolvers from the OS instead.
       - strategy / max_concurrent / backup / health.
 
     Outputs:
@@ -237,7 +238,19 @@ class UpstreamsConfig(StrictModel):
     """
 
     endpoints: list[UpstreamEndpoint] = Field(
-        description="Primary upstream endpoints (host, DoH, or URL form)."
+        default_factory=list,
+        description=(
+            "Primary upstream endpoints (host, DoH, or URL form). Required "
+            "unless use_os_upstreams is true."
+        ),
+    )
+    use_os_upstreams: bool = Field(
+        default=False,
+        description=(
+            "When true, use the OS-configured DNS resolvers (e.g. "
+            "/etc/resolv.conf, macOS `scutil --dns`, or Windows DNS) as "
+            "UDP/53 upstreams. Cannot be combined with endpoints or backup."
+        ),
     )
     strategy: Literal["failover", "round_robin", "random"] = Field(
         default="failover",

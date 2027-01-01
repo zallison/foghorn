@@ -1,0 +1,24 @@
+# Use the DNS resolvers configured on this host as upstreams.
+# Discovery source: /etc/resolv.conf (Linux/BSD), scutil --dns (macOS),
+# or the Windows DNS client list. Discovered upstreams are UDP/53.
+#
+# use_os_upstreams is exclusive with endpoints and backup. Upstreams that
+# would point back at Foghorn's own UDP/53 listener are rejected at startup.
+upstreams:
+  use_os_upstreams: true
+  strategy: failover
+  max_concurrent: 1
+server:
+  listen:
+    udp:
+      enabled: true
+      host: 127.0.0.1
+      port: 5353
+    tcp:
+      enabled: false
+  resolver:
+    mode: forward
+    timeout_ms: 2000
+logging:
+  python:
+    level: info

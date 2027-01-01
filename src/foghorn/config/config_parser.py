@@ -19,6 +19,7 @@ Outputs:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import re
@@ -33,6 +34,7 @@ from ..plugins.resolve.base import BasePlugin
 from ..plugins.resolve.registry import discover_plugins, get_plugin_class
 from ..utils.type_coercion import as_bool
 from .config_schema import validate_config
+from .os_upstreams import OS_UPSTREAM_PORT, discover_os_upstreams, validate_no_self_loop
 from .plugin_profiles import resolve_plugin_profile
 
 _UPSTREAM_URL_SCHEME_TO_TRANSPORT = {
@@ -683,6 +685,95 @@ def _normalize_upstream_endpoints_list(
     return upstreams
 
 
+def _backup_endpoints_present(backup_raw: object) -> bool:
+    """Brief: Return True when a backup block carries any endpoint.
+
+    Inputs:
+      - backup_raw: Raw upstreams.backup value (None, mapping, or junk).
+
+    Outputs:
+      - bool: True when backup endpoints exist or the block is malformed.
+
+    Notes:
+      - Treats None, {}, {'endpoints': None} and {'endpoints': []} as empty so
+        the backup placeholder injected by config_dump stays acceptable under
+        upstreams.use_os_upstreams.
+    """
+
+    if backup_raw is None:
+        return False
+    if not isinstance(backup_raw, dict):
+        return True
+    endpoints = backup_raw.get("endpoints")
+    if endpoints is None:
+        return False
+    if isinstance(endpoints, list):
+        return bool(endpoints)
+    return True
+
+
+def _normalize_os_upstream_endpoints(
+    upstream_block: dict[str, Any],
+    endpoints_raw: object,
+    cfg: dict[str, Any],
+) -> list[dict[str, str | int | dict]]:
+    """Brief: Build UDP/53 upstreams from OS resolver discovery.
+
+    Inputs:
+      - upstream_block: Raw upstreams mapping (checked for backup endpoints).
+      - endpoints_raw: Raw upstreams.endpoints value (must be absent/empty).
+      - cfg: Full parsed config (read by the self-loop check).
+
+    Outputs:
+      - list[dict]: {'host': ip, 'port': 53, 'transport': 'udp'} per resolver.
+
+    Raises:
+      - ValueError: When endpoints/backup are combined with use_os_upstreams,
+        when no usable resolver is discovered, or when a discovered upstream
+        would loop back into Foghorn's own UDP listener.
+    """
+
+    if endpoints_raw is not None:
+        if not isinstance(endpoints_raw, list):
+            raise ValueError("config.upstreams.endpoints must be a list")
+        if endpoints_raw:
+            raise ValueError(
+                "upstreams.use_os_upstreams cannot be combined with upstreams.endpoints"
+            )
+    if _backup_endpoints_present(upstream_block.get("backup")):
+        raise ValueError(
+            "upstreams.use_os_upstreams cannot be combined with upstreams.backup"
+        )
+
+    discovered = discover_os_upstreams(include_loopback=True)
+    hosts: list[str] = []
+    seen: set[str] = set()
+    for raw_host in discovered:
+        try:
+            canonical = str(ipaddress.ip_address(str(raw_host).strip()))
+        except ValueError:
+            logging.getLogger("foghorn.config.config_parser").warning(
+                "upstreams.use_os_upstreams: skipping non-IP OS nameserver %r",
+                raw_host,
+            )
+            continue
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        hosts.append(canonical)
+
+    if not hosts:
+        raise ValueError(
+            "upstreams.use_os_upstreams found no usable OS DNS resolvers; "
+            "configure upstreams.endpoints instead"
+        )
+
+    validate_no_self_loop(hosts, cfg)
+    return [
+        {"host": host, "port": OS_UPSTREAM_PORT, "transport": "udp"} for host in hosts
+    ]
+
+
 def normalize_upstream_config(
     cfg: dict[str, Any],
 ) -> tuple[list[dict[str, str | int | dict]], int]:
@@ -694,7 +785,8 @@ def normalize_upstream_config(
             upstreams:
               strategy: failover|round_robin|random
               max_concurrent: int
-              endpoints: [...]
+              endpoints: [...]          # or use_os_upstreams: true
+              use_os_upstreams: bool    # OS resolvers as UDP/53 upstreams
 
             server:
               resolver:
@@ -703,7 +795,9 @@ def normalize_upstream_config(
     Outputs:
       - (upstreams, timeout_ms):
         - upstreams: list[dict] with keys like {'host': str, 'port': int} or DoH
-          metadata (transport/url/method/headers/tls).
+          metadata (transport/url/method/headers/tls). With use_os_upstreams,
+          one {'host': ip, 'port': 53, 'transport': 'udp'} entry per discovered
+          OS resolver.
         - timeout_ms: int timeout in milliseconds applied per upstream attempt.
 
     Raises:
@@ -714,11 +808,21 @@ def normalize_upstream_config(
     if not isinstance(upstream_block, dict):
         raise ValueError("config.upstreams must be a mapping with an 'endpoints' list")
 
-    upstream_raw = upstream_block.get("endpoints")
-    if not isinstance(upstream_raw, list):
-        raise ValueError("config.upstreams.endpoints must be a list")
+    use_os_upstreams = as_bool(upstream_block.get("use_os_upstreams"), default=False)
+    endpoints_raw = upstream_block.get("endpoints")
 
-    upstreams = _normalize_upstream_endpoints_list(upstream_raw)
+    if use_os_upstreams:
+        upstreams = _normalize_os_upstream_endpoints(upstream_block, endpoints_raw, cfg)
+    else:
+        if endpoints_raw is None:
+            raise ValueError(
+                "config.upstreams must include an 'endpoints' list or set "
+                "'use_os_upstreams: true'"
+            )
+        if not isinstance(endpoints_raw, list):
+            raise ValueError("config.upstreams.endpoints must be a list")
+
+        upstreams = _normalize_upstream_endpoints_list(endpoints_raw)
 
     timeout_ms = 2000
     server_cfg = cfg.get("server") or {}
@@ -749,7 +853,8 @@ def normalize_upstream_backup_config(cfg: dict[str, Any]) -> list[dict[str, Any]
       - This is a v2-only helper. When upstreams.backup.endpoints is missing,
         returns an empty list.
       - Backup endpoints are normalized using the same parsing rules as primary
-        upstream endpoints.
+        upstream endpoints. When upstreams.use_os_upstreams is true, any
+        backup endpoints are rejected (ValueError).
 
     Example:
       >>> cfg = {'upstreams': {'endpoints': [{'host': '1.1.1.1'}], 'backup': {'endpoints': [{'host': '8.8.8.8'}]}}}
@@ -772,6 +877,11 @@ def normalize_upstream_backup_config(cfg: dict[str, Any]) -> list[dict[str, Any]
         return []
     if not isinstance(raw, list):
         raise ValueError("config.upstreams.backup.endpoints must be a list when present")
+
+    if raw and as_bool(upstream_cfg.get("use_os_upstreams"), default=False):
+        raise ValueError(
+            "upstreams.use_os_upstreams cannot be combined with upstreams.backup"
+        )
 
     return [dict(x) for x in _normalize_upstream_endpoints_list(raw)]
 

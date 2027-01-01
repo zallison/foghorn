@@ -152,6 +152,33 @@ def test_generated_schema_includes_upstream_url_endpoint_variant(tmp_path) -> No
     assert {"$ref": "#/$defs/upstream_url"} in backup_one_of
 
 
+def test_generated_schema_upstreams_use_os_upstreams(tmp_path) -> None:
+    """Brief: Generated schema exposes use_os_upstreams; endpoints is optional.
+
+    Inputs:
+      - tmp_path: pytest temporary directory for schema output.
+
+    Outputs:
+      - None; asserts the use_os_upstreams property exists with default false
+        and the upstreams block no longer requires endpoints.
+    """
+
+    out_path = tmp_path / "schema.json"
+    ns = _load_schema_module()
+    main_fn = ns.get("main")
+    assert callable(main_fn)
+
+    rc = main_fn(["-o", str(out_path)])
+    assert rc == 0
+    data = json.loads(out_path.read_text(encoding="utf-8"))
+
+    upstreams = data["properties"]["upstreams"]
+    assert "required" not in upstreams
+    use_os = upstreams["properties"]["use_os_upstreams"]
+    assert use_os["type"] == "boolean"
+    assert use_os["default"] is False
+
+
 def test_generated_schema_includes_axfr_shared_tsig_fields(tmp_path) -> None:
     """Brief: Generated schema includes server.axfr.tsig keys/key_sources; legacy alias absent.
 

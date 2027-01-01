@@ -249,7 +249,8 @@ token-oriented; see [API](API.md).
 
 - `strategy`: `failover` (try in order), `round_robin`, or `random`.
 - `max_concurrent`: maximum simultaneous outstanding upstream queries.
-- `endpoints`: list of upstream definitions.
+- `endpoints`: list of upstream definitions (required unless `use_os_upstreams`).
+- `use_os_upstreams`: use the DNS resolvers configured on this host as upstreams.
 - `health`: adaptive upstream health probing — `probe_percent`, `probe_increase`,
   `probe_decrease`, `probe_min_percent`, `probe_max_percent`, `max_serv_fail`,
   `unknown_after_seconds`, `max_recheck`, `profile`.
@@ -277,6 +278,34 @@ upstreams:
 
 A URL-form endpoint (`udp://`, `tcp://`, `dot://`) is also accepted for plain
 transports. DoH endpoints use the `doh` transport with a URL.
+
+OS upstreams:
+
+```yaml
+upstreams:
+  use_os_upstreams: true
+```
+
+`use_os_upstreams: true` discovers the DNS resolvers configured on this machine
+and uses them as UDP/53 upstreams:
+
+- Linux/BSD: `/etc/resolv.conf` (plus `/var/run/resolv.conf` and
+  `/run/systemd/resolve/resolv.conf` fallbacks).
+- macOS: `scutil --dns`, falling back to resolv.conf-style files.
+- Windows: the DNS client server list (IP Helper).
+
+It is exclusive with `endpoints` and `backup`: combining it with either is a
+configuration error. Loopback resolvers are kept (for example systemd-resolved
+at `127.0.0.53`), but Foghorn refuses to start when a discovered upstream would
+send queries back into its own UDP/53 listener: when an upstream address is
+covered by a configured listen address on port 53 — an exact match, a wildcard
+bind (`0.0.0.0:53`, `:::53`), or `localhost`. A loopback resolver that does not
+match your bind address (e.g. `127.0.0.53` while listening on `127.0.0.1:53`)
+is allowed, since those queries go to the stub resolver, not Foghorn. Listening
+on a non-53 port (the default `5335`) never collides with an OS resolver.
+Discovery re-runs on configuration reload; if no usable resolver is found,
+startup fails. Indirect loops (a local stub forwarding back into Foghorn) are
+not statically detectable and surface as upstream timeouts.
 
 Notes:
 

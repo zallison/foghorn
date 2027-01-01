@@ -15,11 +15,8 @@ Brief:
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import os
-import platform
-import re
 import signal
 import sys
 from pathlib import Path
@@ -33,6 +30,10 @@ from foghorn.config.config_dump import (
 )
 from foghorn.config.config_parser import parse_config_file, parse_config_variables
 from foghorn.config.config_schema import validate_config
+from foghorn.config.os_upstreams import (
+    discover_os_upstreams as _discover_os_upstreams,
+    normalize_nameserver_host as _normalize_nameserver_host,
+)
 from foghorn.stats.meta import FOGHORN_VERSION
 from foghorn.utils.token_handoff import caller_owns_token_file, resolve_token_file_path
 
@@ -42,209 +43,6 @@ _DEFAULT_CONFIG_NAME = "config.yaml"
 _CONFIG_SUBCOMMANDS = frozenset({"validate", "show"})
 _SERVICE_SUBCOMMANDS = frozenset({"install", "uninstall"})
 _FALLBACK_UPSTREAM_HOST = "dns.example"
-_RESOLV_CONF_PATHS = (
-    "/etc/resolv.conf",
-    "/var/run/resolv.conf",
-    "/run/systemd/resolve/resolv.conf",
-)
-
-
-def _is_loopback_nameserver(host: str) -> bool:
-    """Brief: Return True when host is a loopback address.
-
-    Inputs:
-      - host: Nameserver host string (IP or name).
-
-    Outputs:
-      - bool: True for loopback IPs (e.g. 127.0.0.1, ::1).
-    """
-
-    try:
-        return bool(ipaddress.ip_address(str(host).strip()).is_loopback)
-    except ValueError:
-        return str(host).strip().lower() in {"localhost", "localhost."}
-
-
-def _normalize_nameserver_host(raw: str) -> str | None:
-    """Brief: Normalize a nameserver token from OS config.
-
-    Inputs:
-      - raw: Raw nameserver string (may include zone id or brackets).
-
-    Outputs:
-      - str | None: Clean host suitable for upstreams.endpoints[].host,
-        or None when empty/invalid/loopback.
-    """
-
-    host = str(raw or "").strip()
-    if not host:
-        return None
-    # Drop IPv6 zone id (fe80::1%eth0) and brackets ([2001:db8::1]).
-    if host.startswith("[") and "]" in host:
-        host = host[1 : host.index("]")]
-    if "%" in host:
-        host = host.split("%", 1)[0].strip()
-    if not host or _is_loopback_nameserver(host):
-        return None
-    return host
-
-
-def _nameservers_from_resolv_conf(path: str | Path) -> list[str]:
-    """Brief: Parse nameserver entries from a resolv.conf-style file.
-
-    Inputs:
-      - path: Filesystem path to resolv.conf.
-
-    Outputs:
-      - list[str]: Ordered unique non-loopback nameserver hosts.
-    """
-
-    try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-
-    found: list[str] = []
-    seen: set[str] = set()
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or stripped.startswith(";"):
-            continue
-        parts = stripped.split()
-        if len(parts) < 2 or parts[0].lower() != "nameserver":
-            continue
-        host = _normalize_nameserver_host(parts[1])
-        if host is None or host in seen:
-            continue
-        seen.add(host)
-        found.append(host)
-    return found
-
-
-def _nameservers_from_macos_scutil() -> list[str]:
-    """Brief: Read DNS servers from macOS `scutil --dns`.
-
-    Inputs:
-      - None.
-
-    Outputs:
-      - list[str]: Ordered unique non-loopback nameserver hosts.
-    """
-
-    if platform.system() != "Darwin":
-        return []
-    try:
-        import subprocess
-
-        completed = subprocess.run(
-            ["scutil", "--dns"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=3.0,
-        )
-    except OSError:
-        return []
-    except Exception:
-        # Includes subprocess.TimeoutExpired without requiring the name at import time.
-        return []
-    if completed.returncode != 0 or not completed.stdout:
-        return []
-
-    found: list[str] = []
-    seen: set[str] = set()
-    # Example line: "  nameserver[0] : 8.8.8.8"
-    pattern = re.compile(r"nameserver\[\d+\]\s*:\s*(\S+)", re.IGNORECASE)
-    for match in pattern.finditer(completed.stdout):
-        host = _normalize_nameserver_host(match.group(1))
-        if host is None or host in seen:
-            continue
-        seen.add(host)
-        found.append(host)
-    return found
-
-
-def _nameservers_from_windows() -> list[str]:
-    """Brief: Read DNS servers from Windows IP helper FIXED_INFO.
-
-    Inputs:
-      - None.
-
-    Outputs:
-      - list[str]: Ordered unique non-loopback nameserver hosts.
-    """
-
-    if platform.system() != "Windows" and sys.platform != "win32":
-        return []
-    try:
-        import ctypes
-        from ctypes import (  # type: ignore[attr-defined]
-            POINTER,
-            Structure,
-            byref,
-            c_char,
-            c_ulong,
-            sizeof,
-            windll,
-        )
-    except Exception:
-        return []
-
-    class IP_ADDR_STRING(Structure):
-        pass
-
-    IP_ADDR_STRING._fields_ = [
-        ("Next", POINTER(IP_ADDR_STRING)),
-        ("IpAddress", c_char * 16),
-        ("IpMask", c_char * 16),
-        ("Context", c_ulong),
-    ]
-
-    class FIXED_INFO_W(Structure):
-        _fields_ = [
-            ("HostName", c_char * 132),
-            ("DomainName", c_char * 132),
-            ("CurrentDnsServer", POINTER(IP_ADDR_STRING)),
-            ("DnsServerList", IP_ADDR_STRING),
-            ("NodeType", c_ulong),
-            ("ScopeId", c_char * 260),
-            ("EnableRouting", c_ulong),
-            ("EnableProxy", c_ulong),
-            ("EnableDns", c_ulong),
-        ]
-
-    try:
-        iphlpapi = windll.iphlpapi
-        buflen = c_ulong(sizeof(FIXED_INFO_W))
-        buf = ctypes.create_string_buffer(buflen.value)
-        ret = iphlpapi.GetNetworkParams(buf, byref(buflen))
-        if ret == 111:  # ERROR_BUFFER_OVERFLOW
-            buf = ctypes.create_string_buffer(buflen.value)
-            ret = iphlpapi.GetNetworkParams(buf, byref(buflen))
-        if ret != 0:
-            return []
-        info = ctypes.cast(buf, POINTER(FIXED_INFO_W)).contents
-        found: list[str] = []
-        seen: set[str] = set()
-        node = ctypes.pointer(info.DnsServerList)
-        while node:
-            raw = node.contents.IpAddress
-            try:
-                text = raw.value.decode("ascii", errors="ignore").strip("\x00").strip()
-            except Exception:
-                text = ""
-            host = _normalize_nameserver_host(text)
-            if host is not None and host not in seen:
-                seen.add(host)
-                found.append(host)
-            nxt = node.contents.Next
-            if not nxt:
-                break
-            node = nxt
-        return found
-    except Exception:
-        logger.debug("Windows DNS server discovery failed", exc_info=True)
-        return []
 
 
 def discover_system_nameservers() -> list[str]:
@@ -257,36 +55,14 @@ def discover_system_nameservers() -> list[str]:
       - list[str]: Ordered unique non-loopback nameserver hosts.
 
     Notes:
-      - Linux/BSD: /etc/resolv.conf (+ common alternate paths).
-      - macOS: scutil --dns, then resolv.conf.
-      - Windows: IP Helper GetNetworkParams DNS server list.
-      - Loopback addresses are skipped to avoid init creating a forward loop
-        when the local stub already points at 127.0.0.1.
+      - Delegates to foghorn.config.os_upstreams (shared with
+        upstreams.use_os_upstreams): Linux/BSD resolv.conf (+ common
+        alternate paths), macOS scutil --dns then resolv.conf, Windows
+        IP Helper GetNetworkParams. Loopback addresses are skipped so
+        init does not seed a config that forwards to a local stub.
     """
 
-    found: list[str] = []
-    seen: set[str] = set()
-
-    def _extend(hosts: list[str]) -> None:
-        for host in hosts:
-            if host in seen:
-                continue
-            seen.add(host)
-            found.append(host)
-
-    system = platform.system()
-    if system == "Darwin":
-        _extend(_nameservers_from_macos_scutil())
-    if system == "Windows" or sys.platform == "win32":
-        _extend(_nameservers_from_windows())
-
-    if os.name == "posix":
-        for path in _RESOLV_CONF_PATHS:
-            _extend(_nameservers_from_resolv_conf(path))
-            if found:
-                break
-
-    return found
+    return _discover_os_upstreams(include_loopback=False)
 
 
 def build_default_config_yaml(
