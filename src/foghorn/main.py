@@ -29,6 +29,7 @@ from .config.config_parser import (
     parse_config_file,
 )
 from .config.logging_config import init_logging
+from .config.os_upstreams import check_bound_upstreams_no_loop
 from .main_config_helpers import (
     BackendUnavailableError,
     _apply_cache_overrides_from_config,
@@ -120,6 +121,14 @@ def main(argv: list[str] | None = None) -> int:
     non_serve_rc = dispatch_non_serve_action(args)
     if non_serve_rc is not None:
         return int(non_serve_rc)
+
+    # Listener bind/bound-socket registries are per-run process state; drop
+    # anything a prior main() invocation left (tests call main repeatedly in
+    # one process) before config parsing reads them for the OS-upstream loop
+    # check.
+    from .servers.listener_identity import clear_listener_bind_addresses
+
+    clear_listener_bind_addresses()
 
     # Load and validate configuration for serve.
     try:
@@ -855,6 +864,7 @@ def main(argv: list[str] | None = None) -> int:
     from .servers.listener_identity import (
         clear_listener_bind_addresses,
         set_listener_bind_address,
+        set_listener_bound_socket,
     )
 
     clear_listener_bind_addresses()
@@ -922,6 +932,28 @@ def main(argv: list[str] | None = None) -> int:
             udp_thread = udp_handle.thread
             loop_threads.append(udp_thread)
             runtime_state.set_listener("udp", enabled=True, thread=udp_thread)
+
+            # Post-bind self-loop tightening for upstreams.use_os_upstreams:
+            # compare the actually-bound UDP socket (getsockname) against the
+            # discovered upstream IPs. Record the real bind state too so
+            # reload-time loop checks use it instead of config-derived
+            # identities (listeners are not re-bound on reload). Stubbed
+            # handles without bound_address simply skip both.
+            bound_addr = getattr(udp_handle, "bound_address", None)
+            if bound_addr is not None:
+                set_listener_bound_socket("udp", bound_addr[0], bound_addr[1])
+                try:
+                    check_bound_upstreams_no_loop(
+                        cfg=cfg,
+                        upstreams=upstreams,
+                        bound_host=bound_addr[0],
+                        bound_port=bound_addr[1],
+                    )
+                except ValueError as exc:
+                    udp_handle.stop()
+                    _record_listener_error("udp", exc)
+                    logger.error("%s; refusing to start", exc)
+                    return 1
         except PermissionError as exc:
             _record_listener_error("udp", exc)
             logger.error(

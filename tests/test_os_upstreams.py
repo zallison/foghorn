@@ -26,6 +26,25 @@ import foghorn.config.os_upstreams as os_upstreams
 import foghorn.main_config_helpers as main_config_helpers
 
 
+@pytest.fixture(autouse=True)
+def _clear_bound_socket_registry():
+    """Brief: Keep the bound-socket registry isolated between tests.
+
+    Inputs:
+      - None.
+
+    Outputs:
+      - None; clears the process-wide bound-socket registry before and after
+        each test so recorded bind state never leaks across tests.
+    """
+
+    from foghorn.servers.listener_identity import clear_listener_bound_sockets
+
+    clear_listener_bound_sockets()
+    yield
+    clear_listener_bound_sockets()
+
+
 class _FakeCompleted:
     """Minimal stand-in for subprocess.CompletedProcess."""
 
@@ -40,9 +59,7 @@ class _FakeCompleted:
 # ---------------------------------------------------------------------------
 
 
-def _write_resolv_conf(
-    tmp_path: Path, lines: list[str], name: str = "resolv.conf"
-) -> Path:
+def _write_resolv_conf(tmp_path: Path, lines: list[str], name: str = "resolv.conf") -> Path:
     path = tmp_path / name
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -153,9 +170,7 @@ def test_scutil_parses_and_filters(monkeypatch):
         "  nameserver[2] : 127.0.0.1\n"
         "  nameserver[0] : 8.8.8.8\n"
     )
-    monkeypatch.setattr(
-        "subprocess.run", lambda *a, **k: _FakeCompleted(0, stdout=stdout)
-    )
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: _FakeCompleted(0, stdout=stdout))
 
     assert os_upstreams.nameservers_from_macos_scutil() == ["8.8.8.8", "9.9.9.9"]
     assert os_upstreams.nameservers_from_macos_scutil(include_loopback=True) == [
@@ -183,9 +198,7 @@ def test_scutil_failure_modes_return_empty(monkeypatch):
     monkeypatch.setattr("subprocess.run", _raise_timeout)
     assert os_upstreams.nameservers_from_macos_scutil() == []
 
-    monkeypatch.setattr(
-        "subprocess.run", lambda *a, **k: _FakeCompleted(1, stderr="boom")
-    )
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: _FakeCompleted(1, stderr="boom"))
     assert os_upstreams.nameservers_from_macos_scutil() == []
 
 
@@ -204,12 +217,8 @@ def test_discover_prefers_first_productive_resolv_conf_path(monkeypatch, tmp_pat
       - None; asserts merged order and that later paths are not consulted.
     """
 
-    first = _write_resolv_conf(
-        tmp_path, ["nameserver 1.1.1.1"], name="resolv-first.conf"
-    )
-    second = _write_resolv_conf(
-        tmp_path, ["nameserver 2.2.2.2"], name="resolv-second.conf"
-    )
+    first = _write_resolv_conf(tmp_path, ["nameserver 1.1.1.1"], name="resolv-first.conf")
+    second = _write_resolv_conf(tmp_path, ["nameserver 2.2.2.2"], name="resolv-second.conf")
     monkeypatch.setattr("platform.system", lambda: "Linux")
     monkeypatch.setattr(
         os_upstreams,
@@ -238,9 +247,7 @@ def test_discover_caps_resolver_count(monkeypatch, tmp_path, caplog):
 
     with caplog.at_level(logging.WARNING, logger="foghorn.config.os_upstreams"):
         hosts = os_upstreams.discover_os_upstreams()
-    expected = [
-        f"10.0.{i // 250}.{i % 250}" for i in range(os_upstreams.MAX_UPSTREAM_SERVERS)
-    ]
+    expected = [f"10.0.{i // 250}.{i % 250}" for i in range(os_upstreams.MAX_UPSTREAM_SERVERS)]
     assert hosts == expected
     assert "using only the first" in caplog.text
 
@@ -451,11 +458,7 @@ def test_loop_guard_ignores_disabled_udp_listener():
       - None; asserts no raise even when the upstream matches the listen host.
     """
 
-    cfg = {
-        "server": {
-            "listen": {"udp": {"enabled": False, "host": "127.0.0.1", "port": 53}}
-        }
-    }
+    cfg = {"server": {"listen": {"udp": {"enabled": False, "host": "127.0.0.1", "port": 53}}}}
     os_upstreams.validate_no_self_loop(["127.0.0.1"], cfg)
 
 
@@ -508,9 +511,7 @@ def test_normalize_use_os_builds_udp53_endpoints(monkeypatch):
         and include_loopback=True discovery.
     """
 
-    calls = _patch_discovery(
-        monkeypatch, ["8.8.8.8", "0:0:0:0:0:0:0:1", "::1", "9.9.9.9"]
-    )
+    calls = _patch_discovery(monkeypatch, ["8.8.8.8", "0:0:0:0:0:0:0:1", "::1", "9.9.9.9"])
     cfg = {
         "upstreams": {"use_os_upstreams": True},
         "server": {"resolver": {"timeout_ms": 1500}},
@@ -612,15 +613,11 @@ def test_normalize_use_os_fails_closed_when_no_resolvers(monkeypatch):
 
     _patch_discovery(monkeypatch, [])
     with pytest.raises(ValueError, match="no usable OS DNS resolvers"):
-        config_parser.normalize_upstream_config(
-            {"upstreams": {"use_os_upstreams": True}}
-        )
+        config_parser.normalize_upstream_config({"upstreams": {"use_os_upstreams": True}})
 
     _patch_discovery(monkeypatch, ["ns1.example.test"])
     with pytest.raises(ValueError, match="no usable OS DNS resolvers"):
-        config_parser.normalize_upstream_config(
-            {"upstreams": {"use_os_upstreams": True}}
-        )
+        config_parser.normalize_upstream_config({"upstreams": {"use_os_upstreams": True}})
 
 
 def test_normalize_use_os_skips_non_ip_with_warning(monkeypatch, caplog):
@@ -677,9 +674,7 @@ def test_normalize_use_os_accepts_lenient_bool_strings(monkeypatch):
         assert upstreams == [{"host": "8.8.8.8", "port": 53, "transport": "udp"}]
 
     with pytest.raises(ValueError, match="use_os_upstreams"):
-        config_parser.normalize_upstream_config(
-            {"upstreams": {"use_os_upstreams": "false"}}
-        )
+        config_parser.normalize_upstream_config({"upstreams": {"use_os_upstreams": "false"}})
 
 
 def test_normalize_backup_guard_under_use_os(monkeypatch):
@@ -747,23 +742,12 @@ def test_loop_guard_address_helpers():
         IPv6 handling.
     """
 
-    assert (
-        os_upstreams._address_covers("0.0.0.0", ipaddress.ip_address("127.0.0.53"))
-        is True
-    )
+    assert os_upstreams._address_covers("0.0.0.0", ipaddress.ip_address("127.0.0.53")) is True
     assert os_upstreams._address_covers("0.0.0.0", ipaddress.ip_address("::1")) is False
     assert os_upstreams._address_covers("::", ipaddress.ip_address("::1")) is True
-    assert (
-        os_upstreams._address_covers("::", ipaddress.ip_address("127.0.0.1")) is False
-    )
-    assert (
-        os_upstreams._address_covers("10.0.0.5", ipaddress.ip_address("10.0.0.5"))
-        is True
-    )
-    assert (
-        os_upstreams._address_covers("10.0.0.5", ipaddress.ip_address("10.0.0.6"))
-        is False
-    )
+    assert os_upstreams._address_covers("::", ipaddress.ip_address("127.0.0.1")) is False
+    assert os_upstreams._address_covers("10.0.0.5", ipaddress.ip_address("10.0.0.5")) is True
+    assert os_upstreams._address_covers("10.0.0.5", ipaddress.ip_address("10.0.0.6")) is False
 
     # Wildcards cover remote addresses only when enumerated as local.
     remote = ipaddress.ip_address("8.8.8.8")
@@ -778,3 +762,546 @@ def test_loop_guard_address_helpers():
     assert isinstance(local, set)
     for addr in local:
         ipaddress.ip_address(addr)  # Canonical IP strings only.
+
+
+# ---------------------------------------------------------------------------
+# per-upstream local probe
+# ---------------------------------------------------------------------------
+
+
+def _patch_probe_socket(monkeypatch, *, source_for, fail_connect=False, record=None):
+    """Brief: Replace socket.socket with a fake probe-socket factory.
+
+    Inputs:
+      - monkeypatch: patch target.
+      - source_for: callable (dest_ip) -> source_ip reported by getsockname.
+      - fail_connect: when True, connect() raises OSError.
+      - record: optional list collecting the socket families constructed.
+
+    Outputs:
+      - None; patches os_upstreams.socket.socket for the test duration.
+    """
+
+    class FakeSocket:
+        def __init__(self, family, sock_type):
+            self.family = family
+            self.sock_type = sock_type
+            if record is not None:
+                record.append(family)
+            self._dest = None
+
+        def connect(self, addr):
+            if fail_connect:
+                raise OSError("no route to host")
+            self._dest = addr[0]
+
+        def getsockname(self):
+            if self._dest is None:
+                raise OSError("not connected")
+            return (source_for(self._dest), 0)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    monkeypatch.setattr(os_upstreams.socket, "socket", FakeSocket)
+
+
+def test_probe_marks_local_targets_and_remote_targets(monkeypatch):
+    """Brief: The connect trick reports local targets and remote targets.
+
+    Inputs:
+      - monkeypatched fake probe sockets whose source equals the destination
+        (kernel loops locally) or a fixed egress address.
+
+    Outputs:
+      - None; asserts True when the source equals the target (local) and
+        False otherwise (remote), with AF_INET family selection.
+    """
+
+    families: list = []
+    _patch_probe_socket(
+        monkeypatch,
+        source_for=lambda dest: dest,
+        record=families,
+    )
+    assert os_upstreams._is_local_upstream(ipaddress.ip_address("10.0.0.5")) is True
+    assert os_upstreams._is_local_upstream(ipaddress.ip_address("127.0.0.53")) is True
+    assert families == [os_upstreams.socket.AF_INET, os_upstreams.socket.AF_INET]
+
+    _patch_probe_socket(
+        monkeypatch,
+        source_for=lambda dest: "192.168.1.10",
+        record=families,
+    )
+    assert os_upstreams._is_local_upstream(ipaddress.ip_address("8.8.8.8")) is False
+
+
+def test_probe_failure_and_unspecified_targets(monkeypatch):
+    """Brief: Unprobeable and unspecified targets are never local.
+
+    Inputs:
+      - monkeypatched fake probe sockets that raise on connect; unspecified
+        targets short-circuit before any socket is created.
+
+    Outputs:
+      - None; asserts False for connect failures and for 0.0.0.0/:: without
+        constructing a socket.
+    """
+
+    families: list = []
+    _patch_probe_socket(
+        monkeypatch, source_for=lambda dest: dest, fail_connect=True, record=families
+    )
+    assert os_upstreams._is_local_upstream(ipaddress.ip_address("10.0.0.5")) is False
+    assert families == [os_upstreams.socket.AF_INET]
+
+    families.clear()
+    assert os_upstreams._is_local_upstream(ipaddress.ip_address("0.0.0.0")) is False
+    assert os_upstreams._is_local_upstream(ipaddress.ip_address("::")) is False
+    assert families == []  # Unspecified addresses never reach the probe.
+
+
+def test_probe_uses_ipv6_family_for_v6_targets(monkeypatch):
+    """Brief: IPv6 targets probe through an AF_INET6 socket.
+
+    Inputs:
+      - monkeypatched fake probe sockets recording constructed families.
+
+    Outputs:
+      - None; asserts AF_INET6 selection and a local source match.
+    """
+
+    families: list = []
+    _patch_probe_socket(
+        monkeypatch,
+        source_for=lambda dest: dest,
+        record=families,
+    )
+    assert os_upstreams._is_local_upstream(ipaddress.ip_address("2001:db8::1")) is True
+    assert families == [os_upstreams.socket.AF_INET6]
+
+
+# ---------------------------------------------------------------------------
+# post-bind bound-address comparison
+# ---------------------------------------------------------------------------
+
+
+def test_validate_bound_rejects_wildcard_over_loopback_upstream():
+    """Brief: Wildcard UDP/53 binds reject loopback upstreams deterministically.
+
+    Inputs:
+      - None; bound sockets 0.0.0.0:53 and :::53 with loopback upstreams.
+
+    Outputs:
+      - None; asserts ValueError for matching-family loopback upstreams while
+        cross-family and remote upstreams stay allowed.
+    """
+
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.validate_bound_no_self_loop(["127.0.0.1"], "0.0.0.0", 53)
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.validate_bound_no_self_loop(["127.0.0.53"], "0.0.0.0", 53)
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.validate_bound_no_self_loop(["::1"], "::", 53)
+
+    # Cross-family upstreams never loop through a wildcard bind.
+    os_upstreams.validate_bound_no_self_loop(["8.8.8.8"], "::", 53)
+    os_upstreams.validate_bound_no_self_loop(["::1"], "0.0.0.0", 53)
+    # Unspecified "upstreams" are not real resolvers and stay allowed.
+    os_upstreams.validate_bound_no_self_loop(["0.0.0.0"], "0.0.0.0", 53)
+
+
+def test_validate_bound_exact_match_and_port_semantics():
+    """Brief: Exact binds match only their own address; non-53 ports never loop.
+
+    Inputs:
+      - None; bound 10.0.0.5:53 with various upstreams.
+
+    Outputs:
+      - None; asserts ValueError for the exact address and tolerance for
+        other addresses (including loopback stubs), and no check at all on
+        non-53 bound ports.
+    """
+
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.validate_bound_no_self_loop(["10.0.0.5"], "10.0.0.5", 53)
+    os_upstreams.validate_bound_no_self_loop(["127.0.0.53"], "10.0.0.5", 53)
+    os_upstreams.validate_bound_no_self_loop(["8.8.8.8"], "10.0.0.5", 53)
+
+    # A non-53 bound port cannot receive UDP/53 upstream queries.
+    os_upstreams.validate_bound_no_self_loop(["127.0.0.1"], "0.0.0.0", 5353)
+
+
+def test_validate_bound_probe_decides_wildcard_non_loopback(monkeypatch):
+    """Brief: Wildcard non-loopback coverage uses the per-upstream probe.
+
+    Inputs:
+      - monkeypatched _is_local_upstream answering only for 10.0.0.5.
+
+    Outputs:
+      - None; asserts rejection of the local upstream, tolerance of remote
+        ones, and that each upstream is probed exactly once.
+    """
+
+    calls: list[str] = []
+
+    def fake_probe(target):
+        calls.append(str(target))
+        return str(target) == "10.0.0.5"
+
+    monkeypatch.setattr(os_upstreams, "_is_local_upstream", fake_probe)
+
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.validate_bound_no_self_loop(["10.0.0.5"], "0.0.0.0", 53)
+    os_upstreams.validate_bound_no_self_loop(["8.8.8.8"], "0.0.0.0", 53)
+    assert calls == ["10.0.0.5", "8.8.8.8"]
+
+
+def test_address_covers_probe_mode_caches_results(monkeypatch):
+    """Brief: Probe-mode coverage caches per-target results.
+
+    Inputs:
+      - monkeypatched _is_local_upstream counting calls; a shared cache dict.
+
+    Outputs:
+      - None; asserts the probe runs once per unique target even when the
+        same target is checked repeatedly.
+    """
+
+    calls: list[str] = []
+
+    def fake_probe(target):
+        calls.append(str(target))
+        return True
+
+    monkeypatch.setattr(os_upstreams, "_is_local_upstream", fake_probe)
+
+    cache: dict[str, bool] = {}
+    target = ipaddress.ip_address("10.0.0.5")
+    covered = os_upstreams._address_covers("0.0.0.0", target, probe_local=True, probe_cache=cache)
+    assert covered is True
+    covered = os_upstreams._address_covers("0.0.0.0", target, probe_local=True, probe_cache=cache)
+    assert covered is True
+    assert calls == ["10.0.0.5"]
+
+    # Without a cache each check probes again.
+    assert os_upstreams._address_covers("0.0.0.0", target, probe_local=True) is True
+    assert calls == ["10.0.0.5", "10.0.0.5"]
+
+
+# ---------------------------------------------------------------------------
+# recorded bind state (reload-time precedence)
+# ---------------------------------------------------------------------------
+
+
+def test_static_check_prefers_recorded_bound_socket():
+    """Brief: A recorded UDP bind overrides config-derived listener identity.
+
+    Inputs:
+      - None; listener_identity registry set to various bound sockets while
+        cfg declares different listen settings.
+
+    Outputs:
+      - None; asserts the recorded bind decides: an exact loopback match on
+        the recorded 0.0.0.0:53 rejects even when cfg says 127.0.0.1:5354,
+        and a recorded non-53 bind silences a cfg port-53 listener.
+    """
+
+    from foghorn.servers.listener_identity import set_listener_bound_socket
+
+    # Recorded 0.0.0.0:53 covers loopback even though cfg says 127.0.0.1:5354.
+    set_listener_bound_socket("udp", "0.0.0.0", 53)
+    cfg = _cfg_with_udp_listen(host="127.0.0.1", port=5354)
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.validate_no_self_loop(["127.0.0.1"], cfg)
+
+    # Recorded non-53 bind: no UDP/53 listener exists, even though cfg
+    # declares 0.0.0.0:53 (which config-derived identity would flag).
+    set_listener_bound_socket("udp", "0.0.0.0", 5353)
+    cfg53 = _cfg_with_udp_listen(host="0.0.0.0", port=53)
+    os_upstreams.validate_no_self_loop(["127.0.0.1"], cfg53)
+
+
+def test_static_check_recorded_wildcard_uses_probe(monkeypatch):
+    """Brief: Recorded wildcard binds decide non-loopback upstreams via probe.
+
+    Inputs:
+      - monkeypatched _is_local_upstream; recorded 0.0.0.0:53 bind.
+
+    Outputs:
+      - None; asserts rejection of the probed-local upstream and tolerance
+        of remote upstreams, independent of the cfg listen section.
+    """
+
+    from foghorn.servers.listener_identity import set_listener_bound_socket
+
+    set_listener_bound_socket("udp", "0.0.0.0", 53)
+    cfg = _cfg_with_udp_listen(host="127.0.0.1", port=5354)
+    monkeypatch.setattr(os_upstreams, "_is_local_upstream", lambda t: str(t) == "10.0.0.5")
+
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.validate_no_self_loop(["10.0.0.5"], cfg)
+    os_upstreams.validate_no_self_loop(["8.8.8.8"], cfg)
+
+
+# ---------------------------------------------------------------------------
+# post-bind gate and upstream extraction
+# ---------------------------------------------------------------------------
+
+
+def test_udp_upstream_hosts_extraction():
+    """Brief: Only UDP/53 normalized upstream entries yield hosts.
+
+    Inputs:
+      - None; a mixed upstream list (udp/53, missing transport, wrong port,
+        wrong transport, empty host, junk entries).
+
+    Outputs:
+      - None; asserts the ordered host list and junk tolerance.
+    """
+
+    hosts = os_upstreams._udp_upstream_hosts(
+        [
+            {"host": "1.1.1.1", "port": 53, "transport": "udp"},
+            {"host": "2.2.2.2", "port": 53},  # transport defaults to udp
+            {"host": "3.3.3.3", "port": 443, "transport": "udp"},  # wrong port
+            {"host": "4.4.4.4", "port": 53, "transport": "doh"},  # wrong transport
+            {"host": "   "},  # empty host dropped
+            "junk",
+            None,
+        ]
+    )
+    assert hosts == ["1.1.1.1", "2.2.2.2"]
+    assert os_upstreams._udp_upstream_hosts(None) == []
+    assert os_upstreams._udp_upstream_hosts("not-a-list") == []
+
+
+def test_check_bound_upstreams_no_loop_gate_and_errors():
+    """Brief: The post-bind check only runs under an active use_os_upstreams.
+
+    Inputs:
+      - None; looping upstream list with flag off/on/lenient spellings, a
+        non-53 bound port, and a missing upstreams block.
+
+    Outputs:
+      - None; asserts no raise when gated off or non-53, and ValueError with
+        the loop message when gated on.
+    """
+
+    upstreams = [
+        {"host": "127.0.0.1", "port": 53, "transport": "udp"},
+        {"host": "8.8.8.8", "port": 53, "transport": "udp"},
+    ]
+
+    # Gate off: a looping bind is not checked.
+    os_upstreams.check_bound_upstreams_no_loop(
+        cfg={"upstreams": {"use_os_upstreams": False}},
+        upstreams=upstreams,
+        bound_host="0.0.0.0",
+        bound_port=53,
+    )
+
+    # Gate on: the loopback upstream under a wildcard/53 bind raises.
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.check_bound_upstreams_no_loop(
+            cfg={"upstreams": {"use_os_upstreams": True}},
+            upstreams=upstreams,
+            bound_host="0.0.0.0",
+            bound_port=53,
+        )
+
+    # Lenient boolean spellings activate the gate.
+    with pytest.raises(ValueError, match="loop back into Foghorn"):
+        os_upstreams.check_bound_upstreams_no_loop(
+            cfg={"upstreams": {"use_os_upstreams": "yes"}},
+            upstreams=upstreams,
+            bound_host="0.0.0.0",
+            bound_port=53,
+        )
+
+    # Non-53 bound port: skip.
+    os_upstreams.check_bound_upstreams_no_loop(
+        cfg={"upstreams": {"use_os_upstreams": True}},
+        upstreams=upstreams,
+        bound_host="0.0.0.0",
+        bound_port=5353,
+    )
+
+    # Missing/invalid upstreams block: no-op.
+    os_upstreams.check_bound_upstreams_no_loop(
+        cfg={},
+        upstreams=upstreams,
+        bound_host="0.0.0.0",
+        bound_port=53,
+    )
+    os_upstreams.check_bound_upstreams_no_loop(
+        cfg={"upstreams": []},
+        upstreams=upstreams,
+        bound_host="0.0.0.0",
+        bound_port=53,
+    )
+
+
+# ---------------------------------------------------------------------------
+# main() startup wiring
+# ---------------------------------------------------------------------------
+
+
+def _run_main_with_use_os(
+    monkeypatch,
+    yaml_data,
+    bound_address,
+    discovery_hosts,
+    local_interface_addrs,
+    probe_local,
+):
+    """Brief: Run main() with a stubbed UDP listener and patched discovery.
+
+    Inputs:
+      - monkeypatch: patch fixtures.
+      - yaml_data: serve configuration YAML text.
+      - bound_address: the stub handle's bound_address value (or None).
+      - discovery_hosts: patched OS resolver discovery result.
+      - local_interface_addrs: patched _local_interface_addresses result.
+      - probe_local: patched _is_local_upstream callable.
+
+    Outputs:
+      - tuple[int, object]: main()'s return code and the stub handle.
+    """
+
+    import time
+    from unittest import mock
+
+    import foghorn.main as main_mod
+    from foghorn.servers import udp_asyncio_server as udp_asyncio_mod
+
+    _patch_discovery(monkeypatch, discovery_hosts)
+    monkeypatch.setattr(
+        os_upstreams, "_local_interface_addresses", lambda: set(local_interface_addrs)
+    )
+    monkeypatch.setattr(os_upstreams, "_is_local_upstream", probe_local)
+
+    class DummyThread:
+        def is_alive(self) -> bool:
+            return False
+
+        def join(self, timeout=None):
+            return None
+
+    class StubHandle:
+        def __init__(self) -> None:
+            self.thread = DummyThread()
+            self.bound_address = bound_address
+            self.stopped: list[bool] = []
+
+        def stop(self) -> None:
+            self.stopped.append(True)
+
+    handle = StubHandle()
+    monkeypatch.setattr(
+        udp_asyncio_mod,
+        "start_udp_asyncio_threaded",
+        lambda *args, **kwargs: handle,
+    )
+    monkeypatch.setattr(main_mod, "init_logging", lambda cfg: None)
+    monkeypatch.setattr(
+        time,
+        "sleep",
+        lambda _seconds: (_ for _ in ()).throw(KeyboardInterrupt),
+    )
+
+    with mock.patch("builtins.open", mock.mock_open(read_data=yaml_data)):
+        rc = main_mod.main(["--config", "conf.yaml"])
+    return rc, handle
+
+
+def test_main_refuses_start_when_bound_socket_loops(monkeypatch):
+    """Brief: main() aborts when the bound UDP/53 socket covers an upstream.
+
+    Inputs:
+      - listen 0.0.0.0:53 with use_os_upstreams; discovery returns 10.0.0.5;
+        pre-bind enumeration misses it, but the post-bind probe reports it
+        local; the stub listener bound 0.0.0.0:53.
+
+    Outputs:
+      - None; asserts rc 1 (loop caught post-bind, not pre-bind), the stub
+        listener was stopped, and the bound socket was recorded.
+    """
+
+    yaml_data = (
+        "server:\n"
+        "  listen:\n"
+        "    udp:\n"
+        "      enabled: true\n"
+        "      host: 0.0.0.0\n"
+        "      port: 53\n"
+        "  resolver:\n"
+        "    mode: forward\n"
+        "    timeout_ms: 777\n"
+        "upstreams:\n"
+        "  use_os_upstreams: true\n"
+        "plugins: []\n"
+    )
+
+    rc, handle = _run_main_with_use_os(
+        monkeypatch,
+        yaml_data,
+        bound_address=("0.0.0.0", 53),
+        discovery_hosts=["10.0.0.5"],
+        local_interface_addrs=set(),  # enumeration misses the interface
+        probe_local=lambda t: str(t) == "10.0.0.5",  # probe catches it
+    )
+
+    assert rc == 1
+    assert handle.stopped == [True]  # the just-bound listener was stopped
+    assert handle.bound_address == ("0.0.0.0", 53)
+
+    from foghorn.servers.listener_identity import get_listener_bound_socket
+
+    assert get_listener_bound_socket("udp") == ("0.0.0.0", 53)
+
+
+def test_main_starts_when_bound_socket_does_not_loop(monkeypatch):
+    """Brief: main() proceeds when the bound socket does not cover upstreams.
+
+    Inputs:
+      - listen 127.0.0.1:5354 with use_os_upstreams; discovery returns a
+        remote resolver; the stub listener bound 127.0.0.1:5354.
+
+    Outputs:
+      - None; asserts rc 0 via the keepalive KeyboardInterrupt and that the
+        real bind state was recorded for reload-time checks.
+    """
+
+    yaml_data = (
+        "server:\n"
+        "  listen:\n"
+        "    udp:\n"
+        "      enabled: true\n"
+        "      host: 127.0.0.1\n"
+        "      port: 5354\n"
+        "  resolver:\n"
+        "    mode: forward\n"
+        "    timeout_ms: 777\n"
+        "upstreams:\n"
+        "  use_os_upstreams: true\n"
+        "plugins: []\n"
+    )
+
+    rc, _handle = _run_main_with_use_os(
+        monkeypatch,
+        yaml_data,
+        bound_address=("127.0.0.1", 5354),
+        discovery_hosts=["8.8.8.8"],
+        local_interface_addrs=set(),
+        probe_local=lambda t: False,
+    )
+
+    assert rc == 0
+
+    from foghorn.servers.listener_identity import get_listener_bound_socket
+
+    assert get_listener_bound_socket("udp") == ("127.0.0.1", 5354)

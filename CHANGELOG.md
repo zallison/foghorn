@@ -10,8 +10,12 @@ All notable changes to this project will be documented in this file.
   (`/etc/resolv.conf` on Linux/BSD, `scutil --dns` on macOS, Windows DNS client
   list) as UDP/53 upstreams. Exclusive with `upstreams.endpoints`/`backup`;
   startup fails when a discovered upstream would loop back into Foghorn's own
-  UDP/53 listener. Discovery helpers now live in `foghorn.config.os_upstreams`
-  and are shared with `foghorn init` seeding.
+  UDP/53 listener. The loop check runs pre-bind against the configured listen
+  address and post-bind against the socket address the kernel actually assigned
+  (`getsockname()`), with per-upstream kernel probes deciding wildcard
+  coverage; reloads re-check discovered resolvers against the actually-bound
+  socket. Discovery helpers now live in `foghorn.config.os_upstreams` and are
+  shared with `foghorn init` seeding.
 - TLS listeners and Docker client TLS accept either separate `cert_file`/`key_file`
   (or `tls_cert`/`tls_key`) **or** one combined PEM containing both a
   `CERTIFICATE` and `PRIVATE KEY` block. Shared helpers live in

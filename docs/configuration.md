@@ -298,14 +298,24 @@ It is exclusive with `endpoints` and `backup`: combining it with either is a
 configuration error. Loopback resolvers are kept (for example systemd-resolved
 at `127.0.0.53`), but Foghorn refuses to start when a discovered upstream would
 send queries back into its own UDP/53 listener: when an upstream address is
-covered by a configured listen address on port 53 — an exact match, a wildcard
-bind (`0.0.0.0:53`, `:::53`), or `localhost`. A loopback resolver that does not
+covered by a listener on port 53 — an exact match, a wildcard bind
+(`0.0.0.0:53`, `:::53`), or `localhost`. A loopback resolver that does not
 match your bind address (e.g. `127.0.0.53` while listening on `127.0.0.1:53`)
 is allowed, since those queries go to the stub resolver, not Foghorn. Listening
 on a non-53 port (the default `5335`) never collides with an OS resolver.
-Discovery re-runs on configuration reload; if no usable resolver is found,
-startup fails. Indirect loops (a local stub forwarding back into Foghorn) are
-not statically detectable and surface as upstream timeouts.
+
+The loop check runs twice. Before binding, discovered upstreams are compared
+against the configured listen address using best-effort hostname resolution and
+local-interface enumeration. After the UDP listener binds, Foghorn compares the
+address the kernel actually assigned (from `getsockname()`) against the
+discovered upstream IPs and refuses to start on a match. This tightens wildcard
+binds: loopback coverage is exact, and each non-loopback upstream gets a direct
+kernel probe answer instead of relying on an interface enumeration that can
+miss addresses. On configuration reload, discovery re-runs and the new
+upstreams are checked against the actually-bound socket, since listeners are
+not re-bound on reload; if no usable resolver is found, the reload fails.
+Indirect loops (a local stub forwarding back into Foghorn) are not statically
+detectable and surface as upstream timeouts.
 
 Notes:
 
