@@ -180,15 +180,12 @@ class ListenerDot(ListenerConnLimits):
     cert_file: str | None = Field(
         default=None,
         description=(
-            "PEM certificate path, or a combined PEM (cert+key) when key_file is "
-            "omitted."
+            "PEM certificate path, or a combined PEM (cert+key) when key_file is " "omitted."
         ),
     )
     key_file: str | None = Field(
         default=None,
-        description=(
-            "PEM private-key path. Optional when cert_file is a combined PEM."
-        ),
+        description=("PEM private-key path. Optional when cert_file is a combined PEM."),
     )
     cert_secret: dict[str, Any] | None = Field(
         default=None,
@@ -230,15 +227,12 @@ class ListenerDoh(StrictModel):
     cert_file: str | None = Field(
         default=None,
         description=(
-            "PEM certificate path, or a combined PEM (cert+key) when key_file is "
-            "omitted."
+            "PEM certificate path, or a combined PEM (cert+key) when key_file is " "omitted."
         ),
     )
     key_file: str | None = Field(
         default=None,
-        description=(
-            "PEM private-key path. Optional when cert_file is a combined PEM."
-        ),
+        description=("PEM private-key path. Optional when cert_file is a combined PEM."),
     )
     cert_secret: dict[str, Any] | None = Field(
         default=None,
@@ -624,6 +618,16 @@ class ServerHttpConfig(StrictModel):
     )
     host: str = Field(default="127.0.0.1")
     port: PortInt = Field(default=5380)
+    allowed_hosts: list[str] | None = Field(
+        default=None,
+        description=(
+            "Extra exact Host-header values trusted by the admin server "
+            "(hostnames/IP literals; wildcards and ported entries are rejected "
+            "at startup), merged with the bind-host-derived allowlist and the "
+            "loopback defaults. Use when the admin UI is reached by a DNS name "
+            "other than the bind address."
+        ),
+    )
     enable_tls: bool | str | None = Field(
         default=None,
         description=(
@@ -635,15 +639,12 @@ class ServerHttpConfig(StrictModel):
     cert_file: str | None = Field(
         default=None,
         description=(
-            "PEM certificate path, or a combined PEM (cert+key) when key_file is "
-            "omitted."
+            "PEM certificate path, or a combined PEM (cert+key) when key_file is " "omitted."
         ),
     )
     key_file: str | None = Field(
         default=None,
-        description=(
-            "PEM private-key path. Optional when cert_file is a combined PEM."
-        ),
+        description=("PEM private-key path. Optional when cert_file is a combined PEM."),
     )
     cert_secret: dict[str, Any] | None = Field(
         default=None,

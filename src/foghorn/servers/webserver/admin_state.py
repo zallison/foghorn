@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 
 @dataclass
@@ -41,13 +41,13 @@ class AdminRuntimeState:
         """
 
         self._lock = threading.RLock()
-        self._last_config_verify: Dict[str, Any] | None = None
-        self._restart_pending: Dict[str, Any] | None = None
-        self._audit_events: List[Dict[str, Any]] = []
-        self._temporary_records: Dict[str, Dict[str, Any]] = {}
-        self._tasks: List[Dict[str, Any]] = []
+        self._last_config_verify: dict[str, Any] | None = None
+        self._restart_pending: dict[str, Any] | None = None
+        self._audit_events: list[dict[str, Any]] = []
+        self._temporary_records: dict[str, dict[str, Any]] = {}
+        self._tasks: list[dict[str, Any]] = []
 
-    def set_last_config_verify(self, payload: Dict[str, Any]) -> None:
+    def set_last_config_verify(self, payload: dict[str, Any]) -> None:
         """Brief: Store last config verify result payload.
 
         Inputs:
@@ -60,7 +60,7 @@ class AdminRuntimeState:
         with self._lock:
             self._last_config_verify = dict(payload or {})
 
-    def get_last_config_verify(self) -> Dict[str, Any] | None:
+    def get_last_config_verify(self) -> dict[str, Any] | None:
         """Brief: Return a copy of the last config verify payload.
 
         Inputs:
@@ -81,7 +81,7 @@ class AdminRuntimeState:
         delay_seconds: float,
         reason: str | None = None,
         signal_name: str = "SIGHUP",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Brief: Record restart scheduling metadata.
 
         Inputs:
@@ -94,7 +94,7 @@ class AdminRuntimeState:
         """
 
         now_ts = float(time.time())
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "scheduled": True,
             "signal": str(signal_name),
             "delay_seconds": float(delay_seconds),
@@ -106,7 +106,7 @@ class AdminRuntimeState:
             self._restart_pending = dict(payload)
         return payload
 
-    def get_restart_pending(self) -> Dict[str, Any] | None:
+    def get_restart_pending(self) -> dict[str, Any] | None:
         """Brief: Return a copy of currently recorded restart metadata.
 
         Inputs:
@@ -127,8 +127,8 @@ class AdminRuntimeState:
         action: str,
         target: str,
         ok: bool,
-        details: Dict[str, Any] | None = None,
-    ) -> Dict[str, Any]:
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Brief: Append an admin action audit event to the bounded ring.
 
         Inputs:
@@ -141,7 +141,7 @@ class AdminRuntimeState:
           - Stored audit event payload.
         """
 
-        event: Dict[str, Any] = {
+        event: dict[str, Any] = {
             "ts": float(time.time()),
             "action": str(action or ""),
             "target": str(target or ""),
@@ -160,7 +160,7 @@ class AdminRuntimeState:
         *,
         limit: int = 100,
         action: str | None = None,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Brief: Return recent audit events, newest-first.
 
         Inputs:
@@ -201,10 +201,10 @@ class AdminRuntimeState:
         key: str,
         target: str,
         plugin: str,
-        payload: Dict[str, Any] | None = None,
+        payload: dict[str, Any] | None = None,
         ttl_seconds: int = 300,
         persist: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Brief: Insert or update one temporary record tracking entry.
 
         Inputs:
@@ -222,7 +222,7 @@ class AdminRuntimeState:
         now_ts = float(time.time())
         ttl_i = max(1, int(ttl_seconds or 300))
         expires_at_ts = now_ts + float(ttl_i)
-        item: Dict[str, Any] = {
+        item: dict[str, Any] = {
             "key": str(key),
             "target": str(target),
             "plugin": str(plugin),
@@ -262,7 +262,7 @@ class AdminRuntimeState:
         plugin: str | None = None,
         include_expired: bool = True,
         limit: int = 500,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Brief: Return tracked temporary records with optional filters.
 
         Inputs:
@@ -283,9 +283,11 @@ class AdminRuntimeState:
             items = [
                 dict(v)
                 for v in self._temporary_records.values()
-                if isinstance(v, dict)  # pragma: nocover - defensive guard for unexpected state corruption
+                if isinstance(
+                    v, dict
+                )  # pragma: nocover - defensive guard for unexpected state corruption
             ]
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for item in items:
             if target_text and str(item.get("target", "")) != target_text:
                 continue
@@ -300,7 +302,9 @@ class AdminRuntimeState:
         out.sort(key=lambda it: float(it.get("updated_at_ts", 0.0) or 0.0), reverse=True)
         return out[:lim]
 
-    def purge_expired_temporary_records(self, *, now_ts: float | None = None) -> List[Dict[str, Any]]:
+    def purge_expired_temporary_records(
+        self, *, now_ts: float | None = None
+    ) -> list[dict[str, Any]]:
         """Brief: Remove and return all currently expired temporary records.
 
         Inputs:
@@ -311,12 +315,14 @@ class AdminRuntimeState:
         """
 
         now_f = float(now_ts) if now_ts is not None else float(time.time())
-        removed: List[Dict[str, Any]] = []
+        removed: list[dict[str, Any]] = []
         with self._lock:
             keys = list(self._temporary_records.keys())
             for key in keys:
                 item = self._temporary_records.get(key)
-                if not isinstance(item, dict):  # pragma: nocover - defensive guard for unexpected state corruption
+                if not isinstance(
+                    item, dict
+                ):  # pragma: nocover - defensive guard for unexpected state corruption
                     continue
                 expires_at_ts = float(item.get("expires_at_ts", 0.0) or 0.0)
                 if expires_at_ts <= 0.0 or expires_at_ts > now_f:
@@ -330,8 +336,8 @@ class AdminRuntimeState:
         *,
         task_type: str,
         status: str,
-        details: Dict[str, Any] | None = None,
-    ) -> Dict[str, Any]:
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Brief: Append an admin task/event record for observability.
 
         Inputs:
@@ -344,7 +350,7 @@ class AdminRuntimeState:
         """
 
         now_ts = float(time.time())
-        item: Dict[str, Any] = {
+        item: dict[str, Any] = {
             "id": f"task-{int(now_ts * 1000)}-{len(self._tasks) + 1}",
             "task_type": str(task_type or "unknown"),
             "status": str(status or "done"),
@@ -364,7 +370,7 @@ class AdminRuntimeState:
         limit: int = 100,
         task_type: str | None = None,
         status: str | None = None,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Brief: Return recent admin task/event records, newest-first.
 
         Inputs:

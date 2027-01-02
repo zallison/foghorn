@@ -10,6 +10,7 @@ Outputs:
 from __future__ import annotations
 
 import types
+from typing import ClassVar
 
 import pytest
 
@@ -18,9 +19,7 @@ try:  # FastAPI is an optional dependency
     from fastapi.testclient import TestClient
 except ModuleNotFoundError:  # pragma: no cover - environment dependent
     TestClient = None
-    pytest.skip(
-        "fastapi not installed; skipping routes_core gap tests", allow_module_level=True
-    )
+    pytest.skip("fastapi not installed; skipping routes_core gap tests", allow_module_level=True)
 
 from foghorn.servers.webserver import routes_core
 
@@ -50,7 +49,7 @@ def test_core_routes_health_about_ready() -> None:
       - None; asserts JSON payloads and alias routes.
     """
 
-    client = TestClient(_core_app())
+    client = TestClient(_core_app(), base_url="http://127.0.0.1")
 
     health = client.get("/api/v1/health")
     assert health.status_code == 200
@@ -105,10 +104,8 @@ def _admin_app(monkeypatch: pytest.MonkeyPatch, runtime_state) -> TestClient:
         "get_admin_runtime_state",
         lambda _state: runtime_state,
     )
-    monkeypatch.setattr(
-        routes_core._admin_logic, "add_admin_audit_event", lambda *a, **k: None
-    )
-    return TestClient(app)
+    monkeypatch.setattr(routes_core._admin_logic, "add_admin_audit_event", lambda *a, **k: None)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 def test_admin_audit_lists_and_filters_events(monkeypatch) -> None:
@@ -164,9 +161,7 @@ def test_admin_audit_clear_counts_and_swallows(monkeypatch) -> None:
     def _clear_ok():
         return 3
 
-    client = _admin_app(
-        monkeypatch, types.SimpleNamespace(clear_audit_events=_clear_ok)
-    )
+    client = _admin_app(monkeypatch, types.SimpleNamespace(clear_audit_events=_clear_ok))
     resp = client.post("/api/v1/admin/audit/clear")
     assert resp.status_code == 200
     assert resp.json()["removed"] == 3
@@ -174,9 +169,7 @@ def test_admin_audit_clear_counts_and_swallows(monkeypatch) -> None:
     def _clear_boom():
         raise RuntimeError("nope")
 
-    client2 = _admin_app(
-        monkeypatch, types.SimpleNamespace(clear_audit_events=_clear_boom)
-    )
+    client2 = _admin_app(monkeypatch, types.SimpleNamespace(clear_audit_events=_clear_boom))
     resp2 = client2.post("/api/v1/admin/audit/clear")
     assert resp2.status_code == 200
     assert resp2.json()["removed"] == 0
@@ -198,18 +191,14 @@ def test_admin_config_verify_happy_and_error_paths(monkeypatch) -> None:
         seen.append(kwargs)
         return {"ok": True, "path": "/etc/foghorn.yaml"}
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "build_config_verify_payload", _build_ok
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "build_config_verify_payload", _build_ok)
 
     recorded: list[dict] = []
     runtime_state = types.SimpleNamespace(
         set_last_config_verify=lambda payload: recorded.append(dict(payload))
     )
     client = _admin_app(monkeypatch, runtime_state)
-    resp = client.post(
-        "/api/v1/admin/config/verify", json={"raw_yaml": "webserver: {}"}
-    )
+    resp = client.post("/api/v1/admin/config/verify", json={"raw_yaml": "webserver: {}"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["ok"] is True
@@ -221,21 +210,15 @@ def test_admin_config_verify_happy_and_error_paths(monkeypatch) -> None:
     def _set_last_boom(_payload):
         raise RuntimeError("state gone")
 
-    client2 = _admin_app(
-        monkeypatch, types.SimpleNamespace(set_last_config_verify=_set_last_boom)
-    )
+    client2 = _admin_app(monkeypatch, types.SimpleNamespace(set_last_config_verify=_set_last_boom))
     resp2 = client2.post("/api/v1/admin/config/verify", json={})
     assert resp2.status_code == 200
 
     # AdminLogicHttpError maps to the payload status code.
     def _build_err(**_kwargs):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=400, detail="bad yaml"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=400, detail="bad yaml")
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "build_config_verify_payload", _build_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "build_config_verify_payload", _build_err)
     client3 = _admin_app(monkeypatch, types.SimpleNamespace())
     resp3 = client3.post("/api/v1/admin/config/verify", json={})
     assert resp3.status_code == 400
@@ -272,7 +255,7 @@ def test_config_schema_error_branch(monkeypatch) -> None:
         "build_config_schema_result",
         lambda **_kwargs: (500, None, "schema unreadable"),
     )
-    client = TestClient(_config_app())
+    client = TestClient(_config_app(), base_url="http://127.0.0.1")
     resp = client.get("/api/v1/config/schema")
     assert resp.status_code == 500
     assert resp.json()["detail"] == "schema unreadable"
@@ -305,7 +288,11 @@ def test_admin_json_body_branches(monkeypatch) -> None:
 
     # Content-length above the limit.
     monkeypatch.setattr(rc, "MAX_ADMIN_JSON_BODY_BYTES", 1)
-    resp = client.post("/api/v1/admin/rate_limit/clear", content=b"{}")
+    resp = client.post(
+        "/api/v1/admin/rate_limit/clear",
+        content=b"{}",
+        headers={"content-type": "application/json"},
+    )
     assert resp.status_code == 413
     assert "too large" in resp.json()["detail"]
 
@@ -351,7 +338,10 @@ def test_admin_json_body_branches(monkeypatch) -> None:
         "execute_rate_limit_clear",
         lambda **_kwargs: {"cleared": 0},
     )
-    resp5 = client.post("/api/v1/admin/rate_limit/clear")
+    resp5 = client.post(
+        "/api/v1/admin/rate_limit/clear",
+        headers={"content-type": "application/json"},
+    )
     assert resp5.status_code == 200
     assert resp5.json()["cleared"] == 0
 
@@ -374,15 +364,17 @@ def test_read_admin_json_body_sentinel_returns_413() -> None:
     from foghorn.servers.webserver import routes_core as rc
 
     class _SentinelRequest:
-        headers: dict[str, str] = {}
+        # JSON content type: the audit middleware only stashes the omission
+        # sentinel for accepted body media types.
+        headers: ClassVar[dict[str, str]] = {"content-type": "application/json"}
         _audit_body_omitted_too_large = True
 
         def stream(self):
             raise AssertionError("stream must not be read for sentinel requests")
 
     class _ScopeSentinelRequest:
-        headers: dict[str, str] = {}
-        scope: dict[str, object] = {"_audit_body_omitted_too_large": True}
+        headers: ClassVar[dict[str, str]] = {"content-type": "application/json"}
+        scope: ClassVar[dict[str, object]] = {"_audit_body_omitted_too_large": True}
 
         def stream(self):
             raise AssertionError("stream must not be read for sentinel requests")
@@ -437,7 +429,7 @@ def test_restart_endpoint_clamps_delay_seconds(monkeypatch) -> None:
         lambda **_kwargs: _FakeRateService(),
     )
 
-    client = TestClient(_config_app(enable_admin=True))
+    client = TestClient(_config_app(enable_admin=True), base_url="http://127.0.0.1")
 
     resp = client.post("/api/v1/restart", json={"delay_seconds": 10000})
     assert resp.status_code == 200
@@ -509,9 +501,7 @@ def test_audit_middleware_sentinel_yields_413_on_chunked_oversized_body(
         runtime_state=None,
         plugins=[],
     )
-    app.state.api_request_audit_logger = ApiRequestAuditLogger(
-        enabled=True, db_path=None
-    )
+    app.state.api_request_audit_logger = ApiRequestAuditLogger(enabled=True, db_path=None)
 
     monkeypatch.setattr(
         routes_core._admin_logic,
@@ -524,7 +514,7 @@ def test_audit_middleware_sentinel_yields_413_on_chunked_oversized_body(
         for _ in range(5):  # 20 KiB total, above the 16_384 middleware cap.
             yield chunk
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     resp = client.post(
         "/api/v1/admin/rate_limit/clear",
         content=_chunked_body(),
@@ -582,9 +572,7 @@ def test_admin_query_log_clear_branches(monkeypatch) -> None:
     assert resp2.json()["detail"] == "filters must be an object"
 
     def _clear_err(**_kwargs):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=400, detail="store gone"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=400, detail="store gone")
 
     monkeypatch.setattr(routes_core._admin_logic, "execute_query_log_clear", _clear_err)
     client3 = _admin_app(monkeypatch, types.SimpleNamespace())
@@ -604,13 +592,9 @@ def test_admin_rate_limit_keys_and_clear_branches(monkeypatch) -> None:
     """
 
     def _keys_err(**_kwargs):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=404, detail="no plugins"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=404, detail="no plugins")
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "execute_rate_limit_keys_list", _keys_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "execute_rate_limit_keys_list", _keys_err)
     client = _admin_app(monkeypatch, types.SimpleNamespace())
     resp = client.get("/api/v1/admin/rate_limit/keys")
     assert resp.status_code == 404
@@ -633,9 +617,7 @@ def test_admin_rate_limit_keys_and_clear_branches(monkeypatch) -> None:
             status_code=400, detail="nothing to clear"
         )
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "execute_rate_limit_clear", _clear_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "execute_rate_limit_clear", _clear_err)
     client4 = _admin_app(monkeypatch, types.SimpleNamespace())
     resp4 = client4.post("/api/v1/admin/rate_limit/clear", json={})
     assert resp4.status_code == 400
@@ -644,13 +626,9 @@ def test_admin_rate_limit_keys_and_clear_branches(monkeypatch) -> None:
     def _clear_ok2(**_kwargs):
         return {"cleared": 2}
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "execute_rate_limit_clear", _clear_ok2
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "execute_rate_limit_clear", _clear_ok2)
     client5 = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp5 = client5.post(
-        "/api/v1/admin/rate_limit/clear", json={"include_global": True}
-    )
+    resp5 = client5.post("/api/v1/admin/rate_limit/clear", json={"include_global": True})
     assert resp5.status_code == 200
     assert resp5.json()["cleared"] == 2
     assert "server_time" in resp5.json()
@@ -670,9 +648,7 @@ def test_admin_records_validate_apply_delete_paths(monkeypatch) -> None:
         routes_core._admin_logic, "execute_records_validate", lambda **_kw: {"ok": True}
     )
     client = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp = client.post(
-        "/api/v1/admin/records/zone/validate", json={"plugin": "zone_records"}
-    )
+    resp = client.post("/api/v1/admin/records/zone/validate", json={"plugin": "zone_records"})
     assert resp.status_code == 200
     assert "server_time" in resp.json()
 
@@ -681,15 +657,11 @@ def test_admin_records_validate_apply_delete_paths(monkeypatch) -> None:
     assert resp_np.json()["detail"] == "plugin is required"
 
     def _v_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=400, detail="bad target"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=400, detail="bad target")
 
     monkeypatch.setattr(routes_core._admin_logic, "execute_records_validate", _v_err)
     client2 = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp2 = client2.post(
-        "/api/v1/admin/records/zone/validate", json={"plugin": "zone_records"}
-    )
+    resp2 = client2.post("/api/v1/admin/records/zone/validate", json={"plugin": "zone_records"})
     assert resp2.status_code == 400
     assert resp2.json()["detail"] == "bad target"
 
@@ -707,15 +679,11 @@ def test_admin_records_validate_apply_delete_paths(monkeypatch) -> None:
     assert resp3.json()["applied"] == 1
 
     def _a_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=409, detail="conflict"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=409, detail="conflict")
 
     monkeypatch.setattr(routes_core._admin_logic, "execute_records_apply", _a_err)
     client4 = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp4 = client4.post(
-        "/api/v1/admin/records/zone/apply", json={"plugin": "zone_records"}
-    )
+    resp4 = client4.post("/api/v1/admin/records/zone/apply", json={"plugin": "zone_records"})
     assert resp4.status_code == 409
 
     monkeypatch.setattr(
@@ -724,23 +692,17 @@ def test_admin_records_validate_apply_delete_paths(monkeypatch) -> None:
         lambda **_kw: {"deleted": 2},
     )
     client5 = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp5 = client5.post(
-        "/api/v1/admin/records/zone/delete", json={"plugin": "zone_records"}
-    )
+    resp5 = client5.post("/api/v1/admin/records/zone/delete", json={"plugin": "zone_records"})
     assert resp5.status_code == 200
     assert resp5.json()["deleted"] == 2
     assert "server_time" in resp5.json()
 
     def _d_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=404, detail="no zone"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=404, detail="no zone")
 
     monkeypatch.setattr(routes_core._admin_logic, "execute_records_delete", _d_err)
     client6 = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp6 = client6.post(
-        "/api/v1/admin/records/zone/delete", json={"plugin": "zone_records"}
-    )
+    resp6 = client6.post("/api/v1/admin/records/zone/delete", json={"plugin": "zone_records"})
     assert resp6.status_code == 404
 
 
@@ -794,13 +756,9 @@ def test_admin_config_diff_and_lint(monkeypatch) -> None:
     assert "server_time" in resp.json()
 
     def _diff_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=400, detail="bad yaml"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=400, detail="bad yaml")
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "build_config_diff_payload", _diff_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "build_config_diff_payload", _diff_err)
     client2 = _admin_app(monkeypatch, types.SimpleNamespace())
     resp2 = client2.post("/api/v1/admin/config/diff", json={"raw_yaml": "webserver: {"})
     assert resp2.status_code == 400
@@ -812,19 +770,13 @@ def test_admin_config_diff_and_lint(monkeypatch) -> None:
         lambda **_kw: {"lint": "ok"},
     )
     client3 = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp3 = client3.post(
-        "/api/v1/admin/config/lint", json={"raw_yaml": "webserver: {}"}
-    )
+    resp3 = client3.post("/api/v1/admin/config/lint", json={"raw_yaml": "webserver: {}"})
     assert resp3.status_code == 200
 
     def _lint_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=500, detail="lint failed"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=500, detail="lint failed")
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "build_config_lint_payload", _lint_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "build_config_lint_payload", _lint_err)
     client4 = _admin_app(monkeypatch, types.SimpleNamespace())
     resp4 = client4.post("/api/v1/admin/config/lint", json={})
     assert resp4.status_code == 500
@@ -864,9 +816,7 @@ def test_admin_query_log_export_and_compact(monkeypatch) -> None:
     assert resp_str_lim.json()["detail"] == "limit must be an integer"
 
     def _exp_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=500, detail="export failed"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=500, detail="export failed")
 
     monkeypatch.setattr(routes_core._admin_logic, "execute_query_log_export", _exp_err)
     client2 = _admin_app(monkeypatch, types.SimpleNamespace())
@@ -886,13 +836,9 @@ def test_admin_query_log_export_and_compact(monkeypatch) -> None:
     assert resp3.status_code == 200
 
     def _comp_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=400, detail="compact failed"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=400, detail="compact failed")
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "execute_query_log_compact", _comp_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "execute_query_log_compact", _comp_err)
     client4 = _admin_app(monkeypatch, types.SimpleNamespace())
     resp4 = client4.post(
         "/api/v1/admin/query_log/compact", json={"mode": "rebuild", "dry_run": False}
@@ -920,17 +866,11 @@ def test_admin_rate_limit_hot_keys_and_reset_counters(monkeypatch) -> None:
     assert resp.status_code == 200
 
     def _hk_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=404, detail="no plugin"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=404, detail="no plugin")
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "execute_rate_limit_hot_keys", _hk_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "execute_rate_limit_hot_keys", _hk_err)
     client2 = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp2 = client2.get(
-        "/api/v1/admin/rate_limit/hot_keys", params={"plugin": "x", "limit": 500}
-    )
+    resp2 = client2.get("/api/v1/admin/rate_limit/hot_keys", params={"plugin": "x", "limit": 500})
     assert resp2.status_code == 404
 
     monkeypatch.setattr(
@@ -945,20 +885,14 @@ def test_admin_rate_limit_hot_keys_and_reset_counters(monkeypatch) -> None:
     )
     assert resp3.status_code == 200
 
-    resp_bad = client3.post(
-        "/api/v1/admin/rate_limit/reset_counters", json={"plugin": 42}
-    )
+    resp_bad = client3.post("/api/v1/admin/rate_limit/reset_counters", json={"plugin": 42})
     assert resp_bad.status_code == 400
     assert resp_bad.json()["detail"] == "plugin must be a string"
 
     def _rc_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=400, detail="reset failed"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=400, detail="reset failed")
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "execute_rate_limit_reset_counters", _rc_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "execute_rate_limit_reset_counters", _rc_err)
     client4 = _admin_app(monkeypatch, types.SimpleNamespace())
     resp4 = client4.post("/api/v1/admin/rate_limit/reset_counters", json={})
     assert resp4.status_code == 400
@@ -980,22 +914,16 @@ def test_admin_records_list_and_purge_expired(monkeypatch) -> None:
         lambda **_kw: {"records": []},
     )
     client = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp = client.post(
-        "/api/v1/admin/records/zone/list", json={"plugin": "zone_records"}
-    )
+    resp = client.post("/api/v1/admin/records/zone/list", json={"plugin": "zone_records"})
     assert resp.status_code == 200
     assert "server_time" in resp.json()
 
     def _list_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=404, detail="no zone"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=404, detail="no zone")
 
     monkeypatch.setattr(routes_core._admin_logic, "execute_records_list", _list_err)
     client2 = _admin_app(monkeypatch, types.SimpleNamespace())
-    resp2 = client2.post(
-        "/api/v1/admin/records/zone/list", json={"plugin": "zone_records"}
-    )
+    resp2 = client2.post("/api/v1/admin/records/zone/list", json={"plugin": "zone_records"})
     assert resp2.status_code == 404
 
     monkeypatch.setattr(
@@ -1010,13 +938,9 @@ def test_admin_records_list_and_purge_expired(monkeypatch) -> None:
     assert resp3.status_code == 200
 
     def _purge_err(**_kw):
-        raise routes_core._admin_logic.AdminLogicHttpError(
-            status_code=400, detail="purge failed"
-        )
+        raise routes_core._admin_logic.AdminLogicHttpError(status_code=400, detail="purge failed")
 
-    monkeypatch.setattr(
-        routes_core._admin_logic, "execute_records_purge_expired", _purge_err
-    )
+    monkeypatch.setattr(routes_core._admin_logic, "execute_records_purge_expired", _purge_err)
     client4 = _admin_app(monkeypatch, types.SimpleNamespace())
     resp4 = client4.post(
         "/api/v1/admin/records/zone/purge_expired", json={"plugin": "zone_records"}

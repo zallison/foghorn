@@ -9,11 +9,12 @@ import re
 import socket
 import sys
 from hashlib import sha256
-from typing import Any, Dict, Final
+from typing import Any, Final
 
-from foghorn.utils.register_caches import registered_ttl_cache
-from .stats_helpers import _utc_now_iso
 from foghorn.utils.exception_logging import warn_suppressed_exception
+from foghorn.utils.register_caches import registered_ttl_cache
+
+from .stats_helpers import _utc_now_iso
 
 _log = logging.getLogger("foghorn.servers.webserver.meta_helpers")
 
@@ -21,12 +22,12 @@ _GITHUB_URL: Final[str] = "https://github.com/zallison/foghorn"
 
 try:  # pragma: no cover - defensive fallback matches _core behaviour
     FOGHORN_VERSION = importlib_metadata.version("foghorn")
-except Exception:  # pragma: no cover - best effort
+except importlib_metadata.PackageNotFoundError:  # pragma: no cover - best effort
     FOGHORN_VERSION = "unknown"
 
 
 @registered_ttl_cache(maxsize=1, ttl=300)
-def _get_package_build_info() -> Dict[str, Any]:
+def _get_package_build_info() -> dict[str, Any]:
     """Brief: Best-effort build metadata (commit, VCS url, etc.) from packaging.
 
     Inputs: none
@@ -46,7 +47,7 @@ def _get_package_build_info() -> Dict[str, Any]:
       - Cached briefly; build metadata is effectively constant for a process.
     """
 
-    info: Dict[str, Any] = {
+    info: dict[str, Any] = {
         "git_sha": None,
         "vcs_url": None,
         "requested_revision": None,
@@ -77,13 +78,11 @@ def _get_package_build_info() -> Dict[str, Any]:
             if isinstance(vcs_info, dict):
                 if not info.get("git_sha") and vcs_info.get("commit_id"):
                     info["git_sha"] = str(vcs_info.get("commit_id"))
-                if vcs_info.get("requested_revision") and not info.get(
-                    "requested_revision"
-                ):
+                if vcs_info.get("requested_revision") and not info.get("requested_revision"):
                     info["requested_revision"] = str(vcs_info.get("requested_revision"))
             if payload.get("url") and not info.get("vcs_url"):
                 info["vcs_url"] = str(payload.get("url"))
-    except Exception:  # pragma: no cover - best effort
+    except Exception:  # pragma: no cover - best effort  # noqa: BLE001
         warn_suppressed_exception(
             "best-effort operation failed in servers/webserver/meta_helpers.py:_get_package_build_info",
             logger_name="foghorn.servers.webserver.meta_helpers",
@@ -92,7 +91,7 @@ def _get_package_build_info() -> Dict[str, Any]:
     return info
 
 
-def _get_about_payload() -> Dict[str, Any]:
+def _get_about_payload() -> dict[str, Any]:
     """Brief: Build the lightweight /about payload.
 
     Inputs: none
@@ -142,9 +141,7 @@ def detect_container_id() -> str | None:
                 m = re.search(r"/docker/containers/([0-9a-f]{12,64})/", line)
                 if m:
                     return m.group(1)
-    except (
-        Exception
-    ):  # pragma: nocover - best effort: mountinfo format/access varies by runtime
+    except OSError:  # pragma: nocover - best effort: mountinfo format/access varies by runtime
         _log.debug("Failed to parse /proc/self/mountinfo", exc_info=True)
 
     try:
@@ -153,9 +150,7 @@ def detect_container_id() -> str | None:
                 m = re.search(r"docker[/-]([0-9a-f]{12,64})", line)
                 if m:
                     return m.group(1)
-    except (
-        Exception
-    ):  # pragma: nocover - best effort: cgroup layout differs across versions
+    except OSError:  # pragma: nocover - best effort: cgroup layout differs across versions
         _log.debug("Failed to parse /proc/self/cgroup", exc_info=True)
 
     return None
@@ -182,7 +177,7 @@ def _config_hash_and_size(config_path: Any) -> tuple[str | None, int | None]:
     size: int | None = None
     try:
         size = int(os.stat(config_path).st_size)
-    except Exception:  # pragma: nocover - best effort
+    except OSError:  # pragma: nocover - best effort
         size = None
 
     sha: str | None = None
@@ -192,7 +187,7 @@ def _config_hash_and_size(config_path: Any) -> tuple[str | None, int | None]:
             for block in iter(lambda: f.read(4096), b""):
                 digest.update(block)
         sha = digest.hexdigest()
-    except Exception:  # pragma: nocover - best effort
+    except OSError:  # pragma: nocover - best effort
         sha = None
 
     return sha, size
@@ -216,12 +211,12 @@ def _resolve_pid_file(config_path: Any) -> str | None:
         from foghorn.cli_actions import resolve_pid_file_path
 
         return resolve_pid_file_path(config_path)
-    except Exception:  # pragma: nocover - best effort
+    except Exception:  # pragma: nocover - best effort  # noqa: BLE001
         _log.debug("Failed to resolve pid_file", exc_info=True)
         return None
 
 
-def build_server_meta(config_path: Any = None) -> Dict[str, Any]:
+def build_server_meta(config_path: Any = None) -> dict[str, Any]:
     """Brief: Build the server/process metadata block for /config.json.
 
     Inputs:

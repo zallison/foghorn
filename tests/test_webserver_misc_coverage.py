@@ -6,8 +6,6 @@ from fastapi.testclient import TestClient
 
 import foghorn.servers.webserver as web_mod
 from foghorn.servers.webserver import RingBuffer, RuntimeState, create_app
-
-
 from tests.helpers.webserver_test_cfg import (
     normalize_web_cfg_layout as _normalize_web_cfg_layout,
 )
@@ -78,7 +76,7 @@ def test_get_package_build_info_pep610_commit_id_path(
             return direct_url if name == "direct_url.json" else None
 
     # Patch the module that _get_package_build_info actually imports from.
-    import foghorn.servers.webserver.meta_helpers as meta_helpers
+    from foghorn.servers.webserver import meta_helpers
 
     monkeypatch.setattr(meta_helpers.importlib_metadata, "distribution", lambda _n: DummyDist())
 
@@ -248,11 +246,11 @@ def test_parse_utc_datetime_empty_and_non_iso_and_tzaware(
 
     class ShimDateTime:
         @staticmethod
-        def fromisoformat(_s: str):  # noqa: ANN001
+        def fromisoformat(_s: str):
             raise ValueError("force fallback")
 
         @staticmethod
-        def strptime(s: str, fmt: str):  # noqa: ANN001
+        def strptime(s: str, fmt: str):
             return real_datetime.strptime(s, fmt)
 
     monkeypatch.setattr(config_helpers_mod, "datetime", ShimDateTime)
@@ -339,7 +337,7 @@ def test_query_log_endpoints_disabled_when_no_store() -> None:
     cfg = {"webserver": {"enabled": True}}
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp1 = client.get("/api/v1/query_log")
     assert resp1.status_code == 200

@@ -160,9 +160,7 @@ def _patch_save_pipeline(
         "safe_write_raw_yaml",
         lambda **_kw: None,
     )
-    monkeypatch.setattr(
-        runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}}
-    )
+    monkeypatch.setattr(runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}})
     monkeypatch.setattr(
         runtime_config,
         "analyze_config_change",
@@ -205,7 +203,7 @@ def test_save_config_restores_backup_when_validation_fails(
     )
 
     app = _create_test_app(config_path=str(cfg_path))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     resp = client.post("/api/v1/config/save", json={"raw_yaml": "invalid: ["})
     assert resp.status_code == 400
     assert "restored_backup=True" in resp.text
@@ -252,7 +250,7 @@ def test_save_config_sets_restored_false_when_backup_copy_fails(
     )
 
     app = _create_test_app(config_path=str(cfg_path))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     resp = client.post("/api/v1/config/save", json={"raw_yaml": "invalid: ["})
     assert resp.status_code == 400
     assert "restored_backup=False" in resp.text
@@ -286,9 +284,7 @@ def test_save_config_uses_unique_tmp_path_and_cleans_leftovers(
         "safe_write_raw_yaml",
         _record_safe_write,
     )
-    monkeypatch.setattr(
-        runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}}
-    )
+    monkeypatch.setattr(runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}})
     monkeypatch.setattr(
         runtime_config,
         "analyze_config_change",
@@ -296,7 +292,7 @@ def test_save_config_uses_unique_tmp_path_and_cleans_leftovers(
     )
 
     app = _create_test_app(config_path=str(cfg_path))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp1 = client.post("/api/v1/config/save", json={"raw_yaml": "server: {a: 1}\n"})
     resp2 = client.post("/api/v1/config/save", json={"raw_yaml": "server: {b: 2}\n"})
@@ -315,9 +311,7 @@ def test_save_config_uses_unique_tmp_path_and_cleans_leftovers(
     def _raise_write(**_kwargs: Any) -> None:
         raise OSError("disk-full")
 
-    monkeypatch.setattr(
-        routes_core_mod._config_persistence, "safe_write_raw_yaml", _raise_write
-    )
+    monkeypatch.setattr(routes_core_mod._config_persistence, "safe_write_raw_yaml", _raise_write)
     resp3 = client.post("/api/v1/config/save", json={"raw_yaml": "server: {}\n"})
     assert resp3.status_code == 500
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".new-")] == []
@@ -348,12 +342,10 @@ def test_save_and_reload_config_branch_matrix(
         "safe_write_raw_yaml",
         lambda **_kw: None,
     )
-    monkeypatch.setattr(
-        runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}}
-    )
+    monkeypatch.setattr(runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}})
 
     app = _create_test_app(config_path=str(cfg_path))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     monkeypatch.setattr(
         runtime_config,
@@ -456,7 +448,7 @@ def test_save_and_restart_and_restart_delay_fallback(
     )
 
     app = _create_test_app(config_path=str(cfg_path))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp1 = client.post("/api/v1/config/save_and_restart", json={"raw_yaml": "x"})
     assert resp1.status_code == 200
@@ -467,9 +459,7 @@ def test_save_and_restart_and_restart_delay_fallback(
     assert captured[-1] == (int(signal.SIGHUP), 1.0)
 
 
-def test_reload_config_branch_matrix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_reload_config_branch_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Brief: /api/v1/reload covers missing path, parse error, 409, 200, and 500.
 
     Inputs:
@@ -483,13 +473,13 @@ def test_reload_config_branch_matrix(
     from foghorn import runtime_config
 
     no_cfg_app = _create_test_app(config_path=None)
-    no_cfg_client = TestClient(no_cfg_app)
+    no_cfg_client = TestClient(no_cfg_app, base_url="http://127.0.0.1")
     assert no_cfg_client.post("/api/v1/reload").status_code == 500
 
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text("server: {}\n", encoding="utf-8")
     app = _create_test_app(config_path=str(cfg_path))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     monkeypatch.setattr(
         runtime_config,
@@ -499,9 +489,7 @@ def test_reload_config_branch_matrix(
     bad_load = client.post("/api/v1/reload")
     assert bad_load.status_code == 400
 
-    monkeypatch.setattr(
-        runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}}
-    )
+    monkeypatch.setattr(runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}})
     monkeypatch.setattr(
         runtime_config,
         "analyze_config_change",
@@ -553,9 +541,7 @@ def test_reload_config_branch_matrix(
     assert fail_resp.json()["status"] == "error"
 
 
-def test_reload_reloadable_branch_matrix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_reload_reloadable_branch_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Brief: /api/v1/reload_reloadable covers missing path, parse error, and ok.
 
     Inputs:
@@ -569,13 +555,13 @@ def test_reload_reloadable_branch_matrix(
     from foghorn import runtime_config
 
     no_cfg_app = _create_test_app(config_path=None)
-    no_cfg_client = TestClient(no_cfg_app)
+    no_cfg_client = TestClient(no_cfg_app, base_url="http://127.0.0.1")
     assert no_cfg_client.post("/api/v1/reload_reloadable").status_code == 500
 
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text("server: {}\n", encoding="utf-8")
     app = _create_test_app(config_path=str(cfg_path))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     monkeypatch.setattr(
         runtime_config,
@@ -585,9 +571,7 @@ def test_reload_reloadable_branch_matrix(
     bad_load = client.post("/api/v1/reload_reloadable")
     assert bad_load.status_code == 400
 
-    monkeypatch.setattr(
-        runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}}
-    )
+    monkeypatch.setattr(runtime_config, "load_config_from_disk", lambda **_kw: {"server": {}})
     monkeypatch.setattr(
         runtime_config,
         "analyze_config_change",
@@ -629,7 +613,7 @@ def test_plugins_ui_import_and_cache_descriptor_defensive_branches(
     from foghorn.plugins.resolve import base as plugin_base
 
     app = _create_test_app()
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     real_import = builtins.__import__
 
@@ -677,7 +661,7 @@ def test_cache_snapshot_and_table_branches(
     from foghorn.plugins.resolve import base as plugin_base
 
     app = _create_test_app()
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     monkeypatch.setattr(plugin_base, "DNS_CACHE", None, raising=False)
     assert client.get("/api/v1/cache/table/clients").status_code == 404
@@ -702,9 +686,7 @@ def test_cache_snapshot_and_table_branches(
             raise RuntimeError("desc-failed")
 
     monkeypatch.setattr(plugin_base, "DNS_CACHE", _DescRaisesCache(), raising=False)
-    endpoint = _get_route_endpoint(
-        app, path="/api/v1/cache/table/{table_id}", method="GET"
-    )
+    endpoint = _get_route_endpoint(app, path="/api/v1/cache/table/{table_id}", method="GET")
 
     async def _run_bad_flag_call() -> None:
         from fastapi import HTTPException
@@ -741,9 +723,7 @@ def test_cache_snapshot_and_table_branches(
         def get_admin_ui_descriptor(self) -> dict[str, Any]:
             return {"layout": {"sections": {"bad": True}}}
 
-    monkeypatch.setattr(
-        plugin_base, "DNS_CACHE", _SectionsNotListCache(), raising=False
-    )
+    monkeypatch.setattr(plugin_base, "DNS_CACHE", _SectionsNotListCache(), raising=False)
     assert client.get("/api/v1/cache/table/clients").status_code == 200
 
     class _SectionContinueCache:
@@ -761,9 +741,7 @@ def test_cache_snapshot_and_table_branches(
                 }
             }
 
-    monkeypatch.setattr(
-        plugin_base, "DNS_CACHE", _SectionContinueCache(), raising=False
-    )
+    monkeypatch.setattr(plugin_base, "DNS_CACHE", _SectionContinueCache(), raising=False)
     assert client.get("/api/v1/cache/table/clients").status_code == 200
 
     class _NoTableCache:
@@ -772,11 +750,7 @@ def test_cache_snapshot_and_table_branches(
 
         def get_admin_ui_descriptor(self) -> dict[str, Any]:
             return {
-                "layout": {
-                    "sections": [
-                        {"id": "other", "type": "table", "path": "tables.clients"}
-                    ]
-                }
+                "layout": {"sections": [{"id": "other", "type": "table", "path": "tables.clients"}]}
             }
 
     monkeypatch.setattr(plugin_base, "DNS_CACHE", _NoTableCache(), raising=False)
@@ -865,11 +839,7 @@ def test_plugin_table_branches_and_hash_filtering() -> None:
             self.request_created_at = datetime.now(UTC).isoformat()
 
         def get_admin_ui_descriptor(self) -> dict[str, Any]:
-            return {
-                "layout": {
-                    "sections": [{"id": "entries", "type": "table", "path": "entries"}]
-                }
-            }
+            return {"layout": {"sections": [{"id": "entries", "type": "table", "path": "entries"}]}}
 
         def get_http_snapshot(self) -> dict[str, Any]:
             raise RuntimeError("snapshot-failed")
@@ -891,7 +861,7 @@ def test_plugin_table_branches_and_hash_filtering() -> None:
             _DescErrorPlugin("desc_err"),
         ]
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     filtered = client.get("/api/v1/plugins/demo/table/entries?hide_hash_like=1")
     assert filtered.status_code == 200
@@ -920,9 +890,7 @@ def test_named_plugin_snapshot_endpoints_raise_mapped_http_errors(
 
     def _raise_snapshot(plugins_list: list[object], plugin_name: str) -> dict[str, Any]:
         _ = plugins_list
-        raise admin_logic_mod.AdminLogicHttpError(
-            status_code=418, detail=f"bad-{plugin_name}"
-        )
+        raise admin_logic_mod.AdminLogicHttpError(status_code=418, detail=f"bad-{plugin_name}")
 
     monkeypatch.setattr(
         routes_core_mod._admin_logic,
@@ -931,7 +899,7 @@ def test_named_plugin_snapshot_endpoints_raise_mapped_http_errors(
     )
 
     app = _create_test_app()
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     for path in [
         "/api/v1/plugins/demo/snapshot",
@@ -1071,39 +1039,25 @@ def test_plugin_api_expansion_routes_delegate_to_admin_logic(
     )
 
     app = _create_test_app()
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     assert client.get("/api/v1/plugins/demo/access_control/rules").status_code == 200
+    assert client.get("/api/v1/plugins/demo/etc_hosts/lookup?name=example.com").status_code == 200
+    assert client.get("/api/v1/plugins/demo/docker_hosts/containers/web").status_code == 200
     assert (
-        client.get("/api/v1/plugins/demo/etc_hosts/lookup?name=example.com").status_code
+        client.get("/api/v1/plugins/demo/mdns/services?status=up&type=_http._tcp").status_code
         == 200
     )
     assert (
-        client.get("/api/v1/plugins/demo/docker_hosts/containers/web").status_code
+        client.get("/api/v1/plugins/demo/rate_limit/profiles?limit=10&sort=-samples").status_code
         == 200
     )
     assert (
-        client.get(
-            "/api/v1/plugins/demo/mdns/services?status=up&type=_http._tcp"
-        ).status_code
+        client.get("/api/v1/plugins/demo/zone_records/lookup?owner=example.com&qtype=A").status_code
         == 200
     )
     assert (
-        client.get(
-            "/api/v1/plugins/demo/rate_limit/profiles?limit=10&sort=-samples"
-        ).status_code
-        == 200
-    )
-    assert (
-        client.get(
-            "/api/v1/plugins/demo/zone_records/lookup?owner=example.com&qtype=A"
-        ).status_code
-        == 200
-    )
-    assert (
-        client.get(
-            "/api/v1/plugins/demo/zone_records/dns_update/zones/example.com"
-        ).status_code
+        client.get("/api/v1/plugins/demo/zone_records/dns_update/zones/example.com").status_code
         == 200
     )
     assert client.post("/api/v1/plugins/demo/etc_hosts/reload").status_code == 200
@@ -1176,7 +1130,7 @@ def test_plugin_api_disable_api_hides_routes_and_plugin_listings(
             ]
         },
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     disabled_resp = client.get("/api/v1/plugins/demo/snapshot")
     assert disabled_resp.status_code == 404
@@ -1256,9 +1210,7 @@ def test_admin_routes_status_verify_actions_and_records(
     class _EtcHostsPlugin:
         name = "eh"
 
-        def admin_validate_record_mutation(
-            self, *, name: str, value: str
-        ) -> dict[str, Any]:
+        def admin_validate_record_mutation(self, *, name: str, value: str) -> dict[str, Any]:
             return {"valid": True, "name": name, "value": value}
 
         def admin_apply_record_mutation(
@@ -1307,7 +1259,7 @@ def test_admin_routes_status_verify_actions_and_records(
 
     app = _create_test_app(plugins=[RateLimit(), _EtcHostsPlugin()])
     app.state.stats_collector = types.SimpleNamespace(_store=_FakeStore())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     assert client.get("/api/v1/admin/status").status_code == 200
     caps = client.get("/api/v1/admin/capabilities")
@@ -1370,9 +1322,9 @@ def test_admin_routes_enforce_rate_limit_when_enabled() -> None:
         runtime_state=None,
         plugins=[],
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     first = client.get("/api/v1/admin/status")
     second = client.get("/api/v1/admin/status")
     assert first.status_code == 200
     assert second.status_code == 429
-    assert "retry-after" in {k.lower() for k in second.headers.keys()}
+    assert "retry-after" in {k.lower() for k in second.headers}

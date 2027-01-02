@@ -124,7 +124,7 @@ def test_docs_and_openapi_endpoints_enabled() -> None:
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp_docs = client.get("/docs")
     assert resp_docs.status_code == 200
@@ -177,7 +177,7 @@ def test_disable_schema_disables_openapi_and_docs() -> None:
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     assert client.get("/openapi.json").status_code == 404
     assert client.get("/docs").status_code == 404
@@ -207,7 +207,7 @@ def test_disable_docs_disables_docs_but_keeps_openapi() -> None:
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     assert client.get("/openapi.json").status_code == 200
     assert client.get("/docs").status_code == 404
@@ -236,7 +236,7 @@ def test_disable_api_removes_core_endpoints_from_openapi() -> None:
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     assert client.get("/api/v1/health").status_code == 404
 
@@ -264,7 +264,7 @@ def test_http_feature_gates_default_off() -> None:
     }
     # Call production create_app directly (not the test wrapper that opts gates on).
     app = web_core.create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     assert client.get("/api/v1/health").status_code == 404
     assert client.get("/api/v1/admin/status").status_code == 404
@@ -297,7 +297,7 @@ def test_disable_admin_removes_admin_endpoints() -> None:
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     assert client.get("/api/v1/health").status_code == 200
     assert client.get("/api/v1/admin/status").status_code == 404
@@ -333,7 +333,7 @@ def test_api_request_audit_logs_redacted_api_calls_to_sqlite(tmp_path: Path) -> 
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get(
         "/api/v1/health?token=supersecret&name=ok",
@@ -386,7 +386,7 @@ def test_admin_json_parser_uses_streaming_reader_not_request_body(
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.post(
         "/api/v1/admin/rate_limit/clear",
@@ -432,7 +432,7 @@ def test_api_request_audit_middleware_uses_streaming_reader_not_request_body(
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.post("/health", json={"token": "abc"})
     assert resp.status_code == 405
@@ -467,7 +467,7 @@ def test_about_endpoint_includes_version_and_github_url() -> None:
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/api/v1/about")
     assert resp.status_code == 200
@@ -501,7 +501,7 @@ def test_ready_endpoint_503_when_startup_incomplete() -> None:
     # create_app registers webserver with thread=None; update after construction.
     state.set_listener("webserver", enabled=True, thread=Alive())
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     resp = client.get("/ready")
     assert resp.status_code == 503
     body = resp.json()
@@ -533,7 +533,7 @@ def test_ready_endpoint_200_when_requirements_met() -> None:
 
     state.set_listener("webserver", enabled=True, thread=Alive())
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     resp = client.get("/api/v1/ready")
     assert resp.status_code == 200
     body = resp.json()
@@ -565,7 +565,7 @@ def test_config_raw_paths_match(tmp_path) -> None:
         log_buffer=RingBuffer(),
         config_path=str(cfg_path),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     for path in [
         "/config/raw",
@@ -602,7 +602,7 @@ def test_config_schema_paths_match() -> None:
         "resolver": {"mode": "recursive"},
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     canonical = client.get("/api/v1/config/schema")
     alias = client.get("/config/schema")
@@ -629,7 +629,7 @@ def test_health_endpoint_returns_ok() -> None:
     """
 
     app = create_app(stats=None, config={"webserver": {"enabled": True}}, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/health")
     assert resp.status_code == 200
@@ -649,7 +649,7 @@ def test_stats_endpoint_disabled_when_no_collector() -> None:
     """
 
     app = create_app(stats=None, config={"webserver": {"enabled": True}}, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/stats")
     assert resp.status_code == 200
@@ -727,7 +727,7 @@ def test_stats_includes_system_section(monkeypatch) -> None:
         config={"webserver": {"enabled": True}},
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/stats")
     assert resp.status_code == 200
@@ -758,7 +758,7 @@ def test_stats_and_traffic_with_collector() -> None:
         config={"webserver": {"enabled": True}},
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     stats_resp = client.get("/stats")
     assert stats_resp.status_code == 200
@@ -803,7 +803,7 @@ def test_traffic_includes_ede_and_dnssec_when_present() -> None:
         config={"webserver": {"enabled": True}},
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/traffic")
     assert resp.status_code == 200
@@ -864,7 +864,7 @@ def test_stats_includes_upstreams_and_upstream_rcodes() -> None:
         config={"webserver": {"enabled": True}},
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/stats")
     assert resp.status_code == 200
@@ -901,7 +901,7 @@ def test_stats_debug_timings_emit_log_when_enabled(caplog) -> None:
 
     cfg = {"server": {"http": {"enabled": True, "debug_timings": True}}}
     app = create_app(stats=collector, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     with caplog.at_level(logging.DEBUG, logger="foghorn.webserver"):
         resp = client.get("/stats")
@@ -959,7 +959,7 @@ def test_stats_snapshot_cache_avoids_multiple_snapshot_calls(monkeypatch) -> Non
             },
             log_buffer=RingBuffer(),
         )
-        client = TestClient(app)
+        client = TestClient(app, base_url="http://127.0.0.1")
 
         resp1 = client.get("/stats")
         resp2 = client.get("/stats")
@@ -997,7 +997,7 @@ def test_stats_reset_endpoint_clears_counters() -> None:
         config={"webserver": {"enabled": True}},
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     # Ensure we have some data first
     before = collector.snapshot(reset=False)
@@ -1033,7 +1033,7 @@ def test_config_endpoint_returns_sanitized_config() -> None:
     }
 
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/config")
     assert resp.status_code == 200
@@ -1080,7 +1080,7 @@ def test_config_endpoint_honors_server_http_redact_keys(tmp_path) -> None:
         log_buffer=RingBuffer(),
         config_path=str(cfg_file),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/config")
     assert resp.status_code == 200
@@ -1165,7 +1165,7 @@ def test_config_json_endpoint_returns_sanitized_config() -> None:
     }
 
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/config.json")
     assert resp.status_code == 200
@@ -1198,7 +1198,7 @@ def test_config_raw_fastapi_returns_plain_yaml(tmp_path) -> None:
 
     cfg = {"webserver": {"enabled": True}}
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer(), config_path=str(cfg_file))
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/config/raw")
     assert resp.status_code == 200
@@ -1230,7 +1230,7 @@ def test_logs_endpoint_returns_entries_from_ringbuffer() -> None:
     buf.push({"n": 4})  # evicts {"n": 1}
 
     app = create_app(stats=None, config={"webserver": {"enabled": True}}, log_buffer=buf)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/logs")
     assert resp.status_code == 200
@@ -1298,7 +1298,7 @@ def test_query_log_endpoint_paginates_and_filters(tmp_path) -> None:
         config={"webserver": {"enabled": True}},
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     # Page 1, size 2 -> newest two rows.
     resp = client.get("/api/v1/query_log", params={"page": 1, "page_size": 2})
@@ -1396,7 +1396,7 @@ def test_query_log_aggregate_fills_zero_buckets(tmp_path) -> None:
         config={"webserver": {"enabled": True}},
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get(
         "/api/v1/query_log/aggregate",
@@ -1574,7 +1574,7 @@ def test_create_app_installs_filter_on_startup() -> None:
             stats=None, config={"webserver": {"enabled": True}}, log_buffer=RingBuffer()
         )
         # TestClient triggers FastAPI startup events on first use
-        with TestClient(app):
+        with TestClient(app, base_url="http://127.0.0.1"):
             pass
         assert any(isinstance(f, _Suppress2xxAccessFilter) for f in logger_obj.filters)
     finally:
@@ -1610,7 +1610,7 @@ def test_root_index_serves_project_html_index(monkeypatch, tmp_path) -> None:
 
     # Override app.state.www_root to point at our temporary html directory
     app.state.www_root = os.fspath(html_dir)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     for path in ["/", "/index.html"]:
         resp = client.get(path)
@@ -1646,7 +1646,7 @@ def test_token_auth_blocks_unauthorized_and_allows_with_token() -> None:
     collector = StatsCollector(track_uniques=False)
 
     app = create_app(stats=collector, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     # No token -> unauthorized; advertise Bearer and Basic when allow_basic_token.
     resp_no_auth = client.get("/stats")
@@ -1697,7 +1697,7 @@ def test_token_auth_blocks_unauthorized_and_allows_with_token() -> None:
         config=cfg_no_basic,
         log_buffer=RingBuffer(),
     )
-    client_no_basic = TestClient(app_no_basic)
+    client_no_basic = TestClient(app_no_basic, base_url="http://127.0.0.1")
     resp_basic_off = client_no_basic.get("/stats", headers={"Authorization": f"Basic {basic_ok}"})
     assert resp_basic_off.status_code == 401
     www_off = (resp_basic_off.headers.get("www-authenticate") or "").lower()
@@ -1800,7 +1800,7 @@ def test_static_www_serves_files_and_blocks_traversal(monkeypatch, tmp_path) -> 
         log_buffer=RingBuffer(),
     )
     app.state.www_root = os.fspath(www_root)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     # Existing asset is served via /{path:path} route
     resp_ok = client.get("/style.css")
@@ -1854,7 +1854,7 @@ def test_static_www_serves_multipage_admin_ui_assets(tmp_path) -> None:
         log_buffer=RingBuffer(),
     )
     app.state.www_root = os.fspath(www_root)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     cases = [
         ("/config.html", "text/html", 'data-page="config"'),
@@ -1926,7 +1926,7 @@ def test_config_raw_endpoint_reads_from_disk(tmp_path) -> None:
         log_buffer=RingBuffer(),
         config_path=str(cfg_path),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/config/raw")
     assert resp.status_code == 200
@@ -2002,7 +2002,7 @@ def test_config_raw_json_endpoint_reads_from_disk(tmp_path) -> None:
         log_buffer=RingBuffer(),
         config_path=str(cfg_path),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/config/raw.json")
     assert resp.status_code == 200
@@ -2036,7 +2036,7 @@ def test_save_config_persists_raw_yaml_and_returns_analysis(tmp_path) -> None:
         log_buffer=RingBuffer(),
         config_path=str(cfg_path),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     new_yaml = "upstreams:\n" "  endpoints:\n" "  - host: 9.9.9.9\n" "server:\n" "  listen: {}\n"
     resp = client.post("/config/save", json={"raw_yaml": new_yaml})
@@ -2105,7 +2105,7 @@ def test_reload_fastapi_refuses_when_restart_required_but_reload_reloadable_appl
             log_buffer=RingBuffer(),
             config_path=str(cfg_path),
         )
-        client = TestClient(app)
+        client = TestClient(app, base_url="http://127.0.0.1")
 
         # Swap the config on disk to require restart.
         cfg_path.write_text(restart_yaml, encoding="utf-8")
@@ -2259,7 +2259,7 @@ def test_token_auth_auto_generates_token_when_missing(capsys) -> None:
     # The generated token must never leak to stdout/logs.
     assert token not in capsys.readouterr().out
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     denied = client.get("/stats")
     assert denied.status_code == 401
 
@@ -2290,7 +2290,7 @@ def test_admin_api_auth_enforced_by_default_when_mode_unset() -> None:
         }
     }
     app = web_core.create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/api/v1/admin/status")
     assert resp.status_code == 401
@@ -2376,7 +2376,7 @@ def test_auth_mode_basic_without_credentials_fails_closed() -> None:
     collector = StatsCollector(track_uniques=False)
 
     app = create_app(stats=collector, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/stats")
     assert resp.status_code == 500
@@ -2407,7 +2407,7 @@ def test_auth_mode_unsupported_fails_closed() -> None:
     collector = StatsCollector(track_uniques=False)
 
     app = create_app(stats=collector, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/stats")
     assert resp.status_code == 500
@@ -2435,7 +2435,7 @@ def test_fastapi_cors_headers_when_enabled(monkeypatch) -> None:
     }
 
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/health", headers={"Origin": "https://example.com"})
     # FastAPI/Starlette normalize header casing; use case-insensitive access.
@@ -2780,7 +2780,7 @@ def test_stats_reset_endpoint_disabled_when_no_collector() -> None:
     """
 
     app = create_app(stats=None, config={"webserver": {"enabled": True}}, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.post("/stats/reset")
     assert resp.status_code == 200
@@ -2798,7 +2798,7 @@ def test_traffic_endpoint_disabled_when_no_collector() -> None:
     """
 
     app = create_app(stats=None, config={"webserver": {"enabled": True}}, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/traffic")
     assert resp.status_code == 200
@@ -2821,7 +2821,7 @@ def test_config_raw_500_when_config_path_missing() -> None:
         log_buffer=RingBuffer(),
         config_path=None,
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/config/raw")
     assert resp.status_code == 500
@@ -2890,7 +2890,7 @@ def test_save_config_500_when_config_path_missing() -> None:
         log_buffer=RingBuffer(),
         config_path=None,
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.post("/config/save", json={"raw_yaml": "answer: 1\n"})
     assert resp.status_code == 500
@@ -2916,7 +2916,7 @@ def test_save_config_400_when_raw_yaml_missing(tmp_path) -> None:
         log_buffer=RingBuffer(),
         config_path=str(cfg_path),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.post("/config/save", json={})
     assert resp.status_code == 400
@@ -2968,7 +2968,7 @@ def test_save_config_reports_restore_error_when_backup_restore_fails(tmp_path, m
         log_buffer=RingBuffer(),
         config_path=str(cfg_path),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.post("/config/save", json={"raw_yaml": "invalid: ["})
     assert resp.status_code == 400
@@ -3002,7 +3002,7 @@ def test_root_index_rejects_symlinked_index_html(tmp_path) -> None:
         log_buffer=RingBuffer(),
     )
     app.state.www_root = os.fspath(html_dir)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     for path in ["/", "/index.html"]:
         resp = client.get(path)
@@ -3040,14 +3040,14 @@ def test_zone_records_compact_body_is_size_capped(monkeypatch) -> None:
 
     cfg = {"server": {"http": {"enabled": True}}}
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     url = "/api/v1/plugins/demo/zone_records/compact"
 
     small = client.post(url, json={"zone": "example.com"})
     assert small.status_code == 200
     assert small.json()["zone"] == "example.com"
 
-    empty = client.post(url)
+    empty = client.post(url, headers={"content-type": "application/json"})
     assert empty.status_code == 200
     assert empty.json()["zone"] is None
 
@@ -3087,7 +3087,7 @@ def test_root_index_404_when_disabled(tmp_path) -> None:
         log_buffer=RingBuffer(),
     )
     app.state.www_root = os.fspath(html_dir)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     for path in ["/", "/index.html"]:
         resp = client.get(path)
@@ -3116,7 +3116,7 @@ def test_root_index_404_when_index_missing(tmp_path) -> None:
         log_buffer=RingBuffer(),
     )
     app.state.www_root = os.fspath(html_dir)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     for path in ["/", "/index.html"]:
         resp = client.get(path)
@@ -4206,7 +4206,7 @@ def test_restart_endpoint_zero_delay_calls_kill(monkeypatch) -> None:
         config={"webserver": {"enabled": True}},
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.post("/restart", json={"delay_seconds": 0.0})
     assert resp.status_code == 200
@@ -4258,7 +4258,7 @@ def test_config_raw_json_500_when_config_path_missing() -> None:
         log_buffer=RingBuffer(),
         config_path=None,
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/config/raw.json")
     assert resp.status_code == 500

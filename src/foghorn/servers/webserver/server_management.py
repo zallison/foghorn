@@ -13,10 +13,11 @@ import ipaddress
 import logging
 import os
 import threading
+from collections.abc import Mapping
 
 # Forward declaration for create_app - actual import happens in start_webserver
 # to avoid circular dependency
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any
 
 from foghorn.utils.exception_logging import warn_suppressed_exception
 from foghorn.utils.token_handoff import resolve_token_file_path
@@ -84,7 +85,7 @@ def _get_soft_nofile_limit() -> int | None:
         if soft <= 0:
             return None
         return soft
-    except Exception:
+    except OSError:
         return None
 
 
@@ -105,7 +106,7 @@ def _derive_uvicorn_limit_concurrency(web_cfg: dict[str, Any]) -> int:
             override = int(raw_override)
             if override > 0:
                 return override
-        except Exception:
+        except (TypeError, ValueError):
             warn_suppressed_exception(
                 "best-effort operation failed in servers/webserver/server_management.py:_derive_uvicorn_limit_concurrency",
                 logger=logger,
@@ -157,7 +158,7 @@ def _build_uvicorn_config(
         params: Mapping[str, inspect.Parameter] = inspect.signature(
             uvicorn_module.Config
         ).parameters
-    except Exception:
+    except (TypeError, ValueError):
         params = {}
 
     limit_concurrency = _derive_uvicorn_limit_concurrency(web_cfg)
@@ -183,8 +184,6 @@ def _build_uvicorn_config(
     )
 
     return uvicorn_module.Config(**config_kwargs)
-
-
 
 
 def start_webserver(

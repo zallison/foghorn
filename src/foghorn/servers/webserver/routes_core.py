@@ -4,11 +4,12 @@ import json
 import logging
 import math
 import os
+import re
 import signal
 import sys as _sys
 import tempfile
 from datetime import UTC, datetime, timezone
-from typing import Annotated, Any, Dict, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import (
     Depends,
@@ -35,8 +36,10 @@ from . import config_persistence as _config_persistence
 from . import endpoint_services as _endpoint_services
 from . import request_models as _req
 from .http_helpers import (
+    _AUDIT_BODY_CAPTURE_MAX_BYTES,
     _AUDIT_BODY_OMITTED_ATTR,
     _config_flag_enabled,
+    _is_admin_body_content_type,
     _is_hex_hash_like,
     _schedule_process_signal,
     _table_path_from_descriptor,
@@ -61,6 +64,49 @@ def _json_safe(value: Any) -> Any:
     return web_core._json_safe(value)
 
 
+# Config-redaction placeholder emitted for secret values (config_helpers
+# emits a quoted '***'; the JSON sanitizer emits "***"). Saving a config that
+# still carries the placeholder would persist the literal placeholder as the
+# secret value, destroying the secret on round-trip, so request bodies that
+# contain it are rejected instead of written to disk.
+_REDACTED_PLACEHOLDER_RE = re.compile(r"""(?<!['"\w])(['"])\*{3}\1(?!['"\w])""")
+
+
+def _reject_redaction_placeholders(raw_yaml: str) -> None:
+    """Brief: Reject raw YAML that still carries config-redaction placeholders.
+
+    Inputs:
+      - raw_yaml: Candidate config YAML text from a request body.
+
+    Outputs:
+      - None when no redaction placeholder is present.
+
+    Raises:
+      - HTTPException(400) when the YAML contains a quoted '***' or "***"
+        placeholder scalar (the marker config redaction emits for secret
+        values). Saving such a config would persist the literal placeholder
+        as the secret value.
+
+    Notes:
+      - Fail closed: the operator must re-enter the real secret values rather
+        than round-trip a redacted config. A config whose secret value is
+        literally '***' cannot be saved through this path; change that value
+        or edit the config file directly.
+      - The placeholder must be a complete quoted scalar; '***' embedded in a
+        longer string (e.g. a note value) does not trigger rejection.
+    """
+
+    if _REDACTED_PLACEHOLDER_RE.search(raw_yaml or ""):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "raw_yaml contains redaction placeholders ('***'); the config "
+                "was read back with secret values hidden — re-enter the real "
+                "secret values before saving"
+            ),
+        )
+
+
 async def _read_admin_json_body(request: Request) -> dict[str, Any]:
     """Brief: Read and parse an admin JSON request body with the shared cap.
 
@@ -71,18 +117,35 @@ async def _read_admin_json_body(request: Request) -> dict[str, Any]:
       - Parsed JSON object as Dict[str, Any]; an empty body yields {}.
 
     Raises:
-      - HTTPException 413 when the body exceeds MAX_ADMIN_JSON_BODY_BYTES,
-        including when the audit middleware already consumed an oversized
-        body and omitted it (sentinel flag).
+      - HTTPException 415 when the Content-Type is missing or is not one of
+        the accepted admin body media types (application/json). This rejects
+        simple-request CSRF paths (text/plain, form-urlencoded) that browsers
+        can send without a CORS preflight.
+      - HTTPException 413 when the body exceeds MAX_ADMIN_JSON_BODY_BYTES
+        (Content-Length or stream read paths), or when the audit middleware
+        already consumed an oversized body and omitted it (sentinel flag —
+        that path enforced the smaller audit capture cap, so its detail cites
+        _AUDIT_BODY_CAPTURE_MAX_BYTES instead of the endpoint cap).
       - HTTPException 400 for invalid JSON, non-object bodies, or stream
         read failures.
 
     Notes:
       - Uses Content-Length for early rejection when available.
       - Checks the audit-middleware omission sentinel first so an already-
-        consumed oversized body yields 413 instead of a stream error.
+        consumed oversized body yields 413 instead of a stream error; the
+        413 details cite the limit actually enforced on each path so the
+        error message matches the rejection threshold (M1).
     """
 
+    content_type = request.headers.get("content-type")
+    if not _is_admin_body_content_type(content_type):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=(
+                "unsupported Content-Type "
+                f"{str(content_type)[:128]!r}; expected application/json"
+            ),
+        )
     max_bytes = int(MAX_ADMIN_JSON_BODY_BYTES)
     # The audit middleware consumes oversized bodies and stashes the omission
     # sentinel on the shared ASGI scope (Request instances are rebuilt per hop,
@@ -93,9 +156,14 @@ async def _read_admin_json_body(request: Request) -> dict[str, Any]:
         if isinstance(scope, dict):
             omitted = bool(scope.get(_AUDIT_BODY_OMITTED_ATTR, False))
     if omitted:
+        # The audit middleware rejected the body at its capture cap, so cite
+        # that cap — not the larger endpoint cap — in the detail (M1).
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"request body too large (max {max_bytes:,} bytes)",
+            detail=(
+                f"request body too large (max {_AUDIT_BODY_CAPTURE_MAX_BYTES:,} bytes"
+                " when request auditing is enabled)"
+            ),
         )
     length = maybe_parse_content_length(request.headers.get("content-length"))
     if length > max_bytes:
@@ -280,7 +348,7 @@ def _register_config_routes(
                     reason=reason,
                     signal_name="SIGHUP",
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001
                 warn_suppressed_exception(
                     "best-effort operation failed in servers/webserver/routes_core.py:_schedule_restart",
                     logger_name="foghorn.servers.webserver.routes_core",
@@ -336,6 +404,11 @@ def _register_config_routes(
 
         raw_yaml = params.raw_yaml
 
+        # Round-trip guard: refuse configs that still carry the redaction
+        # placeholder, so a redacted config read back from the admin API is
+        # never written to disk with '***' as the secret value.
+        _reject_redaction_placeholders(raw_yaml)
+
         # Unique tmp file in the config dir: a fixed path races two concurrent
         # saves. mkstemp also yields owner-only (0600) permissions.
         cfg_dir = os.path.dirname(cfg_path_abs) or "."
@@ -381,7 +454,7 @@ def _register_config_routes(
                         os.fsync(dst.fileno())
                     os.replace(restore_tmp, cfg_path_abs)
                     restored = True
-            except Exception as restore_exc:
+            except OSError as restore_exc:
                 restored = False
                 restore_error = str(restore_exc)
                 logger.error(
@@ -432,7 +505,7 @@ def _register_config_routes(
         try:
             if request.client is not None and request.client.host:
                 client_ip = str(request.client.host)
-        except Exception:  # pragma: no cover - defensive
+        except (AttributeError, TypeError):  # pragma: no cover - defensive
             client_ip = "unknown"
         decision = service.evaluate(
             action=str(action),
@@ -458,7 +531,7 @@ def _register_config_routes(
         )
         async def save_config(
             request: Request,
-            body: dict[str, Any] = Depends(_read_admin_json_body),
+            body: Annotated[dict[str, Any], Depends(_read_admin_json_body)],
         ) -> JSONResponse:
             """Brief: Persist config YAML without applying reload or restart.
             Inputs:
@@ -495,7 +568,7 @@ def _register_config_routes(
         )
         async def save_and_reload_config(
             request: Request,
-            body: dict[str, Any] = Depends(_read_admin_json_body),
+            body: Annotated[dict[str, Any], Depends(_read_admin_json_body)],
         ) -> JSONResponse:
             """Brief: Persist config YAML and apply an in-process reload when possible.
             Inputs:
@@ -530,7 +603,7 @@ def _register_config_routes(
                     snap = _runtime_config.get_runtime_snapshot()
                     app.state.config = snap.cfg
                     app.state.plugins = list(snap.plugins or [])
-                except Exception:
+                except Exception:  # noqa: BLE001
                     warn_suppressed_exception(
                         "best-effort operation failed in servers/webserver/routes_core.py:save_and_reload_config",
                         logger_name="foghorn.servers.webserver.routes_core",
@@ -590,7 +663,7 @@ def _register_config_routes(
         )
         async def save_and_restart_config(
             request: Request,
-            body: dict[str, Any] = Depends(_read_admin_json_body),
+            body: Annotated[dict[str, Any], Depends(_read_admin_json_body)],
         ) -> JSONResponse:
             """Brief: Persist config YAML and schedule a restart (SIGHUP).
             Inputs:
@@ -650,7 +723,7 @@ def _register_config_routes(
 
             try:
                 desired_cfg = _runtime_config.load_config_from_disk(config_path=cfg_path_abs)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 payload = {
                     "status": "error",
                     "server_time": _utc_now_iso(),
@@ -677,7 +750,7 @@ def _register_config_routes(
                     snap = _runtime_config.get_runtime_snapshot()
                     app.state.config = snap.cfg
                     app.state.plugins = list(snap.plugins or [])
-                except Exception:
+                except Exception:  # noqa: BLE001
                     warn_suppressed_exception(
                         "best-effort operation failed in servers/webserver/routes_core.py:reload_config",
                         logger_name="foghorn.servers.webserver.routes_core",
@@ -743,7 +816,7 @@ def _register_config_routes(
 
             try:
                 desired_cfg = _runtime_config.load_config_from_disk(config_path=cfg_path_abs)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 payload = {
                     "status": "error",
                     "server_time": _utc_now_iso(),
@@ -761,7 +834,7 @@ def _register_config_routes(
                     snap = _runtime_config.get_runtime_snapshot()
                     app.state.config = snap.cfg
                     app.state.plugins = list(snap.plugins or [])
-                except Exception:
+                except Exception:  # noqa: BLE001
                     warn_suppressed_exception(
                         "best-effort operation failed in servers/webserver/routes_core.py:reload_reloadable",
                         logger_name="foghorn.servers.webserver.routes_core",
@@ -797,7 +870,7 @@ def _register_config_routes(
         )
         async def restart_process(
             request: Request,
-            body: dict[str, Any] = Depends(_read_admin_json_body),
+            body: Annotated[dict[str, Any], Depends(_read_admin_json_body)],
         ) -> JSONResponse:
             """Brief: Schedule a process restart (SIGHUP) without saving or reloading.
             Inputs:
@@ -809,7 +882,7 @@ def _register_config_routes(
             delay_seconds = 1.0
             try:
                 delay_seconds = float(body.get("delay_seconds", delay_seconds))
-            except Exception:
+            except (TypeError, ValueError):
                 delay_seconds = 1.0
             # Clamp to a sane range so a bogus or absurd value cannot park the
             # restart arbitrarily far in the future; NaN/inf fall back to the
@@ -1084,7 +1157,10 @@ def _register_admin_routes(app: FastAPI, auth_dep: Any) -> None:
         try:
             if request.client is not None and request.client.host:
                 client_ip = str(request.client.host)
-        except Exception:  # pragma: nocover - defensive against non-standard request client objects
+        except (
+            AttributeError,
+            TypeError,
+        ):  # pragma: nocover - defensive against non-standard request client objects
             client_ip = "unknown"
         decision = service.evaluate(
             action=str(action),
@@ -1150,6 +1226,11 @@ def _register_admin_routes(app: FastAPI, auth_dep: Any) -> None:
         raw_yaml = body.get("raw_yaml")
         if raw_yaml is not None and not isinstance(raw_yaml, str):
             raise HTTPException(status_code=400, detail="raw_yaml must be a string")
+        if isinstance(raw_yaml, str):
+            # Same round-trip guard as config/save: verify/diff/lint operate on
+            # the text that would be persisted, so placeholder-bearing input is
+            # rejected consistently rather than validated as literal '***'.
+            _reject_redaction_placeholders(raw_yaml)
         return str(raw_yaml) if isinstance(raw_yaml, str) else None
 
     def _required_plugin_name(body: dict[str, Any]) -> str:
@@ -1205,7 +1286,7 @@ def _register_admin_routes(app: FastAPI, auth_dep: Any) -> None:
                 raw = list_fn(limit=int(limit), action=action)
                 if isinstance(raw, list):
                     items = [dict(it) for it in raw if isinstance(it, dict)]
-            except Exception:
+            except Exception:  # noqa: BLE001
                 items = []
         return {
             "status": "ok",
@@ -1223,7 +1304,7 @@ def _register_admin_routes(app: FastAPI, auth_dep: Any) -> None:
         if callable(clear_fn):
             try:
                 removed = int(clear_fn() or 0)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 removed = 0
         _audit(
             action="audit.clear",
@@ -1252,7 +1333,7 @@ def _register_admin_routes(app: FastAPI, auth_dep: Any) -> None:
         if callable(set_last):
             try:
                 set_last(dict(payload))
-            except Exception:
+            except Exception:  # noqa: BLE001
                 warn_suppressed_exception(
                     "best-effort operation failed in servers/webserver/routes_core.py:admin_config_verify",
                     logger_name="foghorn.servers.webserver.routes_core",
@@ -1601,7 +1682,9 @@ def _register_admin_routes(app: FastAPI, auth_dep: Any) -> None:
         body = await _read_admin_json_body(request)
         plugin_name = _required_plugin_name(body)
         target_norm = str(target or "").strip().lower()
-        include_expired = bool(body.get("include_expired", True)) if isinstance(body, dict) else True
+        include_expired = (
+            bool(body.get("include_expired", True)) if isinstance(body, dict) else True
+        )
         limit_raw = body.get("limit") if isinstance(body, dict) else None
         try:
             limit_i = int(limit_raw) if limit_raw is not None else 500
@@ -1718,7 +1801,7 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
                     resolved_name = str(
                         getattr(loaded_plugins[loaded_idx], "name", "") or ""
                     ).strip()
-                except Exception:
+                except Exception:  # noqa: BLE001
                     resolved_name = ""
                 loaded_idx += 1
 
@@ -1785,7 +1868,7 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
         for plugin in plugins_list or []:
             try:
                 name = str(getattr(plugin, "name", "") or "").strip()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 name = ""
             if name and name in disabled:
                 continue
@@ -1811,13 +1894,13 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
             from ...plugins.resolve import base as plugin_base  # local to avoid cycles
 
             cache = getattr(plugin_base, "DNS_CACHE", None)
-        except Exception:  # pragma: no cover - import/env failure is runtime-dependent
+        except ImportError:  # pragma: no cover - import/env failure is runtime-dependent
             cache = None
 
         if cache is not None:
             try:
                 get_desc = getattr(cache, "get_admin_ui_descriptor", None)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 get_desc = None
             if callable(get_desc):
                 cache_name = str(getattr(cache, "name", "") or "").strip()
@@ -1843,7 +1926,7 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
 
         try:
             return bool(int(value or 0))
-        except Exception:
+        except (TypeError, ValueError):
             return False
 
     def _get_dns_cache() -> object | None:
@@ -1885,13 +1968,13 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
             from ...plugins.resolve import base as plugin_base  # local to avoid cycles
 
             cache = getattr(plugin_base, "DNS_CACHE", None)
-        except Exception:  # pragma: no cover - import/env failure is runtime-dependent
+        except ImportError:  # pragma: no cover - import/env failure is runtime-dependent
             cache = None
 
         if cache is not None:
             try:
                 get_desc = getattr(cache, "get_admin_ui_descriptor", None)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 get_desc = None
             if callable(get_desc):
                 cache_name = str(getattr(cache, "name", "") or "").strip()
@@ -2034,7 +2117,7 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
         if callable(get_desc):
             try:
                 desc = get_desc()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 desc = None
 
         path, default_sort_key, default_sort_dir = _table_path_from_descriptor(
@@ -2139,7 +2222,7 @@ def _register_plugin_routes(app: FastAPI, auth_dep: Any) -> None:
         if callable(get_desc):
             try:
                 desc = get_desc()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 desc = None
 
         path, default_sort_key, default_sort_dir = _table_path_from_descriptor(desc, str(table_id))

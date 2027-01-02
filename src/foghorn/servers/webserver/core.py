@@ -13,6 +13,7 @@ import copy
 import dataclasses
 import http.server
 import importlib.metadata as importlib_metadata
+import ipaddress
 import json
 import logging
 import mimetypes
@@ -26,11 +27,11 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Optional
 
 import yaml
 from cachetools import TTLCache
@@ -44,6 +45,9 @@ from fastapi.responses import (
     Response,
 )
 from pydantic import BaseModel
+from starlette.datastructures import Headers
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from foghorn.utils.exception_logging import warn_suppressed_exception
 from foghorn.utils.register_caches import registered_cached, registered_lru_cache
@@ -53,7 +57,7 @@ from foghorn.utils.token_handoff import resolve_token_file_path
 # foghorn.servers.webserver.psutil so tests can monkeypatch it.
 try:  # pragma: no cover - optional dependency
     import psutil  # type: ignore
-except Exception:  # pragma: no cover - environment dependent
+except ImportError:  # pragma: no cover - environment dependent
     psutil = None  # type: ignore[assignment]
 
 from . import config_helpers as _config_helpers
@@ -73,8 +77,11 @@ from .config_helpers import (
     sanitize_config,
 )
 from .http_helpers import (
+    _AUDIT_BODY_CAPTURE_MAX_BYTES,
     _AUDIT_BODY_OMITTED_ATTR,
+    AuthFailureLimiter,
     _build_auth_dependency,
+    _is_admin_body_content_type,
     _json_safe,
     ensure_web_auth_token,
     resolve_www_root,
@@ -150,7 +157,7 @@ logger = logging.getLogger("foghorn.webserver")
 # rate_profiles contains many entries.
 _RATE_LIMIT_CACHE_TTL_SECONDS = 5.0
 _RATE_LIMIT_CACHE_LOCK = threading.Lock()
-_last_rate_limit_snapshot: Dict[str, Any] | None = None
+_last_rate_limit_snapshot: dict[str, Any] | None = None
 _last_rate_limit_snapshot_ts: float = 0.0
 
 # Forwarders for the config YAML cache so tests can continue to access and
@@ -169,11 +176,220 @@ _last_system_info = _stats_helpers._last_system_info
 _last_system_info_ts = _stats_helpers._last_system_info_ts
 _STATS_SNAPSHOT_CACHE = _stats_helpers._STATS_SNAPSHOT_CACHE
 
+# State-changing HTTP methods guarded by the same-origin mutation check.
+# Every non-GET admin route is a mutation endpoint (the static catch-all is
+# GET-only), so this set covers the whole admin mutation surface.
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _derive_allowed_hosts(bind_host: Any) -> list[str]:
+    """Brief: Build the Host-header allowlist from the configured bind host.
+
+    Inputs:
+      - bind_host: ``server.http.host`` value (bare hostname/IP literal, or
+        None/empty for wildcard binds).
+
+    Outputs:
+      - List[str]: Sorted hostnames/IP literals accepted in the Host header.
+
+    Notes:
+      - Loopback names (localhost/127.0.0.1/::1, bare and bracketed) are
+        always allowed so local probes and port-forwarded access keep working.
+      - A concrete bind host is allowed verbatim (lowercased); a bare IPv6
+        literal also gets its bracketed Host-header form (``Host: [::1]:port``).
+      - Wildcard binds (0.0.0.0/::/*/empty) have no single address, so the
+        machine's own hostname and its resolved addresses are allowed instead.
+        Resolution failure logs a warning and falls back to loopback-only;
+        startup never aborts over Host derivation.
+    """
+
+    allowed = {"localhost", "127.0.0.1", "::1", "[::1]"}
+    host = str(bind_host or "").strip().lower().removesuffix(".")
+    if host in {"", "0.0.0.0", "::", "*", "[]", "[::]"}:
+        machine_name = ""
+        try:
+            machine_name = str(socket.gethostname()).strip()
+        except OSError as exc:
+            logger.warning(
+                "server.http.host=%r binds all interfaces but the machine "
+                "hostname could not be read (%s); only loopback Host values "
+                "are accepted",
+                bind_host,
+                exc,
+            )
+        if machine_name:
+            allowed.add(machine_name)
+            try:
+                for info in socket.getaddrinfo(machine_name, None):
+                    allowed.add(str(info[4][0]))
+            except (OSError, UnicodeError) as exc:
+                logger.warning(
+                    "server.http.host=%r binds all interfaces but the machine "
+                    "hostname %r could not be resolved (%s); only loopback "
+                    "Host values are accepted",
+                    bind_host,
+                    machine_name,
+                    exc,
+                )
+        return sorted(allowed)
+    allowed.add(host)
+    if ":" in host and not host.startswith("["):
+        # Bare IPv6 literal: Host headers carry the bracketed form.
+        allowed.add(f"[{host}]")
+    return sorted(allowed)
+
+
+def _normalize_allowed_host_entries(raw: Any) -> list[str]:
+    """Brief: Normalize ``server.http.allowed_hosts`` for Host-header matching.
+
+    Inputs:
+      - raw: configured value (``None``, or a list of strings).
+
+    Outputs:
+      - List[str]: Sorted, deduplicated exact Host-header values — lowercased
+        hostnames/IP literals with trailing dots stripped; bare IPv6 literals
+        also yield their bracketed Host-header form (``Host: [::1]:port``).
+
+    Raises:
+      - TypeError: When ``raw`` is not a list or an entry is not a string.
+      - ValueError: When an entry is empty, carries a ``*`` wildcard, or embeds
+        a port. starlette compares port-stripped hosts, so ported entries
+        would silently never match.
+
+    Notes:
+      - Bracketed IPv6 entries (``[::1]``) are unwrapped to the bare literal and
+        re-emitted in both forms, mirroring ``_derive_allowed_hosts``.
+      - Wildcards are rejected outright: the allowlist exists to kill DNS
+        rebinding, and operator-chosen exact names cannot be attacker-set.
+    """
+
+    if raw is None:
+        return []
+    if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
+        raise TypeError(
+            "server.http.allowed_hosts must be a list of hostnames/IP literals, "
+            f"got {type(raw).__name__}"
+        )
+
+    entries: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise TypeError(
+                f"server.http.allowed_hosts entries must be strings, got {type(item).__name__}"
+            )
+        entry = item.strip().lower().removesuffix(".")
+        if not entry:
+            raise ValueError("server.http.allowed_hosts entries must be non-empty")
+        if "*" in entry:
+            raise ValueError(
+                "server.http.allowed_hosts does not accept wildcard patterns; "
+                "list exact hostnames/IP literals"
+            )
+        if entry.startswith("[") and entry.endswith("]"):
+            entry = entry[1:-1]
+        if ":" in entry:
+            try:
+                ipaddress.IPv6Address(entry)
+            except ValueError:
+                raise ValueError(
+                    f"server.http.allowed_hosts entry {item!r} embeds a port or "
+                    "is malformed; list bare hostnames/IP literals only"
+                )
+            entries.append(entry)
+            entries.append(f"[{entry}]")
+            continue
+        entries.append(entry)
+    return sorted(set(entries))
+
+
+def _origin_matches_host(origin: str, host_header: str) -> bool:
+    """Brief: Whether an Origin header value matches the request's Host header.
+
+    Inputs:
+      - origin: Raw Origin header value (e.g. ``http://127.0.0.1:5380``).
+      - host_header: Raw Host header value (Host-validated elsewhere).
+
+    Outputs:
+      - bool: True when the Origin's host:port equals the Host header's
+        host:port (case-insensitive, default ports normalized away); False
+        for unparseable Origins (``null``, malformed) or an empty Host header.
+
+    Notes:
+      - The scheme is deliberately not compared: TLS-terminated deployments
+        forward the public scheme while the listener itself speaks HTTP.
+      - IPv6 hosts are compared bracket-free on both sides.
+    """
+
+    try:
+        parsed_origin = urllib.parse.urlparse(str(origin).strip())
+        origin_host = (parsed_origin.hostname or "").lower()
+        origin_port = parsed_origin.port
+    except ValueError:
+        return False
+    if not origin_host:
+        return False
+
+    host_text = str(host_header or "").strip().lower()
+    if not host_text:
+        return False
+    host_part, sep, port_part = host_text.rpartition(":")
+    if not sep:
+        host_part, port_part = host_text, ""
+    if host_part.startswith("[") and host_part.endswith("]"):
+        host_part = host_part[1:-1]
+    if port_part:
+        try:
+            host_port = int(port_part)
+        except ValueError:
+            return False
+    else:
+        host_port = None
+
+    default_port = {"http": 80, "https": 443}.get(parsed_origin.scheme.lower())
+    if origin_port == default_port:
+        origin_port = None
+    if host_port == default_port:
+        host_port = None
+    return origin_host == host_part and origin_port == host_port
+
+
+class _SameOriginMutationMiddleware:
+    """ASGI middleware rejecting cross-origin state-changing requests.
+
+    Audit HIGH-3 remedy 3: browsers always attach an Origin header to
+    cross-site POST/PUT/PATCH/DELETE, and a non-matching Origin means the
+    mutation was initiated from another site (classic CSRF against cached
+    basic-auth credentials). Same-origin requests and non-browser clients
+    (no Origin header) pass through to normal auth. DNS rebinding keeps
+    Origin == Host (both attacker-controlled) and is rejected by the
+    TrustedHost middleware instead. Plain ASGI (no BaseHTTPMiddleware) so
+    the request body stream passes through untouched for the audit
+    middleware's body capture.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method", "") not in _STATE_CHANGING_METHODS:
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        origin = headers.get("origin")
+        if origin and not _origin_matches_host(origin, headers.get("host", "")):
+            # Return the 403 directly: raising from middleware would surface
+            # as a 500 through the stack.
+            await PlainTextResponse("cross-origin request rejected", status_code=403)(
+                scope, receive, send
+            )
+            return
+        await self.app(scope, receive, send)
+
 
 def create_app(
-    stats: Optional[StatsCollector],
-    config: Dict[str, Any],
-    log_buffer: Optional[RingBuffer] = None,
+    stats: StatsCollector | None,
+    config: dict[str, Any],
+    log_buffer: RingBuffer | None = None,
     config_path: str | None = None,
     runtime_state: RuntimeState | None = None,
     plugins: list[object] | None = None,
@@ -241,7 +457,7 @@ def create_app(
         _stats_helpers._SYSTEM_INFO_CACHE_TTL_SECONDS = float(ttl_raw)
         try:
             _stats_helpers._SYSTEM_INFO_CACHE.ttl = max(0, int(ttl_raw))  # type: ignore[misc]
-        except Exception:  # pragma: no cover - defensive ttl apply
+        except Exception:  # pragma: no cover - defensive ttl apply  # noqa: BLE001
             warn_suppressed_exception(
                 "best-effort operation failed in servers/webserver/core.py:create_app",
                 logger=logger,
@@ -253,7 +469,7 @@ def create_app(
         _stats_helpers._STATS_SNAPSHOT_CACHE_TTL_SECONDS = float(stats_ttl_raw)
         try:
             _stats_helpers._STATS_SNAPSHOT_CACHE.ttl = max(0, int(stats_ttl_raw))  # type: ignore[misc]
-        except Exception:  # pragma: no cover - defensive ttl apply
+        except Exception:  # pragma: no cover - defensive ttl apply  # noqa: BLE001
             warn_suppressed_exception(
                 "best-effort operation failed in servers/webserver/core.py:create_app",
                 logger=logger,
@@ -266,7 +482,7 @@ def create_app(
         _config_helpers._CONFIG_TEXT_CACHE_TTL_SECONDS = float(cfg_ttl_raw)
         try:
             _config_helpers._CONFIG_TEXT_CACHE.ttl = max(0, int(cfg_ttl_raw))  # type: ignore[misc]
-        except Exception:  # pragma: no cover - defensive ttl apply
+        except Exception:  # pragma: no cover - defensive ttl apply  # noqa: BLE001
             warn_suppressed_exception(
                 "best-effort operation failed in servers/webserver/core.py:create_app",
                 logger=logger,
@@ -302,6 +518,22 @@ def create_app(
     # is tracked by foghorn.main when runtime_state is provided.
     if runtime_state is not None:
         runtime_state.set_listener("webserver", enabled=True, thread=None)
+
+    # Host-header validation (audit HIGH-3 remedy 1): reject Host values that
+    # are not the configured bind host, a loopback name, or an explicitly
+    # configured server.http.allowed_hosts entry. This kills DNS rebinding
+    # outright — a rebinding page sends Host=<attacker domain>, which is absent
+    # from the allowlist. The operator-supplied list only ever contains names
+    # the operator trusts, so it cannot be attacker-chosen.
+    allowed_hosts = _derive_allowed_hosts(web_cfg.get("host", "127.0.0.1"))
+    configured_hosts = _normalize_allowed_host_entries(web_cfg.get("allowed_hosts"))
+    if configured_hosts:
+        allowed_hosts = sorted(set(allowed_hosts) | set(configured_hosts))
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=allowed_hosts,
+        www_redirect=False,
+    )
 
     # CORS configuration. Fail closed: an enabled CORS policy must list
     # explicit origins, and the wildcard origin is only acceptable on a
@@ -339,6 +571,12 @@ def create_app(
             allow_headers=allow_headers,
         )
 
+    # Same-origin check for state-changing mutations (audit HIGH-3 remedy 3).
+    # Added after CORS so the resulting stack (outermost first) is
+    # audit -> CSRF -> CORS -> TrustedHost: the audit middleware still logs
+    # both Host rejections (400) and CSRF rejections (403).
+    app.add_middleware(_SameOriginMutationMiddleware)
+
     # Fail closed on ambiguous auth before wiring dependencies.
     validate_web_auth_config(web_cfg)
 
@@ -349,8 +587,14 @@ def create_app(
         token_file=resolve_token_file_path(config_path),
     )
 
-    auth_dep = _build_auth_dependency(web_cfg)
-    admin_auth_dep = _build_auth_dependency(web_cfg, default_mode="token")
+    # One shared pre-auth failure limiter (M2) across both auth dependencies:
+    # a single per-IP bucket prevents an attacker from resetting the failure
+    # count by switching between base-API and admin endpoints.
+    auth_failure_limiter = AuthFailureLimiter()
+    auth_dep = _build_auth_dependency(web_cfg, failure_limiter=auth_failure_limiter)
+    admin_auth_dep = _build_auth_dependency(
+        web_cfg, default_mode="token", failure_limiter=auth_failure_limiter
+    )
 
     # Register route groups via helper functions to keep create_app concise.
     if enable_api:
@@ -397,10 +641,13 @@ def create_app(
 
         if method in {"POST", "PUT", "PATCH"}:
             try:
-                content_type = str(request.headers.get("content-type", "")).lower()
+                content_type = request.headers.get("content-type")
                 content_length = maybe_parse_content_length(request.headers.get("content-length"))
-                max_body_bytes = 16_384
-                if "application/json" in content_type:
+                max_body_bytes = _AUDIT_BODY_CAPTURE_MAX_BYTES
+                # Capture exactly the media types the body readers accept
+                # (audit HIGH-3 remedy 4 alignment): shared allowlist, no
+                # drift between what is captured and what is honored.
+                if _is_admin_body_content_type(content_type):
                     if content_length > max_body_bytes:
                         body_obj = {
                             "_omitted_too_large": True,
@@ -412,7 +659,7 @@ def create_app(
                                 request.stream(),
                                 max_bytes=max_body_bytes,
                             )
-                            setattr(request, "_body", raw_body)
+                            request._body = raw_body
                         except RequestBodyTooLargeError:
                             # Stream consumed but body omitted: set the sentinel
                             # on the shared ASGI scope (Request instances are
@@ -428,12 +675,12 @@ def create_app(
                             if raw_body:
                                 try:
                                     body_obj = json.loads(raw_body.decode("utf-8"))
-                                except Exception:
+                                except ValueError:
                                     body_obj = {
                                         "_non_json_body": True,
                                         "length": len(raw_body),
                                     }
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.debug("admin audit body capture unavailable: %s", exc)
                 body_obj = {"_unavailable": True}
 

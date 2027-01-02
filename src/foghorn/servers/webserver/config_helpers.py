@@ -16,8 +16,8 @@ import copy
 import re
 import threading
 import time
-from datetime import datetime, timezone
-from typing import Any, Dict, Final, List, Tuple
+from datetime import UTC, datetime, timezone
+from typing import Any, Final
 
 import yaml
 from cachetools import TTLCache
@@ -45,15 +45,15 @@ _last_config_text_ts: float = 0.0
 # Precompiled regexes for lightweight YAML redaction that preserves layout/comments.
 _YAML_KEY_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^(\s*)([^:\s][^:]*)\s*:(.*)$")
 # List item that is itself a mapping entry, e.g. "  - suffix: example.com".
-_YAML_LIST_KEY_LINE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\s*)-\s*([^:\s][^:]*)\s*:(.*)$"
-)
+_YAML_LIST_KEY_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^(\s*)-\s*([^:\s][^:]*)\s*:(.*)$")
 _YAML_LIST_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^(\s*)-\s*(.*)$")
 
 
 # Regex matching secret-like key names (case-insensitive). Used to redact
 # keys that are not explicitly listed in redact_keys, e.g. cert_pem, key_pem,
-# private_key_pem, api_key, auth_token, cookie_secret.
+# private_key_pem, api_key, auth_token, cookie_secret. Both /config endpoints
+# consult this predicate (the JSON path via sanitize_config, the YAML path via
+# _redact_yaml_text_preserving_layout) so they never disagree on what is hidden.
 _SENSITIVE_KEY_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:^|[-_])(?:pass(?:word|phrase)?|passwd|secret|token|api[-_]?key|authorization|cookie|session|credential|private[-_]?key|pem)(?:s)?(?:[-_]|$)|(?:^|[-_])key(?:[-_]|$)",
     re.IGNORECASE,
@@ -85,6 +85,15 @@ _SENSITIVE_KEY_ALLOWLIST: Final[set] = {
     "api_key_id",
 }
 
+# Key-name fragments that denote URL/DSN-bearing fields whose scalar value may
+# embed userinfo credentials ("scheme://user:pass@host"). Redaction is value-
+# aware: only values that actually carry userinfo are hidden, so plain display
+# URLs (DoH upstreams, cache endpoints — required, non-secret fields per
+# config/models/upstreams.py) keep their value (audit finding #22, Gap B).
+# Mirrors the admin-UI table heuristic in plugins/resolve/admin_ui.py.
+_CREDENTIAL_URL_KEY_FRAGMENTS: Final[tuple[str, ...]] = ("dsn", "url")
+_URL_USERINFO_RE: Final[re.Pattern[str]] = re.compile(r"://[^/@\s]+@", re.IGNORECASE)
+
 
 def is_sensitive_key(key: Any) -> bool:
     """Brief: Return True when a key name implies a secret value.
@@ -105,7 +114,37 @@ def is_sensitive_key(key: Any) -> bool:
     return bool(_SENSITIVE_KEY_RE.search(text))
 
 
-def _get_web_cfg(config: Dict[str, Any] | None) -> Dict[str, Any]:
+def _is_credential_url_key(key: Any) -> bool:
+    """Brief: Return True when a key name denotes a URL/DSN-bearing field.
+
+    Inputs:
+      - key: Candidate dictionary key.
+
+    Outputs:
+      - bool: True when the key contains a credential-URL fragment
+        (``dsn``/``url``). Matching is by fragment so endpoint-style names
+        (``base_url``, ``endpoint_url``, ``doH_url``) are covered too.
+    """
+
+    text = str(key or "").strip().lower()
+    return any(fragment in text for fragment in _CREDENTIAL_URL_KEY_FRAGMENTS)
+
+
+def _value_embeds_url_credentials(value: Any) -> bool:
+    """Brief: Return True when a scalar value embeds URL userinfo credentials.
+
+    Inputs:
+      - value: Candidate scalar value (any type).
+
+    Outputs:
+      - bool: True when a string value carries ``scheme://user[:pass]@``
+        userinfo. Non-string values never count as credential URLs.
+    """
+
+    return isinstance(value, str) and bool(_URL_USERINFO_RE.search(value))
+
+
+def _get_web_cfg(config: dict[str, Any] | None) -> dict[str, Any]:
     """Return the admin HTTP/webserver config subsection from a full config mapping.
 
     Inputs:
@@ -129,7 +168,7 @@ def _get_web_cfg(config: Dict[str, Any] | None) -> Dict[str, Any]:
     return http_cfg if isinstance(http_cfg, dict) else {}
 
 
-def _get_redact_keys(config: Dict[str, Any] | None) -> List[str]:
+def _get_redact_keys(config: dict[str, Any] | None) -> list[str]:
     """Determine which config keys should be redacted for /config endpoints.
 
     Inputs:
@@ -155,9 +194,7 @@ def _get_redact_keys(config: Dict[str, Any] | None) -> List[str]:
     return [str(keys)]
 
 
-def sanitize_config(
-    cfg: Dict[str, Any], redact_keys: List[str] | None = None
-) -> Dict[str, Any]:
+def sanitize_config(cfg: dict[str, Any], redact_keys: list[str] | None = None) -> dict[str, Any]:
     """Return a deep-copied, sanitized configuration with sensitive values redacted.
 
     Inputs:
@@ -170,7 +207,13 @@ def sanitize_config(
     Notes:
       - A key is redacted when it exactly matches an entry in ``redact_keys``
         or when it matches the sensitive-key regex (see ``is_sensitive_key``),
-        except for allowlisted non-secret key-like names.
+        except for allowlisted non-secret key-like names. Secret-bearing field
+        names (e.g. ``value``/``username``) inside a secrets-backend block are
+        covered because the ``secrets`` key itself matches the predicate and
+        the whole block is masked. URL/DSN-bearing keys (``dsn``/``url``
+        fragments) are additionally redacted when their string value embeds
+        userinfo credentials (``scheme://user:pass@host``); plain display URLs
+        stay visible (audit finding #22, Gap B).
 
     Example::
 
@@ -185,13 +228,22 @@ def sanitize_config(
     if not redact_keys:
         return redacted
 
-    targets = set(str(k) for k in redact_keys)
+    targets = {str(k) for k in redact_keys}
 
     def _walk(node: Any) -> None:
         if isinstance(node, dict):
             for key, value in list(node.items()):
                 key_text = str(key)
-                if key_text in targets or is_sensitive_key(key_text):
+                # Redact exact-match targets, keys matching the shared
+                # sensitive-key predicate, and URL/DSN-bearing keys whose
+                # value embeds userinfo credentials (audit finding #22,
+                # Gap B: credential URLs are value-checked, plain display
+                # URLs stay visible).
+                if (
+                    key_text in targets
+                    or is_sensitive_key(key_text)
+                    or (_is_credential_url_key(key_text) and _value_embeds_url_credentials(value))
+                ):
                     node[key] = "***"
                 else:
                     _walk(value)
@@ -204,7 +256,7 @@ def sanitize_config(
 
 
 def _sanitized_config_yaml_cache_key(
-    cfg: Dict[str, Any], cfg_path: str | None, redact_keys: List[str] | None
+    cfg: dict[str, Any], cfg_path: str | None, redact_keys: list[str] | None
 ) -> tuple:
     """Brief: Build cache key for sanitized YAML config text.
 
@@ -236,11 +288,11 @@ def _sync_config_text_cache_ttl() -> float:
         import foghorn.servers.webserver.core as web_core
 
         ttl = float(getattr(web_core, "_CONFIG_TEXT_CACHE_TTL_SECONDS", ttl))
-    except Exception:
+    except (ImportError, TypeError, ValueError):
         ttl = float(_CONFIG_TEXT_CACHE_TTL_SECONDS)
     try:
         set_cachetools_ttl(_CONFIG_TEXT_CACHE, max(0, int(ttl)))
-    except Exception:  # pragma: no cover - defensive ttl sync
+    except Exception:  # pragma: no cover - defensive ttl sync  # noqa: BLE001
         warn_suppressed_exception(
             "best-effort operation failed in servers/webserver/config_helpers.py:_sync_config_text_cache_ttl",
             logger_name="foghorn.servers.webserver.config_helpers",
@@ -250,7 +302,7 @@ def _sync_config_text_cache_ttl() -> float:
 
 @registered_cached(cache=_CONFIG_TEXT_CACHE, key=_sanitized_config_yaml_cache_key)
 def _build_sanitized_config_yaml(
-    cfg: Dict[str, Any], cfg_path: str | None, redact_keys: List[str] | None
+    cfg: dict[str, Any], cfg_path: str | None, redact_keys: list[str] | None
 ) -> str:
     """Brief: Compute sanitized configuration YAML text (cache miss path).
 
@@ -268,23 +320,24 @@ def _build_sanitized_config_yaml(
             with open(cfg_path, "r", encoding="utf-8") as f:
                 raw_text = f.read()
             return _redact_yaml_text_preserving_layout(raw_text, redact_keys or [])
-        except Exception:  # pragma: no cover - I/O specific
+        except OSError:  # pragma: no cover - I/O specific
             clean = sanitize_config(cfg, redact_keys=redact_keys or [])
             try:
                 return yaml.safe_dump(clean, sort_keys=False)  # type: ignore[arg-type]
-            except Exception:
+            except (yaml.YAMLError, TypeError):
                 return ""
     clean = sanitize_config(cfg, redact_keys=redact_keys or [])
     try:
         return yaml.safe_dump(clean, sort_keys=False)  # type: ignore[arg-type]
     except (
-        Exception
+        yaml.YAMLError,
+        TypeError,
     ):  # pragma: no cover - defensive: error-handling or log-only path that is not worth dedicated tests
         return ""
 
 
 def _get_sanitized_config_yaml_cached(
-    cfg: Dict[str, Any], cfg_path: str | None, redact_keys: List[str] | None
+    cfg: dict[str, Any], cfg_path: str | None, redact_keys: list[str] | None
 ) -> str:
     """Return sanitized configuration YAML text with a short-lived cache.
 
@@ -311,7 +364,7 @@ def _get_sanitized_config_yaml_cached(
         import foghorn.servers.webserver.core as web_core_mod
 
         web_core = web_core_mod
-    except Exception:
+    except ImportError:
         web_core = None
 
     # Tests reset foghorn.servers.webserver._last_config_text* to force a cold
@@ -322,7 +375,7 @@ def _get_sanitized_config_yaml_cached(
     if legacy_text is None:
         try:
             _CONFIG_TEXT_CACHE.pop(key, None)  # type: ignore[arg-type]
-        except Exception:  # pragma: no cover - defensive pop
+        except Exception:  # pragma: no cover - defensive pop  # noqa: BLE001
             warn_suppressed_exception(
                 "best-effort operation failed in servers/webserver/config_helpers.py:_get_sanitized_config_yaml_cached",
                 logger_name="foghorn.servers.webserver.config_helpers",
@@ -338,10 +391,12 @@ def _get_sanitized_config_yaml_cached(
 
     if web_core is not None:
         try:
-            setattr(web_core, "_last_config_text_key", key)
-            setattr(web_core, "_last_config_text", body)
-            setattr(web_core, "_last_config_text_ts", now_ts)
-        except Exception:  # pragma: no cover - defensive mirror sync
+            # setattr: mirror writes target module-namespace attributes that
+            # mypy does not model as assignable on a module-typed variable.
+            setattr(web_core, "_last_config_text_key", key)  # noqa: B010
+            setattr(web_core, "_last_config_text", body)  # noqa: B010
+            setattr(web_core, "_last_config_text_ts", now_ts)  # noqa: B010
+        except Exception:  # pragma: no cover - defensive mirror sync  # noqa: BLE001
             warn_suppressed_exception(
                 "best-effort operation failed in servers/webserver/config_helpers.py:_get_sanitized_config_yaml_cached",
                 logger_name="foghorn.servers.webserver.config_helpers",
@@ -349,7 +404,7 @@ def _get_sanitized_config_yaml_cached(
     return body
 
 
-def _split_yaml_value_and_comment(rest: str) -> Tuple[str, str]:
+def _split_yaml_value_and_comment(rest: str) -> tuple[str, str]:
     """Split the portion of a YAML line after ':' or '-' into value and comment.
 
     Inputs:
@@ -367,9 +422,7 @@ def _split_yaml_value_and_comment(rest: str) -> Tuple[str, str]:
     return before.rstrip(), " #" + comment
 
 
-def _redact_yaml_text_preserving_layout(
-    raw_yaml: str, redact_keys: List[str] | None
-) -> str:
+def _redact_yaml_text_preserving_layout(raw_yaml: str, redact_keys: list[str] | None) -> str:
     """Redact sensitive keys in raw YAML text while preserving comments/spacing.
 
     Inputs:
@@ -388,6 +441,17 @@ def _redact_yaml_text_preserving_layout(
       - This is a best-effort textual transformation intended for human-facing
         display (e.g., the admin UI). It is not a full YAML parser and may not
         handle all edge cases, but it preserves common constructs well.
+      - A key is redacted when it exactly matches ``redact_keys`` or when it
+        matches the shared sensitive-key predicate (``is_sensitive_key``) used
+        by ``sanitize_config``, so the YAML and JSON /config endpoints never
+        disagree on which keys are hidden (audit finding #22, Gap A). This
+        also masks whole secrets-backend blocks (the ``secrets`` key matches
+        the predicate), covering secret-bearing field names like ``value`` /
+        ``username`` / ``user`` inside secrets entries (Gap B).
+      - URL/DSN-bearing keys (``dsn``/``url`` fragments) are redacted only
+        when their inline scalar value embeds userinfo credentials
+        (``scheme://user:pass@host``); plain display URLs keep their value so
+        the admin UI can still show resolver/cache targets (Gap B scoping).
       - Some callers may accidentally pass in YAML text that has been
         "double-escaped" such that literal ``"\\n"`` sequences appear in the
         content instead of real newlines (for example, when YAML is embedded
@@ -407,13 +471,13 @@ def _redact_yaml_text_preserving_layout(
 
     targets = {str(k) for k in redact_keys}
     lines = text.splitlines(keepends=False)
-    out_lines: List[str] = []
+    out_lines: list[str] = []
 
     def _is_container_like(val: str) -> bool:
         """Best-effort check if an inline YAML value denotes a list or dict."""
 
         v = (val or "").lstrip()
-        return v.startswith("[") or v.startswith("{")
+        return v.startswith(("[", "{"))
 
     # Track a single active redaction block keyed by its indentation level.
     in_block = False
@@ -441,8 +505,13 @@ def _redact_yaml_text_preserving_layout(
             indent, key, rest = m_key.groups()
             key_clean = key.strip()
 
-            # Starting a new redaction block when the key itself is in targets.
-            if key_clean in targets:
+            # Redaction targets: the exact-match redact_keys plus any key
+            # matching the shared sensitive-key predicate, so this textual
+            # path redacts the same key set as sanitize_config (Gap A).
+            is_target = key_clean in targets or is_sensitive_key(key_clean)
+
+            # Starting a new redaction block when the key itself is a target.
+            if is_target:
                 # Determine the inline value (if any), excluding any trailing comment
                 value_part, comment_part = _split_yaml_value_and_comment(rest)
                 value_trim = value_part.strip()
@@ -481,21 +550,40 @@ def _redact_yaml_text_preserving_layout(
                 out_lines.append(line)
                 continue
 
+            # URL/DSN-bearing keys: redact only when the inline scalar value
+            # embeds userinfo credentials (scheme://user:pass@host). Plain
+            # display URLs keep their value (Gap B scoping: blanket redaction
+            # would hide required non-secret fields such as DoH upstream URLs).
+            if _is_credential_url_key(key_clean):
+                value_part, comment_part = _split_yaml_value_and_comment(rest)
+                value_trim = value_part.strip()
+                if (
+                    value_trim
+                    and not _is_container_like(value_trim)
+                    and _URL_USERINFO_RE.search(value_trim)
+                ):
+                    new_line = f"{indent}{key_clean}: '***'{comment_part}"
+                    out_lines.append(new_line)
+                    continue
+                out_lines.append(line)
+                continue
+
         # Handle list items; a list item can be either "- value" or
         # "- key: value" (mapping entry inside a list).
         m_list_key = _YAML_LIST_KEY_LINE_RE.match(line)
         if m_list_key:
             indent, key, rest = m_list_key.groups()
             key_clean = key.strip()
+            is_target = key_clean in targets or is_sensitive_key(key_clean)
 
             # If the key for this list-mapping entry is sensitive, redact it and
             # treat it as part of any active block.
-            if key_clean in targets or in_block:
+            if is_target or in_block:
                 value_part, comment_part = _split_yaml_value_and_comment(rest)
                 value_trim = value_part.strip()
 
                 # Enter block only when this list item starts a nested block.
-                if key_clean in targets and not in_block and not value_trim:
+                if is_target and not in_block and not value_trim:
                     in_block = True
                     block_indent = indent_len
                     out_lines.append(line)  # nothing to replace on this header line
@@ -509,6 +597,22 @@ def _redact_yaml_text_preserving_layout(
                 # Scalar inline value -> redact.
                 new_line = f"{indent}- {key_clean}: '***'{comment_part}"
                 out_lines.append(new_line)
+                continue
+
+            # URL/DSN-bearing keys in list items: redact only embedded userinfo
+            # (same scoping as mapping lines above).
+            if _is_credential_url_key(key_clean):
+                value_part, comment_part = _split_yaml_value_and_comment(rest)
+                value_trim = value_part.strip()
+                if (
+                    value_trim
+                    and not _is_container_like(value_trim)
+                    and _URL_USERINFO_RE.search(value_trim)
+                ):
+                    new_line = f"{indent}- {key_clean}: '***'{comment_part}"
+                    out_lines.append(new_line)
+                    continue
+                out_lines.append(line)
                 continue
 
         # Redact simple list items nested under any redacted block ("- value").
@@ -553,7 +657,7 @@ def _get_config_raw_text(cfg_path: str) -> str:
         return f.read()
 
 
-def _get_config_raw_json(cfg_path: str) -> Dict[str, Any]:
+def _get_config_raw_json(cfg_path: str) -> dict[str, Any]:
     """Read the on-disk YAML config and return both parsed mapping and raw text.
 
     Inputs:
@@ -580,9 +684,9 @@ def _ts_to_utc_iso(ts: float) -> str:
     """
 
     try:
-        dt = datetime.fromtimestamp(float(ts), tz=timezone.utc)
-    except Exception:
-        dt = datetime.fromtimestamp(0.0, tz=timezone.utc)
+        dt = datetime.fromtimestamp(float(ts), tz=UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        dt = datetime.fromtimestamp(0.0, tz=UTC)
     return dt.isoformat().replace("+00:00", "Z")
 
 
@@ -610,7 +714,7 @@ def _parse_utc_datetime_cached(value: str, datetime_token: int) -> datetime:
     iso = raw.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(iso)
-    except Exception:
+    except ValueError:
         dt = None  # type: ignore[assignment]
 
     if dt is None:
@@ -619,16 +723,16 @@ def _parse_utc_datetime_cached(value: str, datetime_token: int) -> datetime:
             try:
                 dt = datetime.strptime(raw, fmt)
                 break
-            except Exception:
+            except (TypeError, ValueError):
                 dt = None  # type: ignore[assignment]
 
     if dt is None:
         raise ValueError(f"invalid datetime: {raw}")
 
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     else:
-        dt = dt.astimezone(timezone.utc)
+        dt = dt.astimezone(UTC)
     return dt
 
 

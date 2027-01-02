@@ -16,10 +16,11 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
+from foghorn.plugins.secrets.base import SECRET_FIELD_KEYS
 from foghorn.utils.exception_logging import warn_suppressed_exception
 
 logger = logging.getLogger("foghorn.webserver")
@@ -37,10 +38,19 @@ _API_ALIAS_PREFIXES = (
     "/reload",
     "/restart",
 )
+# Legacy fallback regex, used only when foghorn.servers.webserver.config_helpers
+# cannot be imported. The shared is_sensitive_key predicate is the source of
+# truth for key-name sensitivity so audit captures never diverge from the
+# /config endpoint redaction (audit findings #22/#35).
 _SENSITIVE_KEY_RE = re.compile(
     r"(pass|password|passwd|secret|token|api[-_]?key|authorization|cookie|session|credential|private[-_]?key)",
     re.IGNORECASE,
 )
+# URL/DSN-bearing keys whose scalar value may embed userinfo credentials
+# ("scheme://user:pass@host"); redacted only when the value carries userinfo.
+# Mirrors the credential-URL rule in servers/webserver/config_helpers.py.
+_CREDENTIAL_URL_KEY_FRAGMENTS = ("dsn", "url")
+_URL_USERINFO_RE = re.compile(r"://[^/@\s]+@", re.IGNORECASE)
 _SENSITIVE_HEADER_NAMES = {
     "authorization",
     "proxy-authorization",
@@ -79,7 +89,22 @@ def _iso_utc_now() -> str:
       - str UTC timestamp.
     """
 
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
+
+
+def _is_credential_url_key(key_text: str) -> bool:
+    """Brief: Return True when a key name denotes a URL/DSN-bearing field.
+
+    Inputs:
+      - key_text: Lowercased candidate key.
+
+    Outputs:
+      - bool: True when the key contains a credential-URL fragment
+        (``dsn``/``url``).
+    """
+
+    lowered = str(key_text or "").strip().lower()
+    return any(fragment in lowered for fragment in _CREDENTIAL_URL_KEY_FRAGMENTS)
 
 
 def _looks_sensitive_key(key: str) -> bool:
@@ -90,12 +115,30 @@ def _looks_sensitive_key(key: str) -> bool:
 
     Outputs:
       - bool.
+
+    Notes:
+      - Aligned with the /config endpoint redaction (audit finding #22): every
+        SECRET_FIELD_KEYS entry is sensitive for audit purposes (the secrets
+        area's "never log" contract — e.g. ``value``/``username``/``user``/
+        ``cert_pem``), and any key matching the shared config-redaction
+        predicate (``is_sensitive_key``) is sensitive too. The module regex is
+        kept only as a fallback when the webserver package cannot be imported.
     """
 
     key_text = str(key or "").strip().lower()
     if key_text in _SENSITIVE_HEADER_NAMES:
         return True
-    return bool(_SENSITIVE_KEY_RE.search(key_text))
+    if key_text in SECRET_FIELD_KEYS:
+        return True
+    try:
+        from foghorn.servers.webserver.config_helpers import is_sensitive_key
+    except ImportError:  # pragma: no cover - defensive fallback
+        logger.debug(
+            "config_helpers import failed; using local audit key regex fallback",
+            exc_info=True,
+        )
+        return bool(_SENSITIVE_KEY_RE.search(key_text))
+    return is_sensitive_key(key_text)
 
 
 def _digest_text(value: str) -> str:
@@ -153,7 +196,12 @@ def _redact_yaml_text(raw_yaml: str) -> str:
             continue
         lead, key, value = match.groups()
         if not _looks_sensitive_key(key):
-            out.append(line)
+            value_text = value.strip()
+            if _is_credential_url_key(key) and value_text and _URL_USERINFO_RE.search(value_text):
+                # URL/DSN-bearing key carrying embedded userinfo credentials.
+                out.append(f"{lead}{key}: {_digest_text(value_text)}")
+            else:
+                out.append(line)
             continue
 
         value_text = value.strip()
@@ -181,10 +229,23 @@ def redact_sensitive(value: Any, *, key: str | None = None) -> Any:
 
     Outputs:
       - Redacted value with original shape preserved where possible.
+
+    Notes:
+      - Keys are redacted per ``_looks_sensitive_key`` (shared predicate +
+        SECRET_FIELD_KEYS); URL/DSN-bearing keys are additionally redacted
+        when their string value embeds userinfo credentials.
     """
 
     if key is not None and _looks_sensitive_key(key):
         return _digest_text(str(value or ""))
+
+    if (
+        key is not None
+        and _is_credential_url_key(key)
+        and isinstance(value, str)
+        and _URL_USERINFO_RE.search(value)
+    ):
+        return _digest_text(value)
 
     if key == "raw_yaml" and isinstance(value, str):
         return _redact_yaml_text(value)
@@ -205,7 +266,7 @@ def redact_sensitive(value: Any, *, key: str | None = None) -> Any:
     return value
 
 
-def redact_headers(headers: Dict[str, Any]) -> Dict[str, Any]:
+def redact_headers(headers: dict[str, Any]) -> dict[str, Any]:
     """Brief: Redact sensitive HTTP header values.
 
     Inputs:
@@ -269,7 +330,7 @@ def _enforce_audit_db_path(path: Path) -> Path:
     return Path(enforce_data_root_path(str(path), kind="API audit db_path"))
 
 
-def _resolve_db_path(web_cfg: Dict[str, Any], config_path: str | None) -> Path | None:
+def _resolve_db_path(web_cfg: dict[str, Any], config_path: str | None) -> Path | None:
     """Brief: Resolve configured SQLite path for API audit logs.
 
     Inputs:
@@ -336,8 +397,8 @@ class ApiRequestAuditLogger:
 
     @classmethod
     def from_web_cfg(
-        cls, web_cfg: Dict[str, Any], *, config_path: str | None = None
-    ) -> "ApiRequestAuditLogger":
+        cls, web_cfg: dict[str, Any], *, config_path: str | None = None
+    ) -> ApiRequestAuditLogger:
         """Brief: Build logger from webserver configuration.
 
         Inputs:
@@ -381,7 +442,7 @@ class ApiRequestAuditLogger:
                         retention_max_records = parsed
                     else:
                         retention_max_records = None
-                except Exception:
+                except (TypeError, ValueError):
                     warn_suppressed_exception(
                         "best-effort operation failed in servers/webserver/api_request_audit.py:from_web_cfg",
                         logger=logger,
@@ -393,7 +454,7 @@ class ApiRequestAuditLogger:
                     parsed_age = float(raw_max_age_seconds)
                     if parsed_age > 0:
                         retention_max_age_seconds = parsed_age
-                except Exception:
+                except (TypeError, ValueError):
                     retention_max_age_seconds = None
 
             raw_max_db_bytes = audit_cfg.get("retention_max_db_bytes")
@@ -404,7 +465,7 @@ class ApiRequestAuditLogger:
                         retention_max_db_bytes = parsed_bytes
                     else:
                         retention_max_db_bytes = None
-                except Exception:
+                except (TypeError, ValueError):
                     warn_suppressed_exception(
                         "best-effort operation failed in servers/webserver/api_request_audit.py:from_web_cfg",
                         logger=logger,
@@ -414,7 +475,7 @@ class ApiRequestAuditLogger:
             if raw_prune_every is not None:
                 try:
                     retention_prune_every_n_inserts = max(1, int(raw_prune_every))
-                except Exception:
+                except (TypeError, ValueError):
                     retention_prune_every_n_inserts = int(
                         _DEFAULT_AUDIT_RETENTION_PRUNE_EVERY_N_INSERTS
                     )
@@ -455,8 +516,7 @@ class ApiRequestAuditLogger:
 
         if self._schema_ready:
             return
-        conn.execute(
-            """
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS api_request_audit (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               created_at TEXT NOT NULL,
@@ -471,26 +531,21 @@ class ApiRequestAuditLogger:
               client_ip TEXT,
               error_text TEXT
             )
-            """
-        )
-        conn.execute(
-            """
+            """)
+        conn.execute("""
             CREATE TRIGGER IF NOT EXISTS api_request_audit_no_update
             BEFORE UPDATE ON api_request_audit
             BEGIN
               SELECT RAISE(ABORT, 'api_request_audit is append-only');
             END
-            """
-        )
-        conn.execute(
-            """
+            """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS api_request_audit_control (
               key TEXT PRIMARY KEY,
               value INTEGER NOT NULL,
               created_at TEXT
             )
-            """
-        )
+            """)
         control_cols = {
             str(row[1])
             for row in conn.execute("PRAGMA table_info(api_request_audit_control)").fetchall()
@@ -519,8 +574,7 @@ class ApiRequestAuditLogger:
             """,
             (control_created_at,),
         )
-        conn.execute(
-            """
+        conn.execute("""
             CREATE TRIGGER IF NOT EXISTS api_request_audit_no_delete
             BEFORE DELETE ON api_request_audit
             WHEN COALESCE(
@@ -530,14 +584,11 @@ class ApiRequestAuditLogger:
             BEGIN
               SELECT RAISE(ABORT, 'api_request_audit is append-only');
             END
-            """
-        )
-        conn.execute(
-            """
+            """)
+        conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_api_request_audit_created_at_ts
             ON api_request_audit(created_at_ts)
-            """
-        )
+            """)
         self._schema_ready = True
 
     def _retention_enabled(self) -> bool:
@@ -573,7 +624,7 @@ class ApiRequestAuditLogger:
             p = Path(str(self.db_path) + suffix)
             try:
                 total += int(p.stat().st_size)
-            except Exception:
+            except OSError:
                 continue
         return int(total)
 
@@ -633,7 +684,7 @@ class ApiRequestAuditLogger:
             try:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 return
-            except Exception as exc:
+            except sqlite3.Error as exc:
                 if attempt >= _WAL_CHECKPOINT_MAX_ATTEMPTS:
                     warn_suppressed_exception(
                         "best-effort operation failed in servers/webserver/api_request_audit.py:_wal_checkpoint_best_effort",
@@ -705,21 +756,18 @@ class ApiRequestAuditLogger:
                 max_bytes = int(self.retention_max_db_bytes)
                 if max_bytes > 0:
                     while self._audit_db_size_bytes() > max_bytes:
-                        oldest = conn.execute(
-                            """
+                        oldest = conn.execute("""
                             SELECT id
                             FROM api_request_audit
                             ORDER BY id ASC
                             LIMIT 512
-                            """
-                        ).fetchall()
+                            """).fetchall()
                         if not oldest:
                             break
                         # Re-open the gate for the batch, then close and commit
                         # atomically so no committed state has allow_delete=1.
                         self._set_allow_delete_for_prune(conn, enabled=True)
-                        conn.execute(
-                            """
+                        conn.execute("""
                             DELETE FROM api_request_audit
                             WHERE id IN (
                               SELECT id
@@ -727,8 +775,7 @@ class ApiRequestAuditLogger:
                               ORDER BY id ASC
                               LIMIT 512
                             )
-                            """
-                        )
+                            """)
                         self._set_allow_delete_for_prune(conn, enabled=False)
                         conn.commit()
                         self._wal_checkpoint_best_effort(conn)
@@ -740,8 +787,8 @@ class ApiRequestAuditLogger:
         *,
         method: str,
         path: str,
-        query: Dict[str, Any] | None,
-        headers: Dict[str, Any] | None,
+        query: dict[str, Any] | None,
+        headers: dict[str, Any] | None,
         body: Any | None,
         status_code: int | None,
         duration_ms: float | None,
@@ -774,14 +821,14 @@ class ApiRequestAuditLogger:
         fresh_db = not Path(self.db_path).exists()
 
         created_at = _iso_utc_now()
-        created_at_ts = datetime.now(timezone.utc).timestamp()
+        created_at_ts = datetime.now(UTC).timestamp()
         safe_query = redact_sensitive(dict(query or {}))
         safe_headers = redact_headers(dict(headers or {}))
         safe_body = redact_sensitive(body) if body is not None else None
 
         try:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        except Exception as exc:
+        except OSError as exc:
             logger.warning(
                 "Unable to create API audit DB directory %s: %s",
                 self.db_path.parent,
@@ -798,20 +845,20 @@ class ApiRequestAuditLogger:
                     if fresh_db:
                         self._chmod_owner_only_db_files()
                     now_ts = float(created_at_ts)
-                    if self._retention_enabled():
-                        if (
-                            self.retention_max_db_bytes is not None
-                            and int(self.retention_max_db_bytes) > 0
-                        ):
-                            if self._audit_db_size_bytes() >= int(self.retention_max_db_bytes):
-                                self._apply_retention_prune(conn, now_ts=now_ts)
-                                if self._audit_db_size_bytes() >= int(self.retention_max_db_bytes):
-                                    logger.warning(
-                                        "Skipping API audit event because DB size is at cap (%d bytes)",
-                                        int(self.retention_max_db_bytes),
-                                    )
-                                    conn.commit()
-                                    return
+                    if (
+                        self._retention_enabled()
+                        and self.retention_max_db_bytes is not None
+                        and int(self.retention_max_db_bytes) > 0
+                        and self._audit_db_size_bytes() >= int(self.retention_max_db_bytes)
+                    ):
+                        self._apply_retention_prune(conn, now_ts=now_ts)
+                        if self._audit_db_size_bytes() >= int(self.retention_max_db_bytes):
+                            logger.warning(
+                                "Skipping API audit event because DB size is at cap (%d bytes)",
+                                int(self.retention_max_db_bytes),
+                            )
+                            conn.commit()
+                            return
                     conn.execute(
                         """
                         INSERT INTO api_request_audit (
@@ -854,5 +901,5 @@ class ApiRequestAuditLogger:
                     conn.commit()
                 finally:
                     conn.close()
-        except Exception as exc:
+        except (sqlite3.Error, TypeError, ValueError) as exc:
             logger.warning("Failed to persist API audit event: %s", exc)
