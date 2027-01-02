@@ -11,12 +11,16 @@ import secrets
 import signal
 import string
 import threading
+import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Optional
 
 from fastapi import HTTPException, Request, status
 from pydantic import ValidationError
+
+from foghorn.utils.exception_logging import warn_suppressed_exception
 
 from .stats_helpers import _utc_now_iso
 
@@ -26,6 +30,53 @@ logger = logging.getLogger("foghorn.webserver")
 # oversized request body without stashing it (request._body) for handlers;
 # downstream body readers check it to return 413 instead of a stream error.
 _AUDIT_BODY_OMITTED_ATTR = "_audit_body_omitted_too_large"
+
+# Body-capture cap of the audit middleware (M1): when a JSON body larger than
+# this arrives without Content-Length, the middleware consumes the stream,
+# omits it, and sets the omission sentinel above. The endpoint body reader
+# cites this limit in the sentinel-path 413 detail so the error states the
+# cap actually enforced (not the larger MAX_ADMIN_JSON_BODY_BYTES endpoint
+# cap, which applies to the non-audit read paths).
+_AUDIT_BODY_CAPTURE_MAX_BYTES = 16_384
+
+# Media types accepted on state-changing admin endpoints that carry a body.
+# Every admin JSON endpoint parses ``application/json`` envelopes (YAML config
+# content arrives as a JSON string field such as ``raw_yaml``, never as a raw
+# YAML body), so the body readers and the audit body-capture middleware share
+# this single allowlist and cannot drift apart.
+_ADMIN_BODY_CONTENT_TYPES: frozenset[str] = frozenset({"application/json"})
+
+
+def _content_type_media_type(value: object) -> str:
+    """Brief: Return the lowercased media type of a Content-Type header value.
+
+    Inputs:
+      - value: Raw Content-Type header value (None/empty when absent).
+
+    Outputs:
+      - str: Media type with any parameters (``; charset=...``) stripped and
+        lowercased; empty string when the header is absent.
+    """
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return text.split(";", 1)[0].strip().lower()
+
+
+def _is_admin_body_content_type(value: object) -> bool:
+    """Brief: Whether a Content-Type header value is accepted for admin bodies.
+
+    Inputs:
+      - value: Raw Content-Type header value (None/empty when absent).
+
+    Outputs:
+      - bool: True when the media type is in _ADMIN_BODY_CONTENT_TYPES;
+        missing and non-matching types (text/plain, form-urlencoded, YAML
+        media types, ...) are False.
+    """
+
+    return _content_type_media_type(value) in _ADMIN_BODY_CONTENT_TYPES
 
 
 def _format_validation_error(exc: ValidationError) -> str:
@@ -146,6 +197,16 @@ def resolve_www_root(config: dict[str, Any] | None = None) -> str:
                 cfg_path = Path(candidate).expanduser()
                 if cfg_path.is_dir():
                     return str(cfg_path.resolve())
+                # Audit admin-L1: a configured www_root that is not an existing
+                # directory silently falls through to the default asset root, so
+                # the operator never learns the override was ignored. Surface
+                # the misconfiguration. (Per-request containment is enforced in
+                # resolve_www_file; this only flags the bad override.)
+                logger.warning(
+                    "server.http.www_root %r is not an existing directory; "
+                    "falling back to the default asset root",
+                    candidate,
+                )
 
     # 2) Environment variable override
     env_root = os.environ.get("FOGHORN_WWW_ROOT")
@@ -168,7 +229,7 @@ def resolve_www_root(config: dict[str, Any] | None = None) -> str:
         import foghorn  # type: ignore[import]
 
         pkg_root = Path(foghorn.__file__).resolve().parent
-    except Exception:  # pragma: no cover - defensive: import/path edge cases
+    except Exception:  # pragma: no cover - defensive: import/path edge cases  # noqa: BLE001
         # Fallback to resolving relative to this module:
         # .../foghorn/servers/webserver/http_helpers.py -> .../foghorn
         pkg_root = here.parent.parent
@@ -209,9 +270,7 @@ def resolve_www_file(www_root: str, rel_path: str) -> str | None:
         return None
     root_real = os.path.realpath(root_abs)
     candidate_real = os.path.realpath(candidate)
-    if candidate_real != root_real and not candidate_real.startswith(
-        root_real + os.sep
-    ):
+    if candidate_real != root_real and not candidate_real.startswith(root_real + os.sep):
         return None
     if not os.path.isfile(candidate):
         return None
@@ -276,9 +335,7 @@ def basic_auth_credentials_configured(auth_cfg: dict[str, Any] | None) -> bool:
         return True
     if isinstance(password, dict) and password:
         return True
-    if auth_cfg.get("password_secret") is not None:
-        return True
-    return False
+    return auth_cfg.get("password_secret") is not None
 
 
 def _token_secret_ref_labels(ref: object) -> str:
@@ -376,7 +433,7 @@ def ensure_web_auth_token(
 
     try:
         token_len = max(16, int(length))
-    except Exception:
+    except (TypeError, ValueError):
         token_len = 32
 
     generated = "".join(secrets.choice(_AUTO_TOKEN_ALPHABET) for _ in range(token_len))
@@ -530,9 +587,9 @@ def _decode_basic_credentials(
     if not token:
         return None
     try:
-        decoded = base64.b64decode(
-            token.replace("-", "+").replace("_", "/"), validate=True
-        ).decode("utf-8")
+        decoded = base64.b64decode(token.replace("-", "+").replace("_", "/"), validate=True).decode(
+            "utf-8"
+        )
     except (binascii.Error, ValueError, UnicodeDecodeError):
         return None
     username, sep, password = decoded.partition(":")
@@ -571,22 +628,27 @@ def _resolve_basic_auth_credentials(
         try:
             from foghorn.plugins.secrets.resolve import resolve_secret_string
 
-            password_raw = resolve_secret_string(
-                password_raw, prefer=("token", "secret")
+            password_raw = resolve_secret_string(password_raw, prefer=("token", "secret"))
+        except Exception:  # noqa: BLE001
+            warn_suppressed_exception(
+                "webserver basic-auth password secret resolution failed; "
+                "Basic credentials unavailable (fail closed)",
+                logger=logger,
             )
-        except Exception:
             password_raw = None
-    elif (
-        not isinstance(password_raw, str)
-        and auth_cfg.get("password_secret") is not None
-    ):
+    elif not isinstance(password_raw, str) and auth_cfg.get("password_secret") is not None:
         try:
             from foghorn.plugins.secrets.resolve import resolve_secret_string
 
             password_raw = resolve_secret_string(
                 auth_cfg.get("password_secret"), prefer=("token", "secret")
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
+            warn_suppressed_exception(
+                "webserver basic-auth password_secret resolution failed; "
+                "Basic credentials unavailable (fail closed)",
+                logger=logger,
+            )
             password_raw = None
     password = str(password_raw or "").strip()
     if not password:
@@ -649,16 +711,24 @@ def _evaluate_web_auth(
                     auth_cfg.get("password_secret"),
                     prefer=("token", "secret"),
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001
+                warn_suppressed_exception(
+                    "webserver basic-auth password_secret resolution failed; "
+                    "denying Basic auth (fail closed)",
+                    logger=logger,
+                )
                 password_raw = None
         elif isinstance(password_raw, dict):
             try:
                 from foghorn.plugins.secrets.resolve import resolve_secret_string
 
-                password_raw = resolve_secret_string(
-                    password_raw, prefer=("token", "secret")
+                password_raw = resolve_secret_string(password_raw, prefer=("token", "secret"))
+            except Exception:  # noqa: BLE001
+                warn_suppressed_exception(
+                    "webserver basic-auth password secret resolution failed; "
+                    "denying Basic auth (fail closed)",
+                    logger=logger,
                 )
-            except Exception:
                 password_raw = None
         password = str(password_raw or "")
         if not username.strip() or not password:
@@ -672,9 +742,7 @@ def _evaluate_web_auth(
         provided = _decode_basic_credentials(authorization_header)
         if provided is None or not (
             hmac.compare_digest(provided[0].encode("utf-8"), username.encode("utf-8"))
-            and hmac.compare_digest(
-                provided[1].encode("utf-8"), password.encode("utf-8")
-            )
+            and hmac.compare_digest(provided[1].encode("utf-8"), password.encode("utf-8"))
         ):
             return (
                 False,
@@ -709,7 +777,7 @@ def _evaluate_web_auth(
             from foghorn.plugins.secrets.resolve import resolve_token_value
 
             token = resolve_token_value(auth_cfg)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "token_secret resolution failed for admin auth (%s): %s",
                 _token_secret_ref_labels(auth_cfg.get("token_secret")),
@@ -742,14 +810,204 @@ def _evaluate_web_auth(
     return True, None, None, None
 
 
+# Pre-auth auth-failure throttle defaults (M2): a client IP may make up to
+# _AUTH_FAILURE_MAX_PER_WINDOW failed attempts within _AUTH_FAILURE_WINDOW_SECONDS;
+# beyond that, further requests are rejected with 429 until the window rolls.
+# Keyed by socket peer IP only — auth material never enters the bucket key
+# (rotating forged tokens would otherwise mint a fresh bucket per guess).
+_AUTH_FAILURE_MAX_PER_WINDOW = 10
+_AUTH_FAILURE_WINDOW_SECONDS = 300
+# Bound tracked-client memory: buckets beyond this cap are pruned when their
+# window has rolled, so flood traffic from many source IPs cannot grow it.
+_AUTH_FAILURE_MAX_TRACKED_CLIENTS = 4096
+
+
+def _client_ip_for_auth_throttle(request: Request) -> str:
+    """Brief: Return the socket peer IP used as an auth-throttle bucket key.
+
+    Inputs:
+      - request: FastAPI request object.
+
+    Outputs:
+      - str: Peer IP, or "unknown" when the ASGI server provides no client
+        address.
+
+    Notes:
+      - Deliberately does not consult X-Forwarded-For: behind a reverse proxy
+        the direct peer is the proxy, and trusting unvalidated forwarding
+        headers would let an attacker pick their own bucket (per-source
+        bypass). Deployments behind a proxy should configure uvicorn
+        --proxy-headers/--forwarded-allow-ips so request.client reflects the
+        real client.
+    """
+
+    try:
+        if request.client is not None and request.client.host:
+            return str(request.client.host)
+    except Exception:  # pragma: no cover - defensive: malformed ASGI scope
+        logger.debug("client address unavailable for auth throttling", exc_info=True)
+    return "unknown"
+
+
+class AuthFailureLimiter:
+    """Brief: Per-IP fixed-window limiter for webserver auth failures (M2).
+
+    Inputs:
+      - max_failures: Failed attempts allowed per window per client IP.
+      - window_seconds: Fixed-window length in seconds.
+      - now_fn: Clock returning epoch seconds (injectable for deterministic
+        tests).
+
+    Outputs:
+      - Deterministic block/allow decisions for pre-auth throttling of
+        credential brute-force attempts.
+
+    Notes:
+      - Fixed-window counting keyed by socket peer IP only; successful auth
+        clears the client's bucket so legitimate mistypes do not accumulate.
+      - Bounded memory: expired buckets are pruned when tracked clients exceed
+        the cap. The counter is thread-safe (uvicorn may run multiple loops).
+      - This limiter gates requests BEFORE credential evaluation: once a client
+        is blocked, the 429 is raised without touching the configured auth, so
+        failed attempts are cheap and bounded.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_failures: int = _AUTH_FAILURE_MAX_PER_WINDOW,
+        window_seconds: int = _AUTH_FAILURE_WINDOW_SECONDS,
+        now_fn: Callable[[], float] = time.time,
+    ) -> None:
+        try:
+            self._max_failures = max(1, int(max_failures))
+        except (TypeError, ValueError):  # pragma: no cover - defensive
+            # Exception policy: log the bad value (a limiter knob, not secret
+            # material) instead of silently defaulting (obs-2 follow-up).
+            logger.warning(
+                "AuthFailureLimiter max_failures=%r invalid; using default %s",
+                max_failures,
+                _AUTH_FAILURE_MAX_PER_WINDOW,
+            )
+            self._max_failures = _AUTH_FAILURE_MAX_PER_WINDOW
+        try:
+            self._window_seconds = max(1, int(window_seconds))
+        except (TypeError, ValueError):  # pragma: no cover - defensive
+            logger.warning(
+                "AuthFailureLimiter window_seconds=%r invalid; using default %s",
+                window_seconds,
+                _AUTH_FAILURE_WINDOW_SECONDS,
+            )
+            self._window_seconds = _AUTH_FAILURE_WINDOW_SECONDS
+        self._now_fn = now_fn
+        self._lock = threading.Lock()
+        # ip -> (window_start_epoch, failure_count)
+        self._failures: dict[str, tuple[int, int]] = {}
+
+    @property
+    def window_seconds(self) -> int:
+        """Brief: The fixed-window length in seconds (for log/detail use)."""
+        return self._window_seconds
+
+    def _window_start(self, now: float) -> int:
+        now_i = int(now)
+        return now_i - (now_i % self._window_seconds)
+
+    def is_blocked(self, client_ip: str) -> tuple[bool, int]:
+        """Brief: Whether the client IP has exhausted its failure budget.
+
+        Inputs:
+          - client_ip: Socket peer IP string.
+
+        Outputs:
+          - Tuple (blocked, retry_after_seconds): blocked is True when the IP
+            has >= max_failures failures in the current window; retry_after is
+            whole seconds until the window rolls (0 when not blocked).
+        """
+
+        now = float(self._now_fn())
+        window_start = self._window_start(now)
+        with self._lock:
+            entry = self._failures.get(str(client_ip))
+            if entry is None:
+                return False, 0
+            entry_window, count = entry
+            if int(entry_window) != window_start:
+                return False, 0
+            if int(count) < self._max_failures:
+                return False, 0
+            retry_after = max(0, int(entry_window + self._window_seconds - now))
+            return True, retry_after
+
+    def record_failure(self, client_ip: str) -> int:
+        """Brief: Record one failed auth attempt for the client IP.
+
+        Inputs:
+          - client_ip: Socket peer IP string.
+
+        Outputs:
+          - Total failures recorded for this IP within the current window
+            (including this one).
+
+        Notes:
+          - Buckets from rolled windows reset to the current window. When
+            tracked clients exceed the cap, expired buckets are pruned to keep
+            memory bounded.
+        """
+
+        now = float(self._now_fn())
+        window_start = self._window_start(now)
+        key = str(client_ip)
+        with self._lock:
+            entry = self._failures.get(key)
+            if entry is None or int(entry[0]) != window_start:
+                count = 1
+            else:
+                count = int(entry[1]) + 1
+            self._failures[key] = (window_start, count)
+            if len(self._failures) > _AUTH_FAILURE_MAX_TRACKED_CLIENTS:
+                # Bound memory under many-source-IP flood: drop rolled-window
+                # buckets first, then oldest-inserted ones until back under cap.
+                self._failures = {
+                    ip: entry
+                    for ip, entry in self._failures.items()
+                    if int(entry[0]) == window_start
+                }
+                overflow = len(self._failures) - _AUTH_FAILURE_MAX_TRACKED_CLIENTS
+                if overflow > 0:
+                    for stale_ip in list(self._failures.keys())[:overflow]:
+                        del self._failures[stale_ip]
+            return count
+
+    def record_success(self, client_ip: str) -> None:
+        """Brief: Clear the client IP's failure bucket after successful auth.
+
+        Inputs:
+          - client_ip: Socket peer IP string.
+
+        Outputs:
+          - None; a no-op when the client has no tracked failures.
+        """
+
+        with self._lock:
+            self._failures.pop(str(client_ip), None)
+
+
 def _build_auth_dependency(
-    web_cfg: dict[str, Any], *, default_mode: str = "token"
+    web_cfg: dict[str, Any],
+    *,
+    default_mode: str = "token",
+    failure_limiter: AuthFailureLimiter | None = None,
 ) -> Callable[[Request], Awaitable[None]]:
     """Build a FastAPI dependency enforcing optional admin auth.
 
     Inputs:
       - web_cfg: webserver config dict from YAML (or {}).
       - default_mode: Fallback auth mode when webserver.auth.mode is unset.
+      - failure_limiter: Optional AuthFailureLimiter enabling the pre-auth
+        failure throttle (M2): blocked clients get 429 before credential
+        evaluation; 401/403 outcomes are recorded against the peer IP and
+        successful auth clears the bucket. When None, behavior is unchanged.
 
     Outputs:
       - Dependency callable usable with FastAPI Depends().
@@ -765,6 +1023,22 @@ def _build_auth_dependency(
     """
 
     async def _auth(request: Request) -> None:
+        client_ip = _client_ip_for_auth_throttle(request)
+        if failure_limiter is not None:
+            blocked, retry_after = failure_limiter.is_blocked(client_ip)
+            if blocked:
+                logger.warning(
+                    "webserver auth throttling client_ip=%s path=%s "
+                    "(too many failed attempts in %ds window)",
+                    client_ip,
+                    str(getattr(request.url, "path", "") or ""),
+                    failure_limiter.window_seconds,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="too many failed authentication attempts; try again later",
+                    headers={"Retry-After": str(retry_after)},
+                )
         authorized, status_code, detail, headers = _evaluate_web_auth(
             web_cfg,
             authorization_header=request.headers.get("authorization"),
@@ -772,7 +1046,17 @@ def _build_auth_dependency(
             default_mode=str(default_mode or "token"),
         )
         if authorized:
+            if failure_limiter is not None:
+                failure_limiter.record_success(client_ip)
             return
+        if status_code in (401, 403) and failure_limiter is not None:
+            failure_limiter.record_failure(client_ip)
+            logger.warning(
+                "webserver auth failure client_ip=%s path=%s status=%s",
+                client_ip,
+                str(getattr(request.url, "path", "") or ""),
+                int(status_code or 401),
+            )
         raise HTTPException(
             status_code=int(status_code or status.HTTP_401_UNAUTHORIZED),
             detail=str(detail or "unauthorized"),
@@ -809,7 +1093,7 @@ def _schedule_process_signal(
     def _send() -> None:
         try:
             os.kill(target_pid, int(sig))
-        except Exception as exc:  # pragma: no cover - platform specific
+        except OSError as exc:  # pragma: no cover - platform specific
             logger.error("Failed to send signal %s to pid=%s: %s", sig, target_pid, exc)
 
     if delay_seconds <= 0:
@@ -856,9 +1140,7 @@ def _is_hex_hash_like(name: object) -> bool:
     return all(ch in "0123456789abcdef" for ch in token)
 
 
-def _table_path_from_descriptor(
-    desc: object, table_id: str
-) -> tuple[str, str | None, str]:
+def _table_path_from_descriptor(desc: object, table_id: str) -> tuple[str, str | None, str]:
     """Brief: Resolve a table section path and default sort from an admin descriptor.
 
     Inputs:

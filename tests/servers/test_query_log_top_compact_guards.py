@@ -36,9 +36,7 @@ from tests.helpers.webserver_test_cfg import normalize_web_cfg_layout
 _COMPACT_SQLITE_ONLY_DETAIL = "query_log compact is supported only for sqlite backend"
 
 
-def _sqlite_store(
-    tmp_path: Path, *, db_name: str = "stats.db", **kwargs: Any
-) -> SqliteStatsStore:
+def _sqlite_store(tmp_path: Path, *, db_name: str = "stats.db", **kwargs: Any) -> SqliteStatsStore:
     """Brief: Build a fresh plugin sqlite stats store for one test.
 
     Inputs:
@@ -114,7 +112,7 @@ def _client_with_store(store: Any) -> TestClient:
         config=normalize_web_cfg_layout({"webserver": {"enabled": True}}),
         log_buffer=RingBuffer(),
     )
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 def test_top_route_disabled_when_store_lacks_top_methods(tmp_path: Path) -> None:
@@ -175,7 +173,7 @@ def test_top_route_disabled_when_no_store() -> None:
         config=normalize_web_cfg_layout({"webserver": {"enabled": True}}),
         log_buffer=RingBuffer(),
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/api/v1/query_log/top", params={"kind": "blocked"})
     assert resp.status_code == 200
@@ -367,9 +365,7 @@ def test_compact_guard_rejects_unsupported_stores(tmp_path: Path) -> None:
             self._lock = threading.RLock()
 
     with pytest.raises(AdminLogicHttpError) as dropped:
-        execute_query_log_compact(
-            store=_DroppedConnStore(), mode="vacuum", dry_run=True
-        )
+        execute_query_log_compact(store=_DroppedConnStore(), mode="vacuum", dry_run=True)
     assert dropped.value.status_code == 500
 
     # Invalid mode still 400s before the backend gate is reached.

@@ -8820,6 +8820,25 @@
           "default": null,
           "description": "Type: null."
         },
+        "allowed_hosts": {
+          "anyOf": [
+            {
+              "description": "Type: array.",
+              "items": {
+                "description": "Type: string.",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "description": "Type: null.",
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra exact Host-header values trusted by the admin server (hostnames/IP literals; wildcards and ported entries are rejected at startup), merged with the bind-host-derived allowlist and the loopback defaults. Use when the admin UI is reached by a DNS name other than the bind address.",
+          "title": "Allowed Hosts"
+        },
         "api_request_audit": {
           "anyOf": [
             {
@@ -20533,6 +20552,25 @@
                 "object",
                 "null"
               ]
+            },
+            "allowed_hosts": {
+              "anyOf": [
+                {
+                  "description": "Type: array.",
+                  "items": {
+                    "description": "Type: string.",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "description": "Type: null.",
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Extra exact Host-header values trusted by the admin server (hostnames/IP literals; wildcards and ported entries are rejected at startup), merged with the bind-host-derived allowlist and the loopback defaults. Use when the admin UI is reached by a DNS name other than the bind address.",
+              "title": "Allowed Hosts"
             },
             "api_request_audit": {
               "additionalProperties": false,

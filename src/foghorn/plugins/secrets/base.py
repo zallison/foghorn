@@ -16,9 +16,9 @@ Outputs:
 from __future__ import annotations
 
 import builtins
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 SECRET_TYPES = frozenset({"tls", "tsig", "token", "credentials", "dnssec", "gnupg"})
 
@@ -52,6 +52,15 @@ SECRET_FIELD_KEYS = frozenset(
         "cert",
         "key",
         "ca",
+        # Audit A6: secret-bearing names seen in real backend/plugin configs
+        # (keycloak client_secret, unifi api_key, passphrase / auth_token /
+        # cookie_secret). Keep SECRET_FIELD_KEYS the single source of truth for
+        # opaque-meta stripping and display redaction.
+        "client_secret",
+        "api_key",
+        "passphrase",
+        "auth_token",
+        "cookie_secret",
     }
 )
 
@@ -176,7 +185,9 @@ def secret_aliases(*aliases: str) -> Callable[[type], type]:
     """
 
     def _wrap(cls: type) -> type:
-        setattr(cls, "aliases", tuple(aliases))
+        # setattr: dynamic attribute write on an arbitrary subclass; direct
+        # assignment is rejected by mypy for a bare `type` annotation.
+        setattr(cls, "aliases", tuple(aliases))  # noqa: B010
         return cls
 
     return _wrap

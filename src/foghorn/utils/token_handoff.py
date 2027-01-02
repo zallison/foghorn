@@ -79,6 +79,16 @@ def resolve_token_file_path(config_path: str | None = None) -> str:
     run_user = f"/run/user/{uid}"
     if os.path.isdir(run_user) and os.access(run_user, os.W_OK):
         return os.path.join(run_user, f"foghorn{suffix}.token")
+    # Audit F-INFO-4: the per-user runtime dir is unavailable, so the handoff
+    # file lands in the world-listed /tmp. Mitigations remain (0600 write,
+    # O_EXCL|O_NOFOLLOW random-suffix tmp, owner-uid CLI gate), but make the
+    # fallback visible so operators know where the token file went.
+    logger.warning(
+        "Per-user runtime directory %s is unavailable; falling back to /tmp for "
+        "the admin token handoff file (world-listed directory; file is still "
+        "written 0600 with an owner-only CLI gate)",
+        run_user,
+    )
     return os.path.join("/tmp", f"foghorn{suffix}.token")
 
 

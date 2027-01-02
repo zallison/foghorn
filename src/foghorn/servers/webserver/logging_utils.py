@@ -46,7 +46,7 @@ class _Suppress2xxAccessFilter(logging.Filter):
 
         try:
             code = int(status)
-        except Exception:
+        except (TypeError, ValueError):
             # If we cannot confidently determine a numeric status code, keep record
             return True
 
@@ -131,13 +131,9 @@ def _infer_ssl_error_hints(
             or "does not match" in lowered
         ):
             if server_hostname:
-                hints.append(
-                    f"certificate name mismatch for hostname {server_hostname!r}"
-                )
+                hints.append(f"certificate name mismatch for hostname {server_hostname!r}")
             else:
-                hints.append(
-                    "certificate name mismatch (set server_hostname/SNI correctly)"
-                )
+                hints.append("certificate name mismatch (set server_hostname/SNI correctly)")
 
         if (
             "certificate verify failed" in lowered
@@ -158,10 +154,19 @@ def _infer_ssl_error_hints(
     ):
         hints.append("TLS protocol/cipher mismatch during handshake")
 
-    if not hints:
+    if (
+        "unexpected_eof" in lowered
+        or "eof occurred in violation of protocol" in lowered
+        or "unexpected eof" in lowered
+    ):
         hints.append(
-            "verify certificate/key/CA files, server hostname (SNI), and trust chain"
+            "transient network issue: upstream closed the connection during "
+            "the TLS handshake; this is a network condition, not a "
+            "certificate or configuration error"
         )
+
+    if not hints:
+        hints.append("verify certificate/key/CA files, server hostname (SNI), and trust chain")
 
     return hints
 

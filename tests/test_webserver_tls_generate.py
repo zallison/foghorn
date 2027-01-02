@@ -115,10 +115,7 @@ def test_start_webserver_missing_cert_logs_without_traceback(
     assert handle is None
     msgs = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     assert msgs, "expected an ERROR log for missing TLS files"
-    assert any(
-        ("TLS" in m and ("not found" in m.lower() or "missing" in m.lower()))
-        for m in msgs
-    )
+    assert any(("TLS" in m and ("not found" in m.lower() or "missing" in m.lower())) for m in msgs)
     assert not any("Unhandled exception in webserver thread" in m for m in msgs)
     # No traceback payload attached to the operator-facing error path.
     assert all(r.exc_info is None for r in caplog.records if r.levelname == "ERROR")
@@ -159,12 +156,8 @@ def test_default_admin_tls_paths_use_config_dir(tmp_path: Path) -> None:
     cfg = tmp_path / "config.yaml"
     cfg.write_text("server: {}\n", encoding="utf-8")
     cert, key = default_admin_tls_paths(config_path=str(cfg))
-    assert cert.endswith("keys/foghorn_admin.pem") or cert.endswith(
-        "keys\\foghorn_admin.pem"
-    )
-    assert key.endswith("keys/foghorn_admin.key") or key.endswith(
-        "keys\\foghorn_admin.key"
-    )
+    assert cert.endswith(("keys/foghorn_admin.pem", "keys\\foghorn_admin.pem"))
+    assert key.endswith(("keys/foghorn_admin.key", "keys\\foghorn_admin.key"))
 
 
 def test_resolve_tls_path_strips_config_prefix_under_config_dir(tmp_path: Path) -> None:
@@ -185,9 +178,7 @@ def test_resolve_tls_path_strips_config_prefix_under_config_dir(tmp_path: Path) 
         "./config/keys/foghorn_path_resolve_unique.pem",
         config_path=str(cfg_path),
     )
-    assert resolved == str(
-        (tmp_path / "keys" / "foghorn_path_resolve_unique.pem").resolve()
-    )
+    assert resolved == str((tmp_path / "keys" / "foghorn_path_resolve_unique.pem").resolve())
 
 
 def test_ensure_admin_tls_files_generate_maybe_relative_to_config_dir(
@@ -710,7 +701,7 @@ def test_enable_admin_false_hides_reload_restart() -> None:
         }
     }
     app = create_app(stats=None, config=cfg, log_buffer=RingBuffer())
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     assert client.get("/api/v1/health").status_code == 200
     # Unregistered routes yield 404 (or 405 if a catch-all matches); either means
     # the control-plane handler is not exposed.
@@ -781,6 +772,4 @@ def test_start_webserver_refuses_public_api_without_auth_even_with_tls(
             config_path=str(cfg_path),
         )
     assert handle is None
-    assert any(
-        "Refusing to start admin webserver" in r.getMessage() for r in caplog.records
-    )
+    assert any("Refusing to start admin webserver" in r.getMessage() for r in caplog.records)

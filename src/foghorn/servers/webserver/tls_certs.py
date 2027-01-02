@@ -117,7 +117,7 @@ def tls_material_configured(cfg: dict[str, Any] | None) -> bool:
         return True
     try:
         policy = normalize_generate_policy(cfg.get("generate", "no"))
-    except Exception:
+    except ValueError:
         policy = "no"
     return policy in {"yes", "maybe"}
 
@@ -263,7 +263,7 @@ def _is_path_within(path: Path, base: Path) -> bool:
         base_r = base.expanduser().resolve(strict=False)
         path_r.relative_to(base_r)
         return True
-    except Exception:
+    except (OSError, ValueError):
         return False
 
 
@@ -371,9 +371,7 @@ def format_missing_tls_files_message(
     key_path = str(key_file).strip() if key_file else ""
     cert_exists = bool(cert_path and os.path.isfile(cert_path))
     key_exists = bool(key_path and os.path.isfile(key_path))
-    combined = bool(
-        cert_path and (not key_path or key_path == cert_path) and cert_exists
-    )
+    combined = bool(cert_path and (not key_path or key_path == cert_path) and cert_exists)
     parts = [
         f"{location} TLS certificate/key not found",
         f"cert_file={cert_path or '<unset>'} (exists={cert_exists})",
@@ -481,7 +479,7 @@ def _subject_cn_for_host(host: str) -> str:
     if normalized in {"0.0.0.0", "::", "[::]"}:
         try:
             return socket.gethostname() or "foghorn-admin"
-        except Exception:
+        except OSError:
             return "foghorn-admin"
     return normalized
 
@@ -852,7 +850,7 @@ def ensure_admin_tls_files(
     days_raw = web_cfg.get("tls_days", web_cfg.get("generate_days", 3650))
     try:
         days = int(days_raw)  # type: ignore[arg-type]
-    except Exception:
+    except (TypeError, ValueError):
         days = 3650
 
     generate_self_signed_admin_tls(

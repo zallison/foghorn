@@ -63,7 +63,7 @@ def _client(*, auth: dict[str, Any] | None = None) -> TestClient:
         runtime_state=None,
         plugins=[],
     )
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 class FakeA(BasePlugin):

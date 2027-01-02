@@ -45,9 +45,7 @@ def backup_file_if_exists(src_path: str, backup_path: str) -> None:
         os.chmod(backup_path, 0o600)
 
 
-def write_text_file(
-    path: str, text: str, *, encoding: str = "utf-8", fsync: bool = False
-) -> None:
+def write_text_file(path: str, text: str, *, encoding: str = "utf-8", fsync: bool = False) -> None:
     """Brief: Write text to a file, overwriting any existing contents.
 
     Inputs:
@@ -87,7 +85,7 @@ def list_timestamped_backups_for_path(dst_path: str) -> list[str]:
 
     try:
         names = os.listdir(base_dir)
-    except Exception:  # pragma: nocover - best-effort filesystem listing fallback
+    except OSError:  # pragma: nocover - best-effort filesystem listing fallback
         return []
 
     out: list[str] = []
@@ -127,7 +125,7 @@ def prune_timestamped_backups(*, dst_path: str, keep_count: int) -> None:
     def _sort_key(path: str) -> tuple[float, str]:
         try:
             ts = float(os.path.getmtime(path))
-        except Exception:  # pragma: nocover - mtime may race with file deletion
+        except OSError:  # pragma: nocover - mtime may race with file deletion
             ts = 0.0
         return (ts, path)
 
@@ -135,7 +133,7 @@ def prune_timestamped_backups(*, dst_path: str, keep_count: int) -> None:
     for old_path in ordered[keep:]:
         try:
             os.remove(old_path)
-        except Exception:  # pragma: nocover - prune must ignore delete failures
+        except OSError:  # pragma: nocover - prune must ignore delete failures
             warn_suppressed_exception(
                 "best-effort operation failed in servers/webserver/config_persistence.py:prune_timestamped_backups",
                 logger_name="foghorn.servers.webserver.config_persistence",
@@ -144,7 +142,7 @@ def prune_timestamped_backups(*, dst_path: str, keep_count: int) -> None:
     for kept_path in ordered[:keep]:
         try:
             os.chmod(kept_path, 0o600)
-        except Exception:  # pragma: nocover - tightening perms is best-effort
+        except OSError:  # pragma: nocover - tightening perms is best-effort
             warn_suppressed_exception(
                 "best-effort operation failed in servers/webserver/config_persistence.py:prune_timestamped_backups",
                 logger_name="foghorn.servers.webserver.config_persistence",
@@ -238,7 +236,7 @@ def safe_write_raw_yaml(
                     dst_path=dst_path,
                     keep_count=int(backup_retention_count),
                 )
-            except Exception:  # pragma: nocover - retention pruning is best-effort
+            except Exception:  # pragma: nocover - retention pruning is best-effort  # noqa: BLE001
                 warn_suppressed_exception(
                     "best-effort operation failed in servers/webserver/config_persistence.py:safe_write_raw_yaml",
                     logger_name="foghorn.servers.webserver.config_persistence",
@@ -248,7 +246,7 @@ def safe_write_raw_yaml(
             try:
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)
-            except Exception:  # pragma: nocover - cleanup failures are non-fatal
+            except OSError:  # pragma: nocover - cleanup failures are non-fatal
                 warn_suppressed_exception(
                     "best-effort operation failed in servers/webserver/config_persistence.py:safe_write_raw_yaml",
                     logger_name="foghorn.servers.webserver.config_persistence",

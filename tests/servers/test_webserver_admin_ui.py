@@ -176,7 +176,7 @@ def web_app(web_config: dict[str, Any]) -> TestClient:
     )
     # Attach www_root to app.state so static/index handlers can find it.
     app.state.www_root = web_config["www_root"]
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 def test_list_plugin_pages_and_detail(web_app: TestClient) -> None:
@@ -253,14 +253,13 @@ def test_cache_admin_pages_and_detail(
 
     monkeypatch.setattr(plugin_base, "DNS_CACHE", InMemoryTTLCache(), raising=False)
     app = create_app(None, web_config, None, None, None, plugins=[])
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     resp = client.get("/api/v1/plugin_pages")
     assert resp.status_code == 200
     pages = resp.json()["pages"]
     assert any(
-        p["plugin"] == "cache" and p["slug"] == "cache" and p["kind"] == "cache"
-        for p in pages
+        p["plugin"] == "cache" and p["slug"] == "cache" and p["kind"] == "cache" for p in pages
     )
 
     detail = client.get("/api/v1/plugin_pages/cache/cache")
@@ -289,7 +288,7 @@ def test_cache_snapshot_404_and_success(
     # First, ensure 404 when DNS_CACHE is missing or lacks helper.
     monkeypatch.setattr(plugin_base, "DNS_CACHE", None, raising=False)
     app_404 = create_app(None, web_config, None, None, None, plugins=[])
-    client_404 = TestClient(app_404)
+    client_404 = TestClient(app_404, base_url="http://127.0.0.1")
     r404 = client_404.get("/api/v1/cache")
     assert r404.status_code == 404
 
@@ -303,7 +302,7 @@ def test_cache_snapshot_404_and_success(
 
     monkeypatch.setattr(plugin_base, "DNS_CACHE", DummyCache(), raising=False)
     app_ok = create_app(None, web_config, None, None, None, plugins=[])
-    client_ok = TestClient(app_ok)
+    client_ok = TestClient(app_ok, base_url="http://127.0.0.1")
     r_ok = client_ok.get("/api/v1/cache")
     assert r_ok.status_code == 200
     payload = r_ok.json()
@@ -340,13 +339,11 @@ def test_plugin_specific_snapshot_endpoints(web_app: TestClient) -> None:
     assert r_unknown.status_code == 404
 
 
-def test_index_and_static_www_serving(
-    tmp_path: Path, web_config: dict[str, Any]
-) -> None:
+def test_index_and_static_www_serving(tmp_path: Path, web_config: dict[str, Any]) -> None:
     # Ensure index.html exists in www_root from fixture.
     app = create_app(None, web_config, None, None, None, plugins=[])
     app.state.www_root = web_config["www_root"]
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     r_index = client.get("/")
     assert r_index.status_code == 200

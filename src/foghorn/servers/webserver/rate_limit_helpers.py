@@ -5,7 +5,7 @@ import math
 import os
 import sqlite3
 import time
-from typing import Any, Dict
+from typing import Any
 
 from foghorn.config.plugin_profiles import resolve_plugin_profile
 
@@ -23,7 +23,7 @@ _GLOBAL_RPS_API_KEY = "global"
 _INVARIANT_WARN_TTL_SECONDS = 60.0
 # Keys are stable path|field fingerprints; the per-key timestamp bounds cache
 # growth and suppresses repeat warnings for the same invariant within the TTL.
-_invariant_warn_cache: Dict[str, float] = {}
+_invariant_warn_cache: dict[str, float] = {}
 
 
 def _should_emit_invariant_warning(cache_key: str, now_ts: float) -> bool:
@@ -39,7 +39,7 @@ def _should_emit_invariant_warning(cache_key: str, now_ts: float) -> bool:
 
     try:
         last_ts = float(_invariant_warn_cache.get(cache_key, 0.0) or 0.0)
-    except Exception:
+    except (TypeError, ValueError):
         last_ts = 0.0
     if float(now_ts) - float(last_ts) < float(_INVARIANT_WARN_TTL_SECONDS):
         return False
@@ -47,7 +47,7 @@ def _should_emit_invariant_warning(cache_key: str, now_ts: float) -> bool:
     return True
 
 
-def _resolve_rate_limit_effective_config(entry: dict[str, Any]) -> Dict[str, Any]:
+def _resolve_rate_limit_effective_config(entry: dict[str, Any]) -> dict[str, Any]:
     """Brief: Return profile-resolved RateLimit config for a plugin entry.
 
     Inputs:
@@ -62,7 +62,7 @@ def _resolve_rate_limit_effective_config(entry: dict[str, Any]) -> Dict[str, Any
     """
 
     cfg_obj = entry.get("config") or {}
-    explicit_cfg: Dict[str, Any] = cfg_obj if isinstance(cfg_obj, dict) else {}
+    explicit_cfg: dict[str, Any] = cfg_obj if isinstance(cfg_obj, dict) else {}
     profile_name = str(explicit_cfg.get("profile", "") or "").strip()
     if not profile_name:
         return dict(explicit_cfg)
@@ -97,7 +97,7 @@ def _coerce_nonnegative_int(value: Any, default: int = 0) -> int:
 
     try:
         parsed = int(value)
-    except Exception:
+    except (TypeError, ValueError):
         return int(default)
     return max(0, int(parsed))
 
@@ -115,14 +115,14 @@ def _coerce_nonnegative_float(value: Any, default: float = 0.0) -> float:
 
     try:
         parsed = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return float(default)
     return max(0.0, float(parsed))
 
 
 def _find_rate_limit_db_lookback_seconds_from_config(
-    config: Dict[str, Any] | None,
-) -> Dict[str, int]:
+    config: dict[str, Any] | None,
+) -> dict[str, int]:
     """Brief: Map each RateLimit db_path to its configured lookback seconds.
 
     Inputs:
@@ -134,7 +134,7 @@ def _find_rate_limit_db_lookback_seconds_from_config(
         Profile-derived values are applied before extraction.
     """
 
-    out: Dict[str, int] = {}
+    out: dict[str, int] = {}
     if not isinstance(config, dict):
         return out
 
@@ -162,17 +162,15 @@ def _find_rate_limit_db_lookback_seconds_from_config(
             default=0,
         )
         lookback_seconds = (
-            stats_window_seconds
-            if stats_window_seconds > 0
-            else stats_log_interval_seconds
+            stats_window_seconds if stats_window_seconds > 0 else stats_log_interval_seconds
         )
         out[str(db_path)] = int(lookback_seconds)
     return out
 
 
 def _find_rate_limit_db_limit_settings_from_config(
-    config: Dict[str, Any] | None,
-) -> Dict[str, Dict[str, float | int]]:
+    config: dict[str, Any] | None,
+) -> dict[str, dict[str, float | int]]:
     """Brief: Map each RateLimit db_path to configured limit-related settings.
 
     Inputs:
@@ -193,7 +191,7 @@ def _find_rate_limit_db_limit_settings_from_config(
         Profile-derived values are applied before extraction.
     """
 
-    out: Dict[str, Dict[str, float | int]] = {}
+    out: dict[str, dict[str, float | int]] = {}
     if not isinstance(config, dict):
         return out
 
@@ -266,7 +264,7 @@ def _compute_current_limit_rps(
     avg_rps: float,
     samples: int,
     current_rps: float,
-    limit_settings: Dict[str, float | int] | None,
+    limit_settings: dict[str, float | int] | None,
     profile_key: str | None = None,
     burst_count: int | None = None,
     recalculated_thresholds: tuple[float, float] | None = None,
@@ -374,7 +372,7 @@ def _compute_current_limit_rps(
         try:
             burst_allowed_rps = float(recalculated_thresholds[0])
             baseline_allowed_rps = float(recalculated_thresholds[1])
-        except Exception:
+        except (TypeError, ValueError):
             burst_allowed_rps = float(burst_threshold_rps)
             baseline_allowed_rps = float(avg_rps)
     else:
@@ -407,7 +405,7 @@ def _compute_current_limit_rps(
 
 def _find_rate_limit_current_rps_readers(
     plugins: list[object] | None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Brief: Build db_path -> current-window RPS reader mappings.
 
     Inputs:
@@ -422,7 +420,7 @@ def _find_rate_limit_current_rps_readers(
       - Non-RateLimit plugins (or plugins without the helper) are ignored.
     """
 
-    readers: Dict[str, Any] = {}
+    readers: dict[str, Any] = {}
     if not isinstance(plugins, list):
         return readers
 
@@ -438,14 +436,16 @@ def _find_rate_limit_current_rps_readers(
         readers[db_path] = reader
         try:
             readers[os.path.abspath(db_path)] = reader
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            # abspath can fail in exotic runtimes; keep the raw db key.
+            logger.debug("webserver: rate-limit db abspath failed for %s: %s", db_path, exc)
             continue
     return readers
 
 
 def _find_rate_limit_recalculated_allowed_rps_readers(
     plugins: list[object] | None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Brief: Build db_path -> recalculated-threshold reader mappings.
 
     Inputs:
@@ -456,7 +456,7 @@ def _find_rate_limit_recalculated_allowed_rps_readers(
         _get_recalculated_allowed_rps(profile_key, avg_rps, samples).
     """
 
-    readers: Dict[str, Any] = {}
+    readers: dict[str, Any] = {}
     if not isinstance(plugins, list):
         return readers
 
@@ -472,14 +472,16 @@ def _find_rate_limit_recalculated_allowed_rps_readers(
         readers[db_path] = reader
         try:
             readers[os.path.abspath(db_path)] = reader
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            # abspath can fail in exotic runtimes; keep the raw db key.
+            logger.debug("webserver: rate-limit db abspath failed for %s: %s", db_path, exc)
             continue
     return readers
 
 
 def _find_rate_limit_current_rps_snapshot_readers(
     plugins: list[object] | None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Brief: Build db_path -> current-window key snapshot reader mappings.
 
     Inputs:
@@ -490,7 +492,7 @@ def _find_rate_limit_current_rps_snapshot_readers(
         _get_current_window_rps_snapshot().
     """
 
-    readers: Dict[str, Any] = {}
+    readers: dict[str, Any] = {}
     if not isinstance(plugins, list):
         return readers
 
@@ -506,14 +508,16 @@ def _find_rate_limit_current_rps_snapshot_readers(
         readers[db_path] = reader
         try:
             readers[os.path.abspath(db_path)] = reader
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            # abspath can fail in exotic runtimes; keep the raw db key.
+            logger.debug("webserver: rate-limit db abspath failed for %s: %s", db_path, exc)
             continue
     return readers
 
 
 def _find_rate_limit_burst_count_readers(
     plugins: list[object] | None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Brief: Build db_path -> burst-count reader mappings.
 
     Inputs:
@@ -524,7 +528,7 @@ def _find_rate_limit_burst_count_readers(
         _get_burst_count(profile_key).
     """
 
-    readers: Dict[str, Any] = {}
+    readers: dict[str, Any] = {}
     if not isinstance(plugins, list):
         return readers
 
@@ -540,13 +544,15 @@ def _find_rate_limit_burst_count_readers(
         readers[db_path] = reader
         try:
             readers[os.path.abspath(db_path)] = reader
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            # abspath can fail in exotic runtimes; keep the raw db key.
+            logger.debug("webserver: rate-limit db abspath failed for %s: %s", db_path, exc)
             continue
     return readers
 
 
 def _resolve_rate_limit_reader_for_db_path(
-    readers: Dict[str, Any],
+    readers: dict[str, Any],
     db_path: str,
 ) -> Any:
     """Brief: Resolve a db_path-keyed plugin reader with resilient path matching.
@@ -578,7 +584,7 @@ def _resolve_rate_limit_reader_for_db_path(
 
     try:
         path_abs = os.path.abspath(path_text)
-    except Exception:
+    except Exception:  # noqa: BLE001
         path_abs = path_text
 
     reader = readers.get(path_abs)
@@ -587,7 +593,7 @@ def _resolve_rate_limit_reader_for_db_path(
 
     try:
         path_norm = os.path.normpath(path_text)
-    except Exception:
+    except (ValueError, OSError):
         path_norm = path_text
     path_suffix = str(path_norm).replace("\\", "/").lstrip("/")
 
@@ -601,7 +607,7 @@ def _resolve_rate_limit_reader_for_db_path(
             continue
         try:
             candidate_norm = os.path.normpath(candidate_text)
-        except Exception:
+        except (ValueError, OSError):
             candidate_norm = candidate_text
         candidate_suffix = str(candidate_norm).replace("\\", "/")
         while candidate_suffix.startswith("./"):
@@ -611,9 +617,7 @@ def _resolve_rate_limit_reader_for_db_path(
         candidate_suffix = candidate_suffix.lstrip("/")
         if not candidate_suffix:
             continue
-        if path_suffix == candidate_suffix or path_suffix.endswith(
-            f"/{candidate_suffix}"
-        ):
+        if path_suffix == candidate_suffix or path_suffix.endswith(f"/{candidate_suffix}"):
             fallback_matches[id(candidate_reader)] = candidate_reader
 
     if len(fallback_matches) == 1:
@@ -654,9 +658,9 @@ def _compute_per_key_rolling_averages(
         cutoff_1m = int(now_i - 60)
         cutoff_5m = int(now_i - 300)
         cutoff_10m = int(now_i - 600)
-        expected_1m = max(1, int(math.ceil(60.0 / float(window_s))))
-        expected_5m = max(1, int(math.ceil(300.0 / float(window_s))))
-        expected_10m = max(1, int(math.ceil(600.0 / float(window_s))))
+        expected_1m = max(1, math.ceil(60.0 / float(window_s)))
+        expected_5m = max(1, math.ceil(300.0 / float(window_s)))
+        expected_10m = max(1, math.ceil(600.0 / float(window_s)))
 
         # Single query to fetch all samples for all three windows in one pass.
         cur.execute(
@@ -672,7 +676,7 @@ def _compute_per_key_rolling_averages(
             try:
                 ts_i = int(ts)
                 rps_f = float(rps)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             if ts_i >= cutoff_10m:
                 sum_10m += rps_f
@@ -686,14 +690,14 @@ def _compute_per_key_rolling_averages(
         avg_10m = float(sum_10m) / float(expected_10m)
 
         return float(avg_1m), float(avg_5m), float(avg_10m)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return 0.0, 0.0, 0.0
 
 
 def _collect_rate_limit_stats(
-    config: Dict[str, Any] | None,
+    config: dict[str, Any] | None,
     plugins: list[object] | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Brief: Collect per-key RateLimit statistics from sqlite3 profiles.
 
     Inputs:
@@ -722,21 +726,17 @@ def _collect_rate_limit_stats(
     db_lookbacks = _find_rate_limit_db_lookback_seconds_from_config(config)
     db_limit_settings = _find_rate_limit_db_limit_settings_from_config(config)
     db_current_rps_readers = _find_rate_limit_current_rps_readers(plugins)
-    db_current_rps_snapshot_readers = _find_rate_limit_current_rps_snapshot_readers(
-        plugins
-    )
+    db_current_rps_snapshot_readers = _find_rate_limit_current_rps_snapshot_readers(plugins)
     db_burst_count_readers = _find_rate_limit_burst_count_readers(plugins)
-    db_recalculated_allowed_rps_readers = (
-        _find_rate_limit_recalculated_allowed_rps_readers(plugins)
-    )
+    db_recalculated_allowed_rps_readers = _find_rate_limit_recalculated_allowed_rps_readers(plugins)
     db_paths = sorted(
         {
             *(str(path) for path in db_paths if path),
-            *(str(path) for path in db_lookbacks.keys() if path),
-            *(str(path) for path in db_limit_settings.keys() if path),
+            *(str(path) for path in db_lookbacks if path),
+            *(str(path) for path in db_limit_settings if path),
         }
     )
-    summaries: list[Dict[str, Any]] = []
+    summaries: list[dict[str, Any]] = []
 
     # Heuristic fallback: if no explicit db_path is configured but the default
     # RateLimit db exists, include it.
@@ -752,13 +752,10 @@ def _collect_rate_limit_stats(
         else:
             if get_data_root() is not None:
                 try:
-                    path = enforce_data_root_path(
-                        path, kind="rate limit dashboard db_path"
-                    )
+                    path = enforce_data_root_path(path, kind="rate limit dashboard db_path")
                 except ValueError as exc:
                     logger.warning(
-                        "RateLimit dashboard: skipping db_path %s outside "
-                        "data_root: %s",
+                        "RateLimit dashboard: skipping db_path %s outside " "data_root: %s",
                         path,
                         exc,
                     )
@@ -787,11 +784,11 @@ def _collect_rate_limit_stats(
             db_recalculated_allowed_rps_readers,
             path,
         )
-        current_window_rps_by_key: Dict[str, float] = {}
+        current_window_rps_by_key: dict[str, float] = {}
         if callable(current_rps_snapshot_reader):
             try:
                 current_window_payload = current_rps_snapshot_reader()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 current_window_payload = {}
             if isinstance(current_window_payload, dict):
                 for raw_key, raw_rps in current_window_payload.items():
@@ -812,7 +809,7 @@ def _collect_rate_limit_stats(
                         raw_rps,
                         default=0.0,
                     )
-        window_by_key: Dict[str, tuple[float, float]] = {}
+        window_by_key: dict[str, tuple[float, float]] = {}
         try:
             if not os.path.exists(path):
                 continue
@@ -860,14 +857,14 @@ def _collect_rate_limit_stats(
                             key_text = str(window_key)
                             try:
                                 avg_val = float(avg_rps or 0.0)
-                            except Exception:
+                            except (TypeError, ValueError):
                                 avg_val = 0.0
                             try:
                                 max_val = float(max_rps or 0.0)
-                            except Exception:
+                            except (TypeError, ValueError):
                                 max_val = 0.0
                             window_by_key[key_text] = (avg_val, max_val)
-                    except Exception:
+                    except Exception:  # noqa: BLE001
                         window_by_key = {}
         except Exception:  # pragma: no cover - defensive / I/O specific
             logger.debug(
@@ -907,11 +904,11 @@ def _collect_rate_limit_stats(
                 current_key_text = str(canonical_global_row[0])
                 try:
                     existing_last_update = int(canonical_global_row[4] or 0)
-                except Exception:
+                except (TypeError, ValueError):
                     existing_last_update = 0
                 try:
                     new_last_update = int(row[4] or 0)
-                except Exception:
+                except (TypeError, ValueError):
                     new_last_update = 0
                 if new_last_update > existing_last_update:
                     canonical_global_row = row
@@ -919,17 +916,14 @@ def _collect_rate_limit_stats(
                 if new_last_update < existing_last_update:
                     continue
                 # Tie-break identical timestamps by preferring canonical key text.
-                if (
-                    current_key_text != _GLOBAL_RPS_DB_KEY
-                    and key_text == _GLOBAL_RPS_DB_KEY
-                ):
+                if current_key_text != _GLOBAL_RPS_DB_KEY and key_text == _GLOBAL_RPS_DB_KEY:
                     canonical_global_row = row
                 continue
             normalized_rows.append(row)
         if canonical_global_row is not None:
             normalized_rows.append(canonical_global_row)
 
-        profiles: list[Dict[str, Any]] = []
+        profiles: list[dict[str, Any]] = []
         profile_keys_seen: set[str] = set()
         max_avg = 0.0
         max_max = 0.0
@@ -953,19 +947,19 @@ def _collect_rate_limit_stats(
             profile_keys_seen.add(str(display_key))
             try:
                 avg_val = float(avg_rps)
-            except Exception:
+            except (TypeError, ValueError):
                 avg_val = 0.0
             try:
                 max_val = float(max_rps)
-            except Exception:
+            except (TypeError, ValueError):
                 max_val = 0.0
             try:
                 samples_val = int(samples)
-            except Exception:
+            except (TypeError, ValueError):
                 samples_val = 0
             try:
                 last_val = int(last_update)
-            except Exception:
+            except (TypeError, ValueError):
                 last_val = 0
 
             max_avg = max(max_avg, avg_val)
@@ -997,7 +991,7 @@ def _collect_rate_limit_stats(
                         current_rps_reader(current_rps_lookup_key),
                         default=0.0,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     current_rps = 0.0
             else:
                 current_rps = 0.0
@@ -1007,7 +1001,7 @@ def _collect_rate_limit_stats(
                         burst_count_reader(current_rps_lookup_key),
                         default=0,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     burst_count = None
             else:
                 burst_count = None
@@ -1023,7 +1017,7 @@ def _collect_rate_limit_stats(
                         and len(recalculated_thresholds) == 2
                     ):
                         recalculated_thresholds = None
-                except Exception:
+                except Exception:  # noqa: BLE001
                     recalculated_thresholds = None
             else:
                 recalculated_thresholds = None
@@ -1062,9 +1056,7 @@ def _collect_rate_limit_stats(
                 {
                     "key": str(display_key),
                     "rps_limit": (
-                        float(current_limit_rps)
-                        if current_limit_rps is not None
-                        else None
+                        float(current_limit_rps) if current_limit_rps is not None else None
                     ),
                     "avg_rps": avg_val,
                     "avg_rps_overall": avg_val,
@@ -1075,14 +1067,10 @@ def _collect_rate_limit_stats(
                     "window_max_rps": float(window_max_val),
                     "max_rps_interval": float(window_max_val),
                     "current_limit_rps": (
-                        float(current_limit_rps)
-                        if current_limit_rps is not None
-                        else None
+                        float(current_limit_rps) if current_limit_rps is not None else None
                     ),
                     "burst_threshold_rps": (
-                        float(burst_threshold_rps)
-                        if burst_threshold_rps is not None
-                        else None
+                        float(burst_threshold_rps) if burst_threshold_rps is not None else None
                     ),
                     "enforcement_active": bool(enforcement_active),
                     "current_rps": float(current_rps),
@@ -1117,7 +1105,7 @@ def _collect_rate_limit_stats(
                         burst_count_reader(str(key_text)),
                         default=0,
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001
                     burst_count = None
             if callable(recalculated_allowed_rps_reader):
                 try:
@@ -1131,7 +1119,7 @@ def _collect_rate_limit_stats(
                         and len(recalculated_thresholds) == 2
                     ):
                         recalculated_thresholds = None
-                except Exception:
+                except Exception:  # noqa: BLE001
                     recalculated_thresholds = None
             else:
                 recalculated_thresholds = None
@@ -1170,9 +1158,7 @@ def _collect_rate_limit_stats(
                 {
                     "key": str(display_key),
                     "rps_limit": (
-                        float(current_limit_rps)
-                        if current_limit_rps is not None
-                        else None
+                        float(current_limit_rps) if current_limit_rps is not None else None
                     ),
                     "avg_rps": 0.0,
                     "avg_rps_overall": 0.0,
@@ -1183,14 +1169,10 @@ def _collect_rate_limit_stats(
                     "window_max_rps": 0.0,
                     "max_rps_interval": 0.0,
                     "current_limit_rps": (
-                        float(current_limit_rps)
-                        if current_limit_rps is not None
-                        else None
+                        float(current_limit_rps) if current_limit_rps is not None else None
                     ),
                     "burst_threshold_rps": (
-                        float(burst_threshold_rps)
-                        if burst_threshold_rps is not None
-                        else None
+                        float(burst_threshold_rps) if burst_threshold_rps is not None else None
                     ),
                     "enforcement_active": bool(enforcement_active),
                     "current_rps": float(current_rps),
@@ -1203,7 +1185,7 @@ def _collect_rate_limit_stats(
                 }
             )
         global_profile = None
-        non_global_profiles: list[Dict[str, Any]] = []
+        non_global_profiles: list[dict[str, Any]] = []
         for profile in profiles:
             key_name = str(profile.get("key", ""))
             if key_name == _GLOBAL_RPS_API_KEY and global_profile is None:
@@ -1240,8 +1222,7 @@ def _collect_rate_limit_stats(
                                     (
                                         p.get("last_update", "")
                                         for p in non_global_profiles
-                                        if str(p.get("key", ""))
-                                        == max_non_global_samples_key
+                                        if str(p.get("key", "")) == max_non_global_samples_key
                                     ),
                                     "",
                                 )
@@ -1258,20 +1239,15 @@ def _collect_rate_limit_stats(
                 fresh_non_global_profiles = non_global_profiles
                 if int(lookback_seconds) > 0:
                     try:
-                        global_last_update = int(
-                            global_profile.get("last_update", 0) or 0
-                        )
-                    except Exception:
+                        global_last_update = int(global_profile.get("last_update", 0) or 0)
+                    except (TypeError, ValueError):
                         global_last_update = 0
                     if global_last_update > 0:
-                        cutoff_last_update = int(global_last_update) - int(
-                            lookback_seconds
-                        )
+                        cutoff_last_update = int(global_last_update) - int(lookback_seconds)
                         fresh_non_global_profiles = [
                             p
                             for p in non_global_profiles
-                            if int(p.get("last_update", 0) or 0)
-                            >= int(cutoff_last_update)
+                            if int(p.get("last_update", 0) or 0) >= int(cutoff_last_update)
                         ]
                 if not fresh_non_global_profiles:
                     continue
@@ -1338,7 +1314,7 @@ def _collect_rate_limit_stats(
             }
         )
 
-    payload: Dict[str, Any] = {"databases": summaries}
+    payload: dict[str, Any] = {"databases": summaries}
     import foghorn.servers.webserver as web_core
 
     with web_core._RATE_LIMIT_CACHE_LOCK:  # type: ignore[attr-defined]
