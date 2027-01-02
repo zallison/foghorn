@@ -17,6 +17,7 @@ from argparse import Namespace
 from pathlib import Path
 
 import foghorn.cli_actions as cli
+import foghorn.config.os_upstreams as os_upstreams
 import foghorn.main as main_mod
 from foghorn.stats.meta import FOGHORN_VERSION
 
@@ -182,7 +183,7 @@ def test_nameservers_from_resolv_conf(tmp_path):
         ),
         encoding="utf-8",
     )
-    hosts = cli._nameservers_from_resolv_conf(path)
+    hosts = os_upstreams.nameservers_from_resolv_conf(path)
     assert hosts == ["1.1.1.1", "9.9.9.9", "fe80::1"]
 
 
@@ -465,12 +466,12 @@ def test_is_loopback_nameserver_hostname_and_ip_variants():
         public IPs and hostnames (ValueError fallback branch).
     """
 
-    assert cli._is_loopback_nameserver("127.0.0.1") is True
-    assert cli._is_loopback_nameserver("::1") is True
-    assert cli._is_loopback_nameserver(" localhost ") is True
-    assert cli._is_loopback_nameserver("LOCALHOST.") is True
-    assert cli._is_loopback_nameserver("8.8.8.8") is False
-    assert cli._is_loopback_nameserver("ns1.example.test") is False
+    assert os_upstreams.is_loopback_nameserver("127.0.0.1") is True
+    assert os_upstreams.is_loopback_nameserver("::1") is True
+    assert os_upstreams.is_loopback_nameserver(" localhost ") is True
+    assert os_upstreams.is_loopback_nameserver("LOCALHOST.") is True
+    assert os_upstreams.is_loopback_nameserver("8.8.8.8") is False
+    assert os_upstreams.is_loopback_nameserver("ns1.example.test") is False
 
 
 def test_normalize_nameserver_host_edge_cases():
@@ -484,13 +485,13 @@ def test_normalize_nameserver_host_edge_cases():
         otherwise.
     """
 
-    assert cli._normalize_nameserver_host("") is None
-    assert cli._normalize_nameserver_host("   ") is None
-    assert cli._normalize_nameserver_host(None) is None
-    assert cli._normalize_nameserver_host("[2001:db8::1]") == "2001:db8::1"
-    assert cli._normalize_nameserver_host("fe80::1%eth0") == "fe80::1"
-    assert cli._normalize_nameserver_host("127.0.0.53") is None
-    assert cli._normalize_nameserver_host("8.8.8.8") == "8.8.8.8"
+    assert os_upstreams.normalize_nameserver_host("") is None
+    assert os_upstreams.normalize_nameserver_host("   ") is None
+    assert os_upstreams.normalize_nameserver_host(None) is None
+    assert os_upstreams.normalize_nameserver_host("[2001:db8::1]") == "2001:db8::1"
+    assert os_upstreams.normalize_nameserver_host("fe80::1%eth0") == "fe80::1"
+    assert os_upstreams.normalize_nameserver_host("127.0.0.53") is None
+    assert os_upstreams.normalize_nameserver_host("8.8.8.8") == "8.8.8.8"
 
 
 def test_nameservers_from_resolv_conf_unreadable(tmp_path):
@@ -504,7 +505,7 @@ def test_nameservers_from_resolv_conf_unreadable(tmp_path):
     """
 
     missing = tmp_path / "absent-resolv.conf"
-    assert cli._nameservers_from_resolv_conf(missing) == []
+    assert os_upstreams.nameservers_from_resolv_conf(missing) == []
 
 
 def test_nameservers_from_macos_scutil_non_darwin(monkeypatch):
@@ -517,8 +518,8 @@ def test_nameservers_from_macos_scutil_non_darwin(monkeypatch):
       - None; asserts [] without invoking subprocess.
     """
 
-    monkeypatch.setattr(cli.platform, "system", lambda: "Linux")
-    assert cli._nameservers_from_macos_scutil() == []
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    assert os_upstreams.nameservers_from_macos_scutil() == []
 
 
 def test_nameservers_from_macos_scutil_parses_output(monkeypatch):
@@ -532,7 +533,7 @@ def test_nameservers_from_macos_scutil_parses_output(monkeypatch):
         invocation shape.
     """
 
-    monkeypatch.setattr(cli.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
     calls: list[tuple[list[str], object]] = []
 
     def fake_run(cmd, **kwargs):
@@ -548,7 +549,7 @@ def test_nameservers_from_macos_scutil_parses_output(monkeypatch):
         )
 
     monkeypatch.setattr("subprocess.run", fake_run)
-    hosts = cli._nameservers_from_macos_scutil()
+    hosts = os_upstreams.nameservers_from_macos_scutil()
     assert hosts == ["8.8.8.8", "9.9.9.9"]
     assert calls == [(["scutil", "--dns"], 3.0)]
 
@@ -563,25 +564,25 @@ def test_nameservers_from_macos_scutil_failure_modes(monkeypatch):
       - None; asserts [] for OSError, TimeoutExpired, rc!=0 and empty stdout.
     """
 
-    monkeypatch.setattr(cli.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
 
     def _raise_oserror(*args, **kwargs):
         raise OSError("scutil missing")
 
     monkeypatch.setattr("subprocess.run", _raise_oserror)
-    assert cli._nameservers_from_macos_scutil() == []
+    assert os_upstreams.nameservers_from_macos_scutil() == []
 
     def _raise_timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired("scutil", 3.0)
 
     monkeypatch.setattr("subprocess.run", _raise_timeout)
-    assert cli._nameservers_from_macos_scutil() == []
+    assert os_upstreams.nameservers_from_macos_scutil() == []
 
     monkeypatch.setattr("subprocess.run", lambda *a, **k: _FakeCompleted(1, stderr="boom"))
-    assert cli._nameservers_from_macos_scutil() == []
+    assert os_upstreams.nameservers_from_macos_scutil() == []
 
     monkeypatch.setattr("subprocess.run", lambda *a, **k: _FakeCompleted(0, ""))
-    assert cli._nameservers_from_macos_scutil() == []
+    assert os_upstreams.nameservers_from_macos_scutil() == []
 
 
 def test_nameservers_from_windows_non_windows_and_import_failure(monkeypatch):
@@ -595,13 +596,13 @@ def test_nameservers_from_windows_non_windows_and_import_failure(monkeypatch):
         windll import fails (as on Linux).
     """
 
-    monkeypatch.setattr(cli.platform, "system", lambda: "Linux")
-    assert cli._nameservers_from_windows() == []
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    assert os_upstreams.nameservers_from_windows() == []
 
     # platform claims Windows, but `from ctypes import ... windll` fails on
     # Linux, exercising the import-failure guard.
-    monkeypatch.setattr(cli.platform, "system", lambda: "Windows")
-    assert cli._nameservers_from_windows() == []
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    assert os_upstreams.nameservers_from_windows() == []
 
 
 def test_discover_system_nameservers_dedupe_and_platform_branches(monkeypatch):
@@ -616,23 +617,34 @@ def test_discover_system_nameservers_dedupe_and_platform_branches(monkeypatch):
     """
 
     # Darwin: scutil + resolv.conf overlap; the duplicate is skipped.
-    monkeypatch.setattr(cli.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(cli, "_nameservers_from_macos_scutil", lambda: ["1.1.1.1"])
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr(
+        "foghorn.config.os_upstreams.nameservers_from_macos_scutil",
+        lambda **kwargs: ["1.1.1.1"],
+    )
     resolv_calls: list[str] = []
 
-    def fake_resolv(path):
+    def fake_resolv(path, **kwargs):
         resolv_calls.append(str(path))
         return ["1.1.1.1", "9.9.9.9"]
 
-    monkeypatch.setattr(cli, "_nameservers_from_resolv_conf", fake_resolv)
+    monkeypatch.setattr(
+        "foghorn.config.os_upstreams.nameservers_from_resolv_conf", fake_resolv
+    )
     assert cli.discover_system_nameservers() == ["1.1.1.1", "9.9.9.9"]
     # Breaks after the first path that produced results.
     assert len(resolv_calls) == 1
 
     # Windows: only the Windows source contributes.
-    monkeypatch.setattr(cli.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(cli, "_nameservers_from_windows", lambda: ["10.0.0.1"])
-    monkeypatch.setattr(cli, "_nameservers_from_resolv_conf", lambda path: [])
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.setattr(
+        "foghorn.config.os_upstreams.nameservers_from_windows",
+        lambda **kwargs: ["10.0.0.1"],
+    )
+    monkeypatch.setattr(
+        "foghorn.config.os_upstreams.nameservers_from_resolv_conf",
+        lambda path, **kwargs: [],
+    )
     assert cli.discover_system_nameservers() == ["10.0.0.1"]
 
 

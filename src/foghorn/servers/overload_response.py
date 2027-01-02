@@ -39,9 +39,7 @@ ALLOWED_OVERLOAD_RESPONSES: Final[frozenset[str]] = frozenset(
 )
 
 
-def normalize_overload_response(
-    value: object, *, default: str = OVERLOAD_RESPONSE_SERVFAIL
-) -> str:
+def normalize_overload_response(value: object, *, default: str = OVERLOAD_RESPONSE_SERVFAIL) -> str:
     """Brief: Normalize overload policy to one of servfail/refused/drop.
 
     Inputs:
@@ -62,9 +60,7 @@ def normalize_overload_response(
     return default_norm
 
 
-def _build_minimal_dns_overload_header(
-    query_wire: bytes, *, rcode: int
-) -> bytes | None:
+def _build_minimal_dns_overload_header(query_wire: bytes, *, rcode: int) -> bytes | None:
     """Brief: Build a minimal 12-byte DNS response header for overload handling.
 
     Inputs:
@@ -83,18 +79,11 @@ def _build_minimal_dns_overload_header(
     flags_hi = 0x80
     flags_lo = int(rcode) & 0x0F
     return (
-        txid
-        + bytes((flags_hi, flags_lo))
-        + b"\x00\x01"
-        + b"\x00\x00"
-        + b"\x00\x00"
-        + b"\x00\x00"
+        txid + bytes((flags_hi, flags_lo)) + b"\x00\x01" + b"\x00\x00" + b"\x00\x00" + b"\x00\x00"
     )
 
 
-def build_overload_dns_response(
-    query_wire: bytes, overload_response: str
-) -> bytes | None:
+def build_overload_dns_response(query_wire: bytes, overload_response: str) -> bytes | None:
     """Brief: Build policy-selected DNS overload response wire bytes.
 
     Inputs:
@@ -156,9 +145,7 @@ async def send_connection_overload_response(
       - None; writes at most one framed DNS response when policy permits.
     """
 
-    policy = normalize_overload_response(
-        overload_response, default=OVERLOAD_RESPONSE_DROP
-    )
+    policy = normalize_overload_response(overload_response, default=OVERLOAD_RESPONSE_DROP)
     if policy == OVERLOAD_RESPONSE_DROP:
         return
 

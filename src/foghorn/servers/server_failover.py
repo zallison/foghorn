@@ -95,9 +95,7 @@ def _get_failover_executor() -> ThreadPoolExecutor:
         return _FAILOVER_EXECUTOR
 
 
-def _upstream_key_for_skip_warning(
-    upstream: dict, host: str, port: int, transport: str
-) -> str:
+def _upstream_key_for_skip_warning(upstream: dict, host: str, port: int, transport: str) -> str:
     """Brief: Compute a stable identifier for upstream skip warning de-duplication.
 
     Inputs:
@@ -130,9 +128,7 @@ def _upstream_key_for_skip_warning(
 
     server_name = ""
     try:
-        tls_cfg = (
-            upstream.get("tls", {}) if isinstance(upstream.get("tls"), dict) else {}
-        )
+        tls_cfg = upstream.get("tls", {}) if isinstance(upstream.get("tls"), dict) else {}
         server_name = str(tls_cfg.get("server_name") or "").strip()
     except Exception:
         server_name = ""
@@ -431,10 +427,7 @@ def _upstream_health_context(upstream: dict, now_ts: float | None = None) -> str
         )
 
     if down_until > 0:
-        return (
-            f"state={state}, fail_count={fail_count:g}, "
-            f"last_down_until={down_until:.3f}"
-        )
+        return f"state={state}, fail_count={fail_count:g}, " f"last_down_until={down_until:.3f}"
 
     return f"state={state}, fail_count={fail_count:g}, down_until=none"
 
@@ -456,9 +449,7 @@ def _warn_upstream_skip_once_with_health(
     Outputs:
       - None. Delegates to _warn_upstream_skip_once.
     """
-    _warn_upstream_skip_once(
-        upstream_key, f"{fmt} [health: %s]", *args, upstream_health
-    )
+    _warn_upstream_skip_once(upstream_key, f"{fmt} [health: %s]", *args, upstream_health)
 
 
 def _warn_upstream_skip_once(upstream_key: str, fmt: str, *args: object) -> None:
@@ -551,9 +542,7 @@ def _all_upstreams_failed_key(upstreams: list[dict]) -> str:
     return "|".join(sorted(keys))
 
 
-def _warn_all_upstreams_failed_once(
-    all_failed_key: str, fmt: str, *args: object
-) -> bool:
+def _warn_all_upstreams_failed_once(all_failed_key: str, fmt: str, *args: object) -> bool:
     """Brief: Log aggregate all-failed warning once per upstream set until recovery.
 
     Inputs:
@@ -575,16 +564,13 @@ def _warn_all_upstreams_failed_once(
                         logger=logger,
                     )
                 return False
-            while len(_ALL_UPSTREAMS_FAILED_WARNED) >= int(
-                _MAX_ALL_FAILED_WARNED_ENTRIES
-            ):
+            while len(_ALL_UPSTREAMS_FAILED_WARNED) >= int(_MAX_ALL_FAILED_WARNED_ENTRIES):
                 _ALL_UPSTREAMS_FAILED_WARNED.popitem(last=False)
             _ALL_UPSTREAMS_FAILED_WARNED[all_failed_key] = True
     except Exception:  # pragma: no cover - defensive
         logger.debug(fmt, *args)
         logger.debug(
-            "All-upstreams-failed de-duplication bookkeeping failed; "
-            "continuing without de-dupe",
+            "All-upstreams-failed de-duplication bookkeeping failed; " "continuing without de-dupe",
             exc_info=True,
         )
         return False
@@ -683,8 +669,7 @@ def _send_query_with_failover_impl(
     # the additional section. This is used by the EDNS fallback shim below.
     try:
         _query_has_opt = any(
-            getattr(rr, "rtype", None) == QTYPE.OPT
-            for rr in (getattr(query, "ar", None) or [])
+            getattr(rr, "rtype", None) == QTYPE.OPT for rr in (getattr(query, "ar", None) or [])
         )
     except Exception:  # pragma: no cover - defensive: non-DNSRecord queries
         _query_has_opt = False
@@ -717,9 +702,7 @@ def _send_query_with_failover_impl(
             try:
                 expected_id = int(query_header.id)
             except Exception:
-                logger.debug(
-                    "TXID validation failed due to missing/invalid query header id"
-                )
+                logger.debug("TXID validation failed due to missing/invalid query header id")
                 return False
             if int(getattr(parsed.header, "id", -1)) != expected_id:
                 return False
@@ -797,17 +780,13 @@ def _send_query_with_failover_impl(
         # actionable context.
         tls_ca_file_hint = None
         try:
-            tls_cfg = (
-                upstream.get("tls", {}) if isinstance(upstream.get("tls"), dict) else {}
-            )
+            tls_cfg = upstream.get("tls", {}) if isinstance(upstream.get("tls"), dict) else {}
             tls_ca_file_hint = tls_cfg.get("ca_file")
         except Exception:  # pragma: no cover - defensive
             tls_ca_file_hint = None
         return host, port, transport, upstream_key, tls_ca_file_hint, upstream_label
 
-    def _build_outbound_wire(
-        upstream: dict, *, base_wire: bytes | None = None
-    ) -> bytes:
+    def _build_outbound_wire(upstream: dict, *, base_wire: bytes | None = None) -> bytes:
         """Brief: Build outbound query wire with optional endpoint TSIG.
 
         Inputs:
@@ -907,17 +886,11 @@ def _send_query_with_failover_impl(
         """
         payload = wire if wire is not None else _build_outbound_wire(upstream)
         if transport == "dot":
-            tls = (
-                upstream.get("tls", {}) if isinstance(upstream.get("tls"), dict) else {}
-            )
+            tls = upstream.get("tls", {}) if isinstance(upstream.get("tls"), dict) else {}
             server_name = tls.get("server_name")
             verify = bool(tls.get("verify", True))
             ca_file = tls.get("ca_file")
-            pool_cfg = (
-                upstream.get("pool", {})
-                if isinstance(upstream.get("pool"), dict)
-                else {}
-            )
+            pool_cfg = upstream.get("pool", {}) if isinstance(upstream.get("pool"), dict) else {}
             pool = get_dot_pool_fn(host, int(port), server_name, verify, ca_file)
             try:
                 pool.set_limits(
@@ -936,11 +909,7 @@ def _send_query_with_failover_impl(
             return pool.send(payload, timeout_ms, timeout_ms)
 
         if transport == "tcp":
-            pool_cfg = (
-                upstream.get("pool", {})
-                if isinstance(upstream.get("pool"), dict)
-                else {}
-            )
+            pool_cfg = upstream.get("pool", {}) if isinstance(upstream.get("pool"), dict) else {}
             pool = get_tcp_pool_fn(host, int(port))
             try:
                 pool.set_limits(
@@ -964,13 +933,9 @@ def _send_query_with_failover_impl(
                 raise Exception("missing DoH url in upstream config")
             doh_method = str(upstream.get("method", "POST"))
             doh_headers = (
-                upstream.get("headers")
-                if isinstance(upstream.get("headers"), dict)
-                else {}
+                upstream.get("headers") if isinstance(upstream.get("headers"), dict) else {}
             )
-            tls_cfg = (
-                upstream.get("tls", {}) if isinstance(upstream.get("tls"), dict) else {}
-            )
+            tls_cfg = upstream.get("tls", {}) if isinstance(upstream.get("tls"), dict) else {}
             verify = bool(tls_cfg.get("verify", True))
             ca_file = tls_cfg.get("ca_file")
             from foghorn.servers.transports.doh import (  # local import to avoid overhead
@@ -1038,9 +1003,7 @@ def _send_query_with_failover_impl(
         fail_count = _upstream_fail_count(upstream)
         should_warn = _should_show_in_log(fail_count)
 
-        def _ok_after_tsig(
-            wire: bytes, used: dict
-        ) -> tuple[bytes | None, dict | None, str]:
+        def _ok_after_tsig(wire: bytes, used: dict) -> tuple[bytes | None, dict | None, str]:
             """Brief: Verify endpoint TSIG then return success or all_failed.
 
             Inputs:
@@ -1161,9 +1124,7 @@ def _send_query_with_failover_impl(
                                 upstream_health,
                             )
                         _set_last_exception(
-                            Exception(
-                                f"mismatched response from {host}:{port} without EDNS"
-                            )
+                            Exception(f"mismatched response from {host}:{port} without EDNS")
                         )
                         return None, None, "all_failed"
                 except Exception as e2:  # pragma: no cover - defensive
@@ -1252,9 +1213,7 @@ def _send_query_with_failover_impl(
                         _set_last_exception(e3)
                         return None, None, "all_failed"
 
-                    return _ok_after_tsig(
-                        response_wire, {**upstream, "transport": "tcp"}
-                    )
+                    return _ok_after_tsig(response_wire, {**upstream, "transport": "tcp"})
                 except Exception as e2:  # pragma: no cover - defensive
                     _warn_upstream_skip_once_with_health(
                         upstream_key,
@@ -1286,9 +1245,7 @@ def _send_query_with_failover_impl(
         # Success (NOERROR, NXDOMAIN, etc.)
         return _ok_after_tsig(response_wire, upstream)
 
-    def _format_transport_error_file_info(
-        exc: Exception, tls_ca_file_hint: str | None
-    ) -> str:
+    def _format_transport_error_file_info(exc: Exception, tls_ca_file_hint: str | None) -> str:
         """Brief: Build optional filename context for transport exceptions.
 
         Inputs:
@@ -1592,9 +1549,7 @@ def _send_query_with_failover_impl(
     attempted_summary = _format_attempted_summary_compact()
 
     try:
-        all_failed_should_warn = any(
-            int(fc) > 1 for fc in attempted_upstream_fail_counts.values()
-        )
+        all_failed_should_warn = any(int(fc) > 1 for fc in attempted_upstream_fail_counts.values())
     except Exception:
         all_failed_should_warn = False
 
@@ -1609,9 +1564,7 @@ def _send_query_with_failover_impl(
     if all_failed_should_warn:
         # Once-until-success de-dupe matches per-upstream skip warnings so an
         # outage (e.g. no internet) does not flood the log on every query.
-        if not _warn_all_upstreams_failed_once(
-            all_failed_key, all_failed_fmt, *all_failed_args
-        ):
+        if not _warn_all_upstreams_failed_once(all_failed_key, all_failed_fmt, *all_failed_args):
             logger.debug(all_failed_fmt, *all_failed_args)
     else:
         logger.debug(all_failed_fmt, *all_failed_args)

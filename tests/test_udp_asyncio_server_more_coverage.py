@@ -896,3 +896,196 @@ def test_start_udp_asyncio_threaded_happy_path_stops(monkeypatch: Any) -> None:
     h.stop()
     h.thread.join(timeout=1.0)
     assert h.thread.is_alive() is False
+
+
+def test_serve_udp_asyncio_populates_bound_addr_out(monkeypatch: Any) -> None:
+    """Brief: serve_udp_asyncio exposes the bound sockname via bound_addr_out.
+
+    Inputs:
+      - monkeypatch: patches loop.create_datagram_endpoint with a transport
+        that reports a fixed sockname.
+
+    Outputs:
+      - None; asserts bound_addr_out receives ("host", port) from
+        get_extra_info("sockname").
+    """
+
+    async def _run() -> None:
+        loop = asyncio.get_running_loop()
+
+        class DummyTransport:
+            def close(self) -> None:
+                return None
+
+            def get_extra_info(self, name: str, default: Any = None) -> Any:
+                if name == "sockname":
+                    return ("0.0.0.0", 5353)
+                return default
+
+        dummy = DummyTransport()
+
+        async def _fake_create_datagram_endpoint(factory, local_addr=None):  # noqa: ANN001
+            proto = factory()
+            assert isinstance(proto, udp_mod._UDPProtocol)
+            return dummy, proto
+
+        monkeypatch.setattr(loop, "create_datagram_endpoint", _fake_create_datagram_endpoint)
+
+        stop_event = asyncio.Event()
+        started = threading.Event()
+        bound_holder: dict[str, object] = {}
+
+        async def _stop_soon() -> None:
+            await asyncio.sleep(0)
+            stop_event.set()
+
+        asyncio.create_task(_stop_soon())
+
+        await udp_mod.serve_udp_asyncio(
+            "0.0.0.0",
+            5353,
+            lambda _q, _ip: b"",
+            stop_event=stop_event,
+            started=started,
+            bound_addr_out=bound_holder,
+        )
+
+        assert started.is_set() is True
+        assert bound_holder.get("bound") == ("0.0.0.0", 5353)
+
+    asyncio.run(_run())
+
+
+def test_serve_udp_asyncio_bound_addr_out_tolerates_missing_sockname(
+    monkeypatch: Any,
+) -> None:
+    """Brief: A transport without get_extra_info leaves bound_addr_out empty.
+
+    Inputs:
+      - monkeypatch: patches create_datagram_endpoint with a transport that
+        has no get_extra_info at all.
+
+    Outputs:
+      - None; asserts no "bound" key is recorded and the listener keeps
+        running (the sockname read is defensive).
+    """
+
+    async def _run() -> None:
+        loop = asyncio.get_running_loop()
+
+        class DummyTransport:
+            def close(self) -> None:
+                return None
+
+        async def _fake_create_datagram_endpoint(factory, local_addr=None):  # noqa: ANN001
+            return DummyTransport(), factory()
+
+        monkeypatch.setattr(loop, "create_datagram_endpoint", _fake_create_datagram_endpoint)
+
+        stop_event = asyncio.Event()
+        started = threading.Event()
+        bound_holder: dict[str, object] = {}
+
+        async def _stop_soon() -> None:
+            await asyncio.sleep(0)
+            stop_event.set()
+
+        asyncio.create_task(_stop_soon())
+
+        await udp_mod.serve_udp_asyncio(
+            "127.0.0.1",
+            0,
+            lambda _q, _ip: b"",
+            stop_event=stop_event,
+            started=started,
+            bound_addr_out=bound_holder,
+        )
+
+        assert "bound" not in bound_holder
+
+    asyncio.run(_run())
+
+
+def test_udp_asyncio_server_handle_bound_address_shapes() -> None:
+    """Brief: bound_address validates the bound holder payload.
+
+    Inputs:
+      - Handles with a well-formed, malformed, missing or non-dict holder.
+
+    Outputs:
+      - None; asserts the (host, port) tuple only for well-formed payloads.
+    """
+
+    thread = threading.Thread()
+    valid = udp_mod.UDPAsyncioServerHandle(
+        thread=thread,
+        loop=None,
+        stop_event=None,
+        transport_holder={},
+        bound_holder={"bound": ("10.0.0.5", 53)},
+    )
+    assert valid.bound_address == ("10.0.0.5", 53)
+
+    junk = udp_mod.UDPAsyncioServerHandle(
+        thread=thread,
+        loop=None,
+        stop_event=None,
+        transport_holder={},
+        bound_holder={"bound": "not-a-tuple"},
+    )
+    assert junk.bound_address is None
+
+    none_holder = udp_mod.UDPAsyncioServerHandle(
+        thread=thread,
+        loop=None,
+        stop_event=None,
+        transport_holder={},
+        bound_holder=None,
+    )
+    assert none_holder.bound_address is None
+
+
+def test_start_udp_asyncio_threaded_captures_real_bound_address() -> None:
+    """Brief: A real ephemeral bind reports the kernel-assigned address.
+
+    Inputs:
+      - Real UDP listeners on 127.0.0.1:0 and 0.0.0.0:0.
+
+    Outputs:
+      - None; asserts bound_address carries the requested host and a real
+        port, then stops both listeners.
+    """
+
+    h = udp_mod.start_udp_asyncio_threaded(
+        "127.0.0.1",
+        0,
+        lambda _q, _ip: b"",
+        startup_timeout_s=5.0,
+        thread_name="foghorn-udp-test-exact",
+    )
+    try:
+        bound = h.bound_address
+        assert bound is not None
+        host, port = bound
+        assert host == "127.0.0.1"
+        assert isinstance(port, int) and port > 0
+    finally:
+        h.stop()
+        h.thread.join(timeout=5.0)
+
+    h2 = udp_mod.start_udp_asyncio_threaded(
+        "0.0.0.0",
+        0,
+        lambda _q, _ip: b"",
+        startup_timeout_s=5.0,
+        thread_name="foghorn-udp-test-wildcard",
+    )
+    try:
+        bound = h2.bound_address
+        assert bound is not None
+        host, port = bound
+        assert host == "0.0.0.0"
+        assert isinstance(port, int) and port > 0
+    finally:
+        h2.stop()
+        h2.thread.join(timeout=5.0)

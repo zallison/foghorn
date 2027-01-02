@@ -404,6 +404,7 @@ async def serve_udp_asyncio(
     stop_event: asyncio.Event | None = None,
     started: threading.Event | None = None,
     transport_out: dict[str, object] | None = None,
+    bound_addr_out: dict[str, object] | None = None,
 ) -> None:
     """Brief: Serve DNS-over-UDP using asyncio.
 
@@ -420,6 +421,10 @@ async def serve_udp_asyncio(
       - stop_event: Optional asyncio.Event used to request shutdown.
       - started: Optional threading.Event set after the UDP socket is bound.
       - transport_out: Optional dict used to expose the underlying transport.
+      - bound_addr_out: Optional dict used to expose the actually-bound socket
+        address as ``{"bound": (host, port)}`` from ``getsockname()``. Wildcard
+        binds report the wildcard ('0.0.0.0'/'::'), so callers can compare real
+        bind state against upstream IPs (see foghorn.config.os_upstreams).
 
     Outputs:
       - None (runs forever until stop_event is set or the event loop is stopped).
@@ -443,6 +448,20 @@ async def serve_udp_asyncio(
         try:
             transport_out["transport"] = transport
         except Exception:  # pragma: nocover - defensive: transport_out may be a hostile mapping
+            warn_suppressed_exception(
+                "best-effort operation failed in servers/udp_asyncio_server.py:serve_udp_asyncio",
+                logger=logger,
+            )
+
+    # Capture the real bind state on the listener thread (the transport lives
+    # there); best-effort so a transport without get_extra_info cannot kill the
+    # listener. Callers treat a missing entry as "bind state unavailable".
+    if bound_addr_out is not None:
+        try:
+            sockname = transport.get_extra_info("sockname")
+            if isinstance(sockname, tuple) and len(sockname) >= 2:
+                bound_addr_out["bound"] = (str(sockname[0]), int(sockname[1]))
+        except Exception:  # pragma: nocover - defensive: sockname read should not raise
             warn_suppressed_exception(
                 "best-effort operation failed in servers/udp_asyncio_server.py:serve_udp_asyncio",
                 logger=logger,
@@ -484,6 +503,9 @@ class UDPAsyncioServerHandle:
     Notes:
       - This exists so foghorn.main can treat UDP like other listeners while still
         being able to stop the server during coordinated shutdown.
+      - ``bound_address`` exposes the actually-bound socket address captured
+        from ``getsockname()`` on the listener thread (None when unavailable),
+        so startup can compare real bind state against upstream IPs.
     """
 
     def __init__(
@@ -493,6 +515,7 @@ class UDPAsyncioServerHandle:
         loop: asyncio.AbstractEventLoop | None,
         stop_event: asyncio.Event | None,
         transport_holder: dict[str, object],
+        bound_holder: dict[str, object] | None = None,
     ) -> None:
         """Brief: Create a handle to a threaded asyncio UDP listener.
 
@@ -501,6 +524,8 @@ class UDPAsyncioServerHandle:
           - loop: Event loop running on the listener thread (or None).
           - stop_event: asyncio.Event used to request shutdown (or None).
           - transport_holder: Mapping that may contain the underlying transport.
+          - bound_holder: Mapping that may contain the "bound" (host, port)
+            tuple captured via getsockname() (or None for stub/test handles).
 
         Outputs:
           - None; stores references for stop() and inspection.
@@ -509,6 +534,34 @@ class UDPAsyncioServerHandle:
         self._loop = loop
         self._stop_event = stop_event
         self._transport_holder = transport_holder
+        self._bound_holder = bound_holder
+
+    @property
+    def bound_address(self) -> tuple[str, int] | None:
+        """Brief: Return the actually-bound socket address, or None.
+
+        Inputs:
+          - None.
+
+        Outputs:
+          - tuple[str, int] | None: ``(host, port)`` from getsockname() when
+            the listener captured its bind state; None when unavailable (e.g.
+            stubbed threads or transports without sockname support). Callers
+            fall back to config-derived identities in that case.
+        """
+
+        holder = self._bound_holder
+        if not isinstance(holder, dict):
+            return None
+        value = holder.get("bound")
+        if (
+            isinstance(value, tuple)
+            and len(value) == 2
+            and isinstance(value[0], str)
+            and isinstance(value[1], int)
+        ):
+            return value[0], value[1]
+        return None
 
     def stop(self) -> None:
         """Brief: Request graceful shutdown of the asyncio UDP listener.
@@ -567,6 +620,7 @@ def start_udp_asyncio_threaded(
 
     started = threading.Event()
     transport_holder: dict[str, object] = {}
+    bound_holder: dict[str, object] = {}
     state: dict[str, object] = {"exc": None, "loop": None, "stop": None}
 
     def _runner() -> None:
@@ -590,6 +644,7 @@ def start_udp_asyncio_threaded(
                     stop_event=stop_event,
                     started=started,
                     transport_out=transport_holder,
+                    bound_addr_out=bound_holder,
                 )
             )
         except Exception as exc:
@@ -654,4 +709,5 @@ def start_udp_asyncio_threaded(
         loop=loop,
         stop_event=stop_event,
         transport_holder=transport_holder,
+        bound_holder=bound_holder,
     )

@@ -11238,7 +11238,7 @@
     },
     "UpstreamsConfig": {
       "additionalProperties": false,
-      "description": "Brief: Top-level upstreams configuration.\n\nInputs:\n  - endpoints: Primary upstream list (required at schema level).\n  - strategy / max_concurrent / backup / health.\n\nOutputs:\n  - UpstreamsConfig model for FoghornConfig.upstreams.",
+      "description": "Brief: Top-level upstreams configuration.\n\nInputs:\n  - endpoints: Primary upstream list (required unless use_os_upstreams).\n  - use_os_upstreams: Discover resolvers from the OS instead.\n  - strategy / max_concurrent / backup / health.\n\nOutputs:\n  - UpstreamsConfig model for FoghornConfig.upstreams.",
       "properties": {
         "backup": {
           "anyOf": [
@@ -11270,7 +11270,7 @@
           "title": "Comment"
         },
         "endpoints": {
-          "description": "Primary upstream endpoints (host, DoH, or URL form).",
+          "description": "Primary upstream endpoints (host, DoH, or URL form). Required unless use_os_upstreams is true.",
           "items": {
             "anyOf": [
               {
@@ -11333,11 +11333,14 @@
           ],
           "title": "Strategy",
           "type": "string"
+        },
+        "use_os_upstreams": {
+          "default": false,
+          "description": "When true, use the OS-configured DNS resolvers (e.g. /etc/resolv.conf, macOS `scutil --dns`, or Windows DNS) as UDP/53 upstreams. Cannot be combined with endpoints or backup. Default: false.",
+          "title": "Use Os Upstreams",
+          "type": "boolean"
         }
       },
-      "required": [
-        "endpoints"
-      ],
       "title": "UpstreamsConfig",
       "type": "object"
     },
@@ -22848,7 +22851,7 @@
           "title": "Comment"
         },
         "endpoints": {
-          "description": "Primary upstream endpoints (host, DoH, or URL form).",
+          "description": "Primary upstream endpoints (host, DoH, or URL form). Required unless use_os_upstreams is true.",
           "items": {
             "oneOf": [
               {
@@ -23017,11 +23020,14 @@
           ],
           "title": "Strategy",
           "type": "string"
+        },
+        "use_os_upstreams": {
+          "default": false,
+          "description": "When true, use the OS-configured DNS resolvers (e.g. /etc/resolv.conf, macOS `scutil --dns`, or Windows DNS) as UDP/53 upstreams. Cannot be combined with endpoints or backup. Default: false.",
+          "title": "Use Os Upstreams",
+          "type": "boolean"
         }
       },
-      "required": [
-        "endpoints"
-      ],
       "type": [
         "object",
         "null"

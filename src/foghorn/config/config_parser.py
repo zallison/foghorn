@@ -19,6 +19,7 @@ Outputs:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import re
@@ -33,6 +34,7 @@ from ..plugins.resolve.base import BasePlugin
 from ..plugins.resolve.registry import discover_plugins, get_plugin_class
 from ..utils.type_coercion import as_bool
 from .config_schema import validate_config
+from .os_upstreams import OS_UPSTREAM_PORT, discover_os_upstreams, validate_no_self_loop
 from .plugin_profiles import resolve_plugin_profile
 
 _UPSTREAM_URL_SCHEME_TO_TRANSPORT = {
@@ -216,15 +218,11 @@ def parse_config_variables(
 
     for assignment in cli_vars or []:
         if "=" not in assignment:
-            raise ValueError(
-                "Invalid -v/--var value (expected KEY=YAML), got: %r" % assignment
-            )
+            raise ValueError("Invalid -v/--var value (expected KEY=YAML), got: %r" % assignment)
         k, raw = assignment.split("=", 1)
         k = str(k).strip()
         if not _is_var_key(k):
-            raise ValueError(
-                "Invalid variable name %r (must match [A-Za-z_][A-Za-z0-9_]*)" % k
-            )
+            raise ValueError("Invalid variable name %r (must match [A-Za-z_][A-Za-z0-9_]*)" % k)
         merged[k] = _parse_yaml_value(raw, name=k)
 
     # Store on both keys so that downstream helpers which look at cfg['vars']
@@ -492,9 +490,7 @@ def parse_config_file(
     except FileNotFoundError as exc:
         raise ValueError(f"Configuration file not found: {config_path}") from exc
     except OSError as exc:
-        raise ValueError(
-            f"Cannot read configuration file {config_path}: {exc}"
-        ) from exc
+        raise ValueError(f"Cannot read configuration file {config_path}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise ValueError(_format_yaml_load_error(config_path, exc)) from exc
 
@@ -543,9 +539,7 @@ def _normalize_url_form_upstream_entry(
         raise ValueError("upstream url must include a URL scheme")
     if scheme not in _UPSTREAM_URL_SCHEME_TO_TRANSPORT:
         supported = ", ".join(sorted(_UPSTREAM_URL_SCHEME_TO_TRANSPORT.keys()))
-        raise ValueError(
-            f"unsupported upstream url scheme {scheme!r}; supported: {supported}"
-        )
+        raise ValueError(f"unsupported upstream url scheme {scheme!r}; supported: {supported}")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("upstream url must not include userinfo credentials")
     if not str(parsed.hostname or "").strip():
@@ -562,14 +556,10 @@ def _normalize_url_form_upstream_entry(
             )
 
     if expected_transport == "doh":
-        canonical_url = (
-            parsed._replace(scheme="https").geturl() if scheme == "doh" else url_text
-        )
+        canonical_url = parsed._replace(scheme="https").geturl() if scheme == "doh" else url_text
         for disallowed_key in ("host", "port"):
             if disallowed_key in endpoint:
-                raise ValueError(
-                    f"url-form DoH upstream must not set {disallowed_key!r}"
-                )
+                raise ValueError(f"url-form DoH upstream must not set {disallowed_key!r}")
         rec: dict[str, str | int | dict] = {
             "transport": "doh",
             "url": canonical_url,
@@ -588,9 +578,7 @@ def _normalize_url_form_upstream_entry(
 
     for disallowed_key in ("host", "port"):
         if disallowed_key in endpoint:
-            raise ValueError(
-                f"url-form upstream must not set {disallowed_key!r} explicitly"
-            )
+            raise ValueError(f"url-form upstream must not set {disallowed_key!r} explicitly")
     if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
         raise ValueError(
             f"url-form upstream with scheme {scheme!r} must not include path, "
@@ -697,6 +685,95 @@ def _normalize_upstream_endpoints_list(
     return upstreams
 
 
+def _backup_endpoints_present(backup_raw: object) -> bool:
+    """Brief: Return True when a backup block carries any endpoint.
+
+    Inputs:
+      - backup_raw: Raw upstreams.backup value (None, mapping, or junk).
+
+    Outputs:
+      - bool: True when backup endpoints exist or the block is malformed.
+
+    Notes:
+      - Treats None, {}, {'endpoints': None} and {'endpoints': []} as empty so
+        the backup placeholder injected by config_dump stays acceptable under
+        upstreams.use_os_upstreams.
+    """
+
+    if backup_raw is None:
+        return False
+    if not isinstance(backup_raw, dict):
+        return True
+    endpoints = backup_raw.get("endpoints")
+    if endpoints is None:
+        return False
+    if isinstance(endpoints, list):
+        return bool(endpoints)
+    return True
+
+
+def _normalize_os_upstream_endpoints(
+    upstream_block: dict[str, Any],
+    endpoints_raw: object,
+    cfg: dict[str, Any],
+) -> list[dict[str, str | int | dict]]:
+    """Brief: Build UDP/53 upstreams from OS resolver discovery.
+
+    Inputs:
+      - upstream_block: Raw upstreams mapping (checked for backup endpoints).
+      - endpoints_raw: Raw upstreams.endpoints value (must be absent/empty).
+      - cfg: Full parsed config (read by the self-loop check).
+
+    Outputs:
+      - list[dict]: {'host': ip, 'port': 53, 'transport': 'udp'} per resolver.
+
+    Raises:
+      - ValueError: When endpoints/backup are combined with use_os_upstreams,
+        when no usable resolver is discovered, or when a discovered upstream
+        would loop back into Foghorn's own UDP listener.
+    """
+
+    if endpoints_raw is not None:
+        if not isinstance(endpoints_raw, list):
+            raise ValueError("config.upstreams.endpoints must be a list")
+        if endpoints_raw:
+            raise ValueError(
+                "upstreams.use_os_upstreams cannot be combined with upstreams.endpoints"
+            )
+    if _backup_endpoints_present(upstream_block.get("backup")):
+        raise ValueError(
+            "upstreams.use_os_upstreams cannot be combined with upstreams.backup"
+        )
+
+    discovered = discover_os_upstreams(include_loopback=True)
+    hosts: list[str] = []
+    seen: set[str] = set()
+    for raw_host in discovered:
+        try:
+            canonical = str(ipaddress.ip_address(str(raw_host).strip()))
+        except ValueError:
+            logging.getLogger("foghorn.config.config_parser").warning(
+                "upstreams.use_os_upstreams: skipping non-IP OS nameserver %r",
+                raw_host,
+            )
+            continue
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        hosts.append(canonical)
+
+    if not hosts:
+        raise ValueError(
+            "upstreams.use_os_upstreams found no usable OS DNS resolvers; "
+            "configure upstreams.endpoints instead"
+        )
+
+    validate_no_self_loop(hosts, cfg)
+    return [
+        {"host": host, "port": OS_UPSTREAM_PORT, "transport": "udp"} for host in hosts
+    ]
+
+
 def normalize_upstream_config(
     cfg: dict[str, Any],
 ) -> tuple[list[dict[str, str | int | dict]], int]:
@@ -708,7 +785,8 @@ def normalize_upstream_config(
             upstreams:
               strategy: failover|round_robin|random
               max_concurrent: int
-              endpoints: [...]
+              endpoints: [...]          # or use_os_upstreams: true
+              use_os_upstreams: bool    # OS resolvers as UDP/53 upstreams
 
             server:
               resolver:
@@ -717,7 +795,9 @@ def normalize_upstream_config(
     Outputs:
       - (upstreams, timeout_ms):
         - upstreams: list[dict] with keys like {'host': str, 'port': int} or DoH
-          metadata (transport/url/method/headers/tls).
+          metadata (transport/url/method/headers/tls). With use_os_upstreams,
+          one {'host': ip, 'port': 53, 'transport': 'udp'} entry per discovered
+          OS resolver.
         - timeout_ms: int timeout in milliseconds applied per upstream attempt.
 
     Raises:
@@ -728,11 +808,21 @@ def normalize_upstream_config(
     if not isinstance(upstream_block, dict):
         raise ValueError("config.upstreams must be a mapping with an 'endpoints' list")
 
-    upstream_raw = upstream_block.get("endpoints")
-    if not isinstance(upstream_raw, list):
-        raise ValueError("config.upstreams.endpoints must be a list")
+    use_os_upstreams = as_bool(upstream_block.get("use_os_upstreams"), default=False)
+    endpoints_raw = upstream_block.get("endpoints")
 
-    upstreams = _normalize_upstream_endpoints_list(upstream_raw)
+    if use_os_upstreams:
+        upstreams = _normalize_os_upstream_endpoints(upstream_block, endpoints_raw, cfg)
+    else:
+        if endpoints_raw is None:
+            raise ValueError(
+                "config.upstreams must include an 'endpoints' list or set "
+                "'use_os_upstreams: true'"
+            )
+        if not isinstance(endpoints_raw, list):
+            raise ValueError("config.upstreams.endpoints must be a list")
+
+        upstreams = _normalize_upstream_endpoints_list(endpoints_raw)
 
     timeout_ms = 2000
     server_cfg = cfg.get("server") or {}
@@ -763,7 +853,8 @@ def normalize_upstream_backup_config(cfg: dict[str, Any]) -> list[dict[str, Any]
       - This is a v2-only helper. When upstreams.backup.endpoints is missing,
         returns an empty list.
       - Backup endpoints are normalized using the same parsing rules as primary
-        upstream endpoints.
+        upstream endpoints. When upstreams.use_os_upstreams is true, any
+        backup endpoints are rejected (ValueError).
 
     Example:
       >>> cfg = {'upstreams': {'endpoints': [{'host': '1.1.1.1'}], 'backup': {'endpoints': [{'host': '8.8.8.8'}]}}}
@@ -785,8 +876,11 @@ def normalize_upstream_backup_config(cfg: dict[str, Any]) -> list[dict[str, Any]
     if raw is None:
         return []
     if not isinstance(raw, list):
+        raise ValueError("config.upstreams.backup.endpoints must be a list when present")
+
+    if raw and as_bool(upstream_cfg.get("use_os_upstreams"), default=False):
         raise ValueError(
-            "config.upstreams.backup.endpoints must be a list when present"
+            "upstreams.use_os_upstreams cannot be combined with upstreams.backup"
         )
 
     return [dict(x) for x in _normalize_upstream_endpoints_list(raw)]
@@ -835,9 +929,7 @@ def _validate_plugin_config(plugin_cls: type[BasePlugin], config: dict | None) -
             # the same treatment "logging" gets above.
             base_keys = frozenset(getattr(plugin_cls, "BASE_CONFIG_KEYS", frozenset()))
             declared = set(getattr(model_cls, "model_fields", None) or {})
-            passthrough = {
-                k: cfg.pop(k) for k in base_keys if k in cfg and k not in declared
-            }
+            passthrough = {k: cfg.pop(k) for k in base_keys if k in cfg and k not in declared}
             try:
                 model_instance = model_cls(**cfg)
             except Exception as exc:  # pragma: no cover
@@ -920,9 +1012,7 @@ def _derive_plugin_instance_name(
     if explicit_name is not None:
         base = str(explicit_name).strip()
         if not base:
-            raise ValueError(
-                "plugins[]: explicit 'name' must not be empty when provided"
-            )
+            raise ValueError("plugins[]: explicit 'name' must not be empty when provided")
         if base in used_names:
             raise ValueError(
                 "Duplicate plugin name '%s'. Each plugin must have a unique name; "
@@ -1076,9 +1166,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
             raw_config = {}
         elif isinstance(spec, dict):
             if "module" in spec:
-                raise ValueError(
-                    "plugins[]: 'module' is no longer supported; use 'type'"
-                )
+                raise ValueError("plugins[]: 'module' is no longer supported; use 'type'")
 
             module_path = spec.get("type")
             # Prefer explicit "name" when provided; otherwise fall back to the
@@ -1122,9 +1210,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
             spec_enabled = spec.get("enabled")
 
             if "Comment" in spec:
-                raise ValueError(
-                    "plugins[]: use 'comment' (lowercase) rather than 'Comment'"
-                )
+                raise ValueError("plugins[]: use 'comment' (lowercase) rather than 'Comment'")
             _ = spec.get("comment")
 
             cfg_obj = spec.get("config", {})
@@ -1147,9 +1233,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
                     f"plugins[].config: '{legacy_key}' is no longer supported; use hooks.* priorities"
                 )
         if "Comment" in raw_config:
-            raise ValueError(
-                "plugins[].config: use 'comment' (lowercase) rather than 'Comment'"
-            )
+            raise ValueError("plugins[].config: use 'comment' (lowercase) rather than 'Comment'")
         _ = raw_config.get("comment")
 
         enabled_obj = cfg_enabled if cfg_enabled is not None else spec_enabled
@@ -1187,9 +1271,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
         # closed instead (their default is abort_on_failure=true) so a security
         # protection can never vanish silently (security audit #57).
         security_critical = _is_security_critical_plugin(module_path)
-        import_abort_on_failure = bool(
-            raw_config.get("abort_on_failure", security_critical)
-        )
+        import_abort_on_failure = bool(raw_config.get("abort_on_failure", security_critical))
         try:
             plugin_cls = get_plugin_class(module_path, alias_registry)
         except Exception as exc:
@@ -1246,9 +1328,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
                     break
             if not profile_plugin_type:
                 profile_plugin_type = (
-                    str(getattr(plugin_cls, "__module__", "") or "")
-                    .split(".")[-1]
-                    .strip()
+                    str(getattr(plugin_cls, "__module__", "") or "").split(".")[-1].strip()
                 )
             if not profile_plugin_type:
                 profile_plugin_type = str(module_path)
@@ -1257,9 +1337,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
                 profile_name=profile_name,
                 explicit_cfg=plugin_specific_config,
                 profiles_files=[],
-                abort_on_failure=bool(
-                    plugin_specific_config.get("abort_on_failure", False)
-                ),
+                abort_on_failure=bool(plugin_specific_config.get("abort_on_failure", False)),
             )
 
         # Per-plugin cache selection.
@@ -1278,9 +1356,7 @@ def load_plugins(plugin_specs: list[dict]) -> list[BasePlugin]:
             from foghorn.plugins.resolve import base as plugin_base
 
             global_cache = getattr(plugin_base, "DNS_CACHE", None)
-        except (
-            Exception
-        ):  # pragma: nocover defensive: import failure falls back to no global cache
+        except Exception:  # pragma: nocover defensive: import failure falls back to no global cache
             global_cache = None
 
         cache_instance = global_cache

@@ -151,13 +151,10 @@ class FlakyServer(BasePlugin):
         # behaviour matches the previous allow/client_ip-default of "no
         # explicit targets -> no-op".
         self._has_base_targets = bool(
-            getattr(self, "_target_networks", None)
-            or getattr(self, "_ignore_networks", None)
+            getattr(self, "_target_networks", None) or getattr(self, "_ignore_networks", None)
         )
         if not self._has_base_targets:
-            logger.info(
-                "FlakyServer: no BasePlugin targets configured; plugin will be a no-op"
-            )
+            logger.info("FlakyServer: no BasePlugin targets configured; plugin will be a no-op")
 
         # Percent-based probabilities only.
         self.servfail_prob = self._compute_probability(
@@ -173,22 +170,13 @@ class FlakyServer(BasePlugin):
 
         # Additional percent-based behaviours.
         self.timeout_prob = (
-            self._clamp_percent(
-                config.get("timeout_percent", 0.0), key="timeout_percent"
-            )
-            / 100.0
+            self._clamp_percent(config.get("timeout_percent", 0.0), key="timeout_percent") / 100.0
         )
         self.truncate_prob = (
-            self._clamp_percent(
-                config.get("truncate_percent", 0.0), key="truncate_percent"
-            )
-            / 100.0
+            self._clamp_percent(config.get("truncate_percent", 0.0), key="truncate_percent") / 100.0
         )
         self.formerr_prob = (
-            self._clamp_percent(
-                config.get("formerr_percent", 0.0), key="formerr_percent"
-            )
-            / 100.0
+            self._clamp_percent(config.get("formerr_percent", 0.0), key="formerr_percent") / 100.0
         )
         self.noerror_empty_prob = (
             self._clamp_percent(
@@ -206,8 +194,7 @@ class FlakyServer(BasePlugin):
 
         # Fuzzing configuration
         self.fuzz_prob = (
-            self._clamp_percent(config.get("fuzz_percent", 0.0), key="fuzz_percent")
-            / 100.0
+            self._clamp_percent(config.get("fuzz_percent", 0.0), key="fuzz_percent") / 100.0
         )
         try:
             self.min_fuzz_bytes = int(config.get("min_fuzz_bytes", 1))
@@ -223,9 +210,7 @@ class FlakyServer(BasePlugin):
             self.max_fuzz_bytes = self.min_fuzz_bytes
 
         self.wrong_qtype_prob = (
-            self._clamp_percent(
-                config.get("wrong_qtype_percent", 0.0), key="wrong_qtype_percent"
-            )
+            self._clamp_percent(config.get("wrong_qtype_percent", 0.0), key="wrong_qtype_percent")
             / 100.0
         )
 
@@ -234,17 +219,16 @@ class FlakyServer(BasePlugin):
             actions = [str(a).strip().lower() for a in raw_actions]
         else:
             actions = ["bit_flip", "swap_bytes"]
-        self._fuzz_actions = [
-            a for a in actions if a in {"bit_flip", "swap_bytes"}
-        ] or ["bit_flip", "swap_bytes"]
+        self._fuzz_actions = [a for a in actions if a in {"bit_flip", "swap_bytes"}] or [
+            "bit_flip",
+            "swap_bytes",
+        ]
 
         # RNG
         seed = config.get("seed")
         if seed is not None:
             try:
-                self._rng: Union[random.Random, secrets.SystemRandom] = random.Random(
-                    int(seed)
-                )
+                self._rng: Union[random.Random, secrets.SystemRandom] = random.Random(int(seed))
             except (
                 Exception
             ):  # pragma: no cover - defensive: low-value edge case or environment-specific behaviour that is hard to test reliably
@@ -266,17 +250,13 @@ class FlakyServer(BasePlugin):
         """
         pct = as_float(value)
         if pct is None:
-            logger.warning(
-                "FlakyServer: %s non-numeric percent %r -> default to 0", key, value
-            )
+            logger.warning("FlakyServer: %s non-numeric percent %r -> default to 0", key, value)
             return 0.0
         if pct < 0.0:
             logger.warning("FlakyServer: %s percent < 0 (%s); clamping to 0", key, pct)
             return 0.0
         if pct > 100.0:
-            logger.warning(
-                "FlakyServer: %s percent > 100 (%s); clamping to 100", key, pct
-            )
+            logger.warning("FlakyServer: %s percent > 100 (%s); clamping to 100", key, pct)
             return 100.0
         return pct
 
@@ -317,11 +297,7 @@ class FlakyServer(BasePlugin):
             return True
         if "*" in self.apply_to_qtypes:
             return True
-        name = (
-            QTYPE.get(qtype, str(qtype))
-            if isinstance(qtype, int)
-            else str(qtype).upper()
-        )
+        name = QTYPE.get(qtype, str(qtype)) if isinstance(qtype, int) else str(qtype).upper()
         return name in self.apply_to_qtypes
 
     def _make_response(self, req_wire: bytes, rcode: int) -> Optional[bytes]:
@@ -408,9 +384,7 @@ class FlakyServer(BasePlugin):
         # Timeouts: drop the query entirely so the client observes no response.
         try:
             if self.timeout_prob > 0.0 and self._rng.random() < self.timeout_prob:
-                logger.debug(
-                    "FlakyServer: dropping %s type %s for timeout", qname, qtype
-                )
+                logger.debug("FlakyServer: dropping %s type %s for timeout", qname, qtype)
                 return PluginDecision(action="drop")
         except Exception as e:  # pragma: no cover - defensive
             logger.debug("FlakyServer: timeout draw error: %s", e)
@@ -444,10 +418,7 @@ class FlakyServer(BasePlugin):
 
         # NOERROR with empty answer section.
         try:
-            if (
-                self.noerror_empty_prob > 0.0
-                and self._rng.random() < self.noerror_empty_prob
-            ):
+            if self.noerror_empty_prob > 0.0 and self._rng.random() < self.noerror_empty_prob:
                 wire = self._make_response(req, RCODE.NOERROR)
                 if wire is not None:
                     return PluginDecision(action="override", response=wire)
