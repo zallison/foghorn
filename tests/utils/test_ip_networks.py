@@ -58,12 +58,12 @@ def test_parse_network_honors_strict_and_host_literal_paths() -> None:
       - None
     """
     assert ip_networks.parse_network("192.0.2.7/24", strict=True) is None
-    assert ip_networks.parse_network(
-        "192.0.2.7/24", strict=False
-    ) == ipaddress.ip_network("192.0.2.0/24")
-    assert ip_networks.parse_network(
-        "2001:db8::1", strict=False
-    ) == ipaddress.ip_network("2001:db8::1/128")
+    assert ip_networks.parse_network("192.0.2.7/24", strict=False) == ipaddress.ip_network(
+        "192.0.2.0/24"
+    )
+    assert ip_networks.parse_network("2001:db8::1", strict=False) == ipaddress.ip_network(
+        "2001:db8::1/128"
+    )
 
 
 def test_ip_in_any_network_handles_none_and_match_paths() -> None:
@@ -98,10 +98,7 @@ def test_ip_string_in_cidrs_returns_false_for_no_match_and_empty_lists() -> None
       - None
     """
     assert (
-        ip_networks.ip_string_in_cidrs(
-            "192.0.2.25", ["198.51.100.0/24", "203.0.113.0/24"]
-        )
-        is False
+        ip_networks.ip_string_in_cidrs("192.0.2.25", ["198.51.100.0/24", "203.0.113.0/24"]) is False
     )
     assert ip_networks.ip_string_in_cidrs("192.0.2.25", None) is False
 
@@ -116,7 +113,42 @@ def test_ip_string_in_cidrs_handles_invalid_values_and_matches() -> None:
       - None
     """
     assert ip_networks.ip_string_in_cidrs("not-an-ip", ["192.0.2.0/24"]) is False
-    assert (
-        ip_networks.ip_string_in_cidrs("192.0.2.5", ["not-a-cidr", "192.0.2.0/24"])
-        is True
-    )
+    assert ip_networks.ip_string_in_cidrs("192.0.2.5", ["not-a-cidr", "192.0.2.0/24"]) is True
+
+
+def test_is_loopback_host_classifies_loopback_literals() -> None:
+    """Brief: is_loopback_host recognizes localhost and loopback IP literals.
+
+    Inputs:
+      - Hostname/IP literals including case and whitespace variants.
+
+    Outputs:
+      - None; asserts True for loopback targets and False otherwise.
+    """
+    assert ip_networks.is_loopback_host("localhost") is True
+    assert ip_networks.is_loopback_host("LOCALHOST") is True
+    assert ip_networks.is_loopback_host(" 127.0.0.1 ") is True
+    assert ip_networks.is_loopback_host("127.1.2.3") is True
+    assert ip_networks.is_loopback_host("::1") is True
+    assert ip_networks.is_loopback_host("0:0:0:0:0:0:0:1") is True
+
+    assert ip_networks.is_loopback_host("127.0.0.2") is True  # whole /8 is loopback
+    assert ip_networks.is_loopback_host("8.8.8.8") is False
+    assert ip_networks.is_loopback_host("ns1.example.com") is False
+    assert ip_networks.is_loopback_host("") is False
+    assert ip_networks.is_loopback_host(None) is False
+    assert ip_networks.is_loopback_host("not-an-ip") is False
+
+
+def test_is_loopback_host_treats_hostnames_as_non_loopback() -> None:
+    """Brief: Non-IP hostnames classify as non-loopback (conservative).
+
+    Inputs:
+      - A hostname that could resolve to loopback at runtime.
+
+    Outputs:
+      - None; asserts False so plaintext-posture checks fail closed for
+        remote-named targets rather than trusting resolution.
+    """
+    assert ip_networks.is_loopback_host("db.internal") is False
+    assert ip_networks.is_loopback_host("[::1]") is False

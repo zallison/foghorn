@@ -17,9 +17,7 @@ import pytest
 
 try:  # FastAPI is an optional dependency; skip these tests if unavailable.
     from fastapi.testclient import TestClient
-except (
-    ModuleNotFoundError
-):  # pragma: no cover - environment-dependent optional dependency
+except ModuleNotFoundError:  # pragma: no cover - environment-dependent optional dependency
     TestClient = None
     pytest.skip(
         "fastapi not installed; skipping DoH FastAPI unit tests",
@@ -95,9 +93,7 @@ def test_doh_get_resolver_exception_returns_400() -> None:
       - Response status 400 from FastAPI doh_get handler.
     """
 
-    def bad_resolver(
-        q: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via handler
+    def bad_resolver(q: bytes, client_ip: str) -> bytes:  # pragma: no cover - exercised via handler
         raise RuntimeError("resolver boom")
 
     app = doh_api.create_doh_app(bad_resolver)
@@ -119,9 +115,7 @@ def test_doh_post_resolver_exception_returns_400() -> None:
       - Response status 400 from FastAPI doh_post handler.
     """
 
-    def bad_resolver(
-        q: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via handler
+    def bad_resolver(q: bytes, client_ip: str) -> bytes:  # pragma: no cover - exercised via handler
         raise RuntimeError("resolver boom")
 
     app = doh_api.create_doh_app(bad_resolver)
@@ -237,7 +231,6 @@ def test_doh_get_non_doh_path_returns_404() -> None:
     assert client.get("/other").status_code == 404
 
 
-
 def test_doh_get_missing_dns_param_returns_400() -> None:
     """Brief: GET /dns-query without a dns parameter returns 400.
 
@@ -254,7 +247,6 @@ def test_doh_get_missing_dns_param_returns_400() -> None:
     assert client.get("/dns-query").status_code == 400
 
 
-
 def test_doh_post_non_doh_path_returns_404() -> None:
     """Brief: FastAPI DoH app returns 404 for non-DoH POST paths.
 
@@ -269,7 +261,6 @@ def test_doh_post_non_doh_path_returns_404() -> None:
     client = TestClient(app)
 
     assert client.post("/other", content=b"").status_code == 404
-
 
 
 def test_doh_post_wrong_content_type_returns_415() -> None:
@@ -291,7 +282,6 @@ def test_doh_post_wrong_content_type_returns_415() -> None:
         headers={"Content-Type": "application/json"},
     )
     assert resp.status_code == 415
-
 
 
 def test_doh_post_empty_resolver_response_returns_504() -> None:
@@ -350,9 +340,7 @@ def test_doh_server_handle_stop_logs_on_server_shutdown_error(
         def exception(self, msg: str, *args: Any) -> None:
             self.exceptions.append(msg)
 
-        def info(
-            self, msg: str, *args: Any
-        ) -> None:  # pragma: no cover - not used here
+        def info(self, msg: str, *args: Any) -> None:  # pragma: no cover - not used here
             return
 
     dummy_logger = DummyLogger()
@@ -364,8 +352,7 @@ def test_doh_server_handle_stop_logs_on_server_shutdown_error(
         doh_api.logger = original_logger
 
     assert any(
-        "Error while shutting down DoH server instance" in m
-        for m in dummy_logger.exceptions
+        "Error while shutting down DoH server instance" in m for m in dummy_logger.exceptions
     )
 
 
@@ -395,9 +382,7 @@ def test_doh_server_handle_stop_logs_on_thread_join_error() -> None:
         def exception(self, msg: str, *args: Any) -> None:
             self.exceptions.append(msg)
 
-        def info(
-            self, msg: str, *args: Any
-        ) -> None:  # pragma: no cover - not used here
+        def info(self, msg: str, *args: Any) -> None:  # pragma: no cover - not used here
             return
 
     dummy_logger = DummyLogger()
@@ -430,14 +415,11 @@ def test_start_doh_server_generic_asyncio_error_propagates(
 
     monkeypatch.setattr(asyncio, "new_event_loop", boom_new_event_loop)
 
-    def echo_resolver(
-        q: bytes, client_ip: str
-    ) -> bytes:  # pragma: no cover - exercised via server
+    def echo_resolver(q: bytes, client_ip: str) -> bytes:  # pragma: no cover - exercised via server
         return q
 
     with pytest.raises(RuntimeError, match="boom"):
         doh_api.start_doh_server("127.0.0.1", 0, echo_resolver)
-
 
 
 def test_start_doh_server_permission_error_raises_runtime_error(
@@ -464,7 +446,6 @@ def test_start_doh_server_permission_error_raises_runtime_error(
 
     with pytest.raises(RuntimeError, match="no longer supports threaded"):
         doh_api.start_doh_server("127.0.0.1", 0, echo_resolver)
-
 
 
 def test_build_doh_uvicorn_config_applies_hardening_defaults() -> None:
@@ -515,3 +496,78 @@ def test_build_doh_uvicorn_config_applies_hardening_defaults() -> None:
     assert int(built.kwargs["limit_concurrency"] or 0) >= 64
     assert int(built.kwargs["backlog"] or 0) >= 64
     assert int(built.kwargs["timeout_keep_alive"] or 0) == 5
+
+
+def _install_fake_uvicorn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Brief: Replace uvicorn/app-build plumbing with inert fakes.
+
+    Inputs:
+      - monkeypatch: injects a fake uvicorn module and neutralizes app/config
+        builders so start_doh_server runs without binding a port.
+
+    Outputs:
+      - None.
+    """
+    import sys
+    import types
+
+    class _FakeServer:
+        def __init__(self, config: object) -> None:
+            self.config = config
+
+        def run(self) -> None:
+            return None
+
+    monkeypatch.setitem(
+        sys.modules,
+        "uvicorn",
+        types.SimpleNamespace(Server=_FakeServer),
+    )
+    monkeypatch.setattr(doh_api, "create_doh_app", lambda resolver: object())
+    monkeypatch.setattr(doh_api, "_build_doh_uvicorn_config", lambda **kwargs: object())
+
+
+def test_start_doh_server_warns_without_tls_certs(monkeypatch: pytest.MonkeyPatch, caplog) -> None:
+    """Brief: A certless DoH listener warns it serves plaintext HTTP.
+
+    Inputs:
+      - monkeypatch: inert uvicorn/app plumbing; caplog captures records.
+
+    Outputs:
+      - None; asserts an unconditional WARNING (loopback included) naming
+        plaintext HTTP and the cert_file/key_file remedy.
+    """
+    import logging
+
+    _install_fake_uvicorn(monkeypatch)
+
+    with caplog.at_level(logging.WARNING, logger=doh_api.logger.name):
+        handle = doh_api.start_doh_server("127.0.0.1", 0, lambda q, ip: q)
+    handle.stop(timeout=0.1)
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("plaintext HTTP" in m and "cert_file" in m for m in messages)
+
+
+def test_start_doh_server_silent_with_tls_certs(monkeypatch: pytest.MonkeyPatch, caplog) -> None:
+    """Brief: A DoH listener with TLS material logs no plaintext warning.
+
+    Inputs:
+      - monkeypatch: inert uvicorn/app plumbing; caplog captures records.
+
+    Outputs:
+      - None; asserts no 'plaintext HTTP' warning when certs are configured.
+    """
+    import logging
+
+    _install_fake_uvicorn(monkeypatch)
+
+    with caplog.at_level(logging.WARNING, logger=doh_api.logger.name):
+        handle = doh_api.start_doh_server(
+            "127.0.0.1",
+            0,
+            lambda q, ip: q,
+            cert_file="/tmp/doh-cert.pem",
+            key_file="/tmp/doh-key.pem",
+        )
+    handle.stop(timeout=0.1)
+    assert not any("plaintext HTTP" in r.getMessage() for r in caplog.records)

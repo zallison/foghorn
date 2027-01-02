@@ -8,15 +8,18 @@ Inputs/Outputs:
 from __future__ import annotations
 
 import ipaddress
-from typing import Iterable, Optional
+import logging
+from collections.abc import Iterable
 
 from foghorn.utils.register_caches import registered_lru_cache
+
+logger = logging.getLogger(__name__)
 
 
 @registered_lru_cache(maxsize=4096)
 def parse_ip(
     value: object,
-) -> Optional[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """Brief: Parse a candidate value into an ipaddress address object.
 
     Inputs:
@@ -31,8 +34,34 @@ def parse_ip(
     """
     try:
         return ipaddress.ip_address(str(value).strip())
-    except Exception:
+    except Exception as exc:
+        logger.debug("unparseable IP value: %s", exc, exc_info=True)
         return None
+
+
+def is_loopback_host(host: object) -> bool:
+    """Brief: Return True when a host value names the local loopback.
+
+    Inputs:
+      - host: Hostname or IP literal from configuration (bind hosts, backend
+        hosts, URL hostnames); coerced with ``str(value).strip().lower()``.
+
+    Outputs:
+      - bool: True for ``localhost`` and loopback IP literals (127.0.0.0/8,
+        ::1); False for anything else.
+
+    Notes:
+      - Conservative classification: other hostnames, blank values, and
+        unparseable text are treated as non-loopback, so plaintext-posture
+        checks fail closed for remote targets.
+    """
+    text = str(host or "").strip().lower()
+    if not text:
+        return False
+    if text == "localhost":
+        return True
+    addr = parse_ip(text)
+    return bool(addr is not None and addr.is_loopback)
 
 
 @registered_lru_cache(maxsize=4096)
@@ -40,7 +69,7 @@ def parse_network(
     value: object,
     *,
     strict: bool = False,
-) -> Optional[ipaddress._BaseNetwork]:
+) -> ipaddress._BaseNetwork | None:
     """Brief: Parse a CIDR or IP string into an ipaddress network.
 
     Inputs:
@@ -58,7 +87,8 @@ def parse_network(
         return None
     try:
         text = str(value).strip()
-    except Exception:
+    except Exception as exc:
+        logger.debug("unconvertible network value: %s", exc, exc_info=True)
         return None
     if not text:
         return None
@@ -67,7 +97,8 @@ def parse_network(
             return ipaddress.ip_network(text, strict=strict)
         addr = ipaddress.ip_address(text)
         return ipaddress.ip_network(addr)
-    except Exception:
+    except Exception as exc:
+        logger.debug("unparseable network value: %s", exc, exc_info=True)
         return None
 
 
@@ -90,13 +121,14 @@ def _ip_in_network(
     """
     try:
         return ip in network
-    except Exception:  # pragma: no cover - defensive for malformed non-network inputs
+    except Exception as exc:  # pragma: no cover - defensive for malformed non-network inputs
+        logger.debug("IP membership check failed: %s", exc, exc_info=True)
         return False
 
 
 def ip_in_any_network(
     ip: ipaddress._BaseAddress,
-    networks: Optional[Iterable[ipaddress._BaseNetwork]],
+    networks: Iterable[ipaddress._BaseNetwork] | None,
 ) -> bool:
     """Brief: Return True if *ip* is contained in any network.
 
@@ -113,7 +145,7 @@ def ip_in_any_network(
     return False
 
 
-def ip_string_in_cidrs(ip_str: str, cidrs: Optional[Iterable[str]]) -> bool:
+def ip_string_in_cidrs(ip_str: str, cidrs: Iterable[str] | None) -> bool:
     """Brief: Check whether an IP string is in any CIDR entry.
 
     Inputs:

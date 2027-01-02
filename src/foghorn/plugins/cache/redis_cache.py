@@ -4,10 +4,11 @@ import hashlib
 import importlib
 import logging
 import pickle
-from typing import Any, Optional, Tuple
+from typing import Any
+from urllib.parse import urlparse
 
-from foghorn.plugins.connection_warnings import warn_plaintext_connection
-from foghorn.utils.type_coercion import as_int
+from foghorn.plugins.connection_warnings import note_plaintext_target
+from foghorn.utils.type_coercion import as_bool, as_int
 
 from .base import CachePlugin, cache_aliases
 from .safe_codec import (
@@ -43,7 +44,7 @@ def _import_redis() -> Any:
         ) from exc
 
 
-def _stable_digest_for_key(key: Tuple[str, int]) -> str:
+def _stable_digest_for_key(key: tuple[str, int]) -> str:
     """Brief: Create a stable digest for a CachePlugin key.
 
     Inputs:
@@ -60,7 +61,7 @@ def _stable_digest_for_key(key: Tuple[str, int]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _encode_value(value: Any) -> Tuple[bytes, int]:
+def _encode_value(value: Any) -> tuple[bytes, int]:
     """Brief: Encode a cache value for Redis storage.
 
     Inputs:
@@ -120,13 +121,19 @@ class RedisCache(CachePlugin):
           - socket_timeout (float|None): Optional socket timeout seconds.
           - namespace (str): Namespace prefix for Redis keys (default 'foghorn:dns_cache:').
           - min_cache_ttl (int): Optional cache TTL floor used by resolver.
+          - allow_insecure (bool): Acknowledge plaintext connections to
+            non-loopback hosts (default False). Without it, a plaintext
+            'redis://' URL or host/port config targeting a non-loopback host
+            raises at startup (fail closed).
 
     Outputs:
       - RedisCache instance.
 
     Notes:
-      - The host/port form has no TLS option and logs a plaintext-connection
-        warning; use a 'rediss://' url for encrypted connections.
+      - The host/port form has no TLS option; use a 'rediss://' url for
+        encrypted connections. Plaintext configs targeting loopback hosts log
+        a warning; plaintext configs targeting non-loopback hosts fail closed
+        unless 'allow_insecure: true' is set (then an ERROR is logged).
 
     Example:
       cache:
@@ -155,15 +162,20 @@ class RedisCache(CachePlugin):
 
         redis = _import_redis()
 
+        allow_insecure = as_bool(config.get("allow_insecure"), default=False)
+
         url = config.get("url")
         if isinstance(url, str) and url.strip():
             url_stripped = url.strip()
             scheme = url_stripped.lower().split(":", 1)[0]
             if scheme not in ("rediss", "unix"):
-                warn_plaintext_connection(
+                target = urlparse(url_stripped).hostname or url_stripped
+                note_plaintext_target(
                     logger,
                     "Redis cache backend",
+                    target,
                     "url is not a rediss:// TLS URL (unix:// sockets are local)",
+                    allow_insecure=allow_insecure,
                 )
             # Default finite timeouts prevent thread-pool exhaustion on a hung peer.
             sock_timeout = config.get("socket_timeout")
@@ -180,9 +192,20 @@ class RedisCache(CachePlugin):
             )
             return
 
-        host = str(config.get("host", "*********") or "*********")
+        host = str(config.get("host", "127.0.0.1") or "127.0.0.1")
         port = as_int(config.get("port", 6379)) or 6379
         db = as_int(config.get("db", 0)) or 0
+
+        # The host/port form has no TLS option; plaintext to a non-loopback
+        # host fails closed unless the entry acknowledges it.
+        note_plaintext_target(
+            logger,
+            "Redis cache backend",
+            host,
+            "no TLS options configured (host/port mode has no TLS; use a "
+            "rediss:// url for encryption)",
+            allow_insecure=allow_insecure,
+        )
 
         username = config.get("username")
         password = config.get("password")
@@ -203,7 +226,6 @@ class RedisCache(CachePlugin):
             socket_connect_timeout=connect_timeout,
             decode_responses=False,
         )
-        warn_plaintext_connection(logger, "Redis cache backend", "no TLS options configured")
 
     def validate_connection(self) -> bool:
         """Brief: Return True when the configured cache backend is reachable.
@@ -218,10 +240,11 @@ class RedisCache(CachePlugin):
         try:
             self._client.ping()
             return True
-        except Exception:  # pragma: no cover - defensive probe failure path
+        except Exception as exc:  # pragma: no cover - defensive probe failure path
+            logger.debug("redis cache probe failed: %s", exc, exc_info=True)
             return False
 
-    def _redis_key(self, key: Tuple[str, int]) -> str:
+    def _redis_key(self, key: tuple[str, int]) -> str:
         """Brief: Map a CachePlugin key to a Redis key.
 
         Inputs:
@@ -233,7 +256,7 @@ class RedisCache(CachePlugin):
 
         return f"{self.namespace}{_stable_digest_for_key(key)}"
 
-    def get(self, key: Tuple[str, int]) -> Any | None:
+    def get(self, key: tuple[str, int]) -> Any | None:
         """Brief: Lookup a cached entry.
 
         Inputs:
@@ -249,17 +272,16 @@ class RedisCache(CachePlugin):
             return None
         try:
             return _decode_value(bytes(value_blob), int(is_pickle))
-        except Exception:
+        except Exception as exc:
             # Corrupted entry: treat as miss and best-effort delete.
+            logger.debug("redis cache entry decode failed: %s", exc, exc_info=True)
             try:
                 self._client.delete(redis_key)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("redis cleanup delete failed: %s", exc, exc_info=True)
             return None
 
-    def get_with_meta(
-        self, key: Tuple[str, int]
-    ) -> Tuple[Any | None, Optional[float], Optional[int]]:
+    def get_with_meta(self, key: tuple[str, int]) -> tuple[Any | None, float | None, int | None]:
         """Brief: Lookup a cached entry and return metadata.
 
         Inputs:
@@ -278,14 +300,15 @@ class RedisCache(CachePlugin):
         if value_blob is None or is_pickle is None:
             return None, None, None
 
-        ttl_original: Optional[int] = None
+        ttl_original: int | None = None
         if ttl_blob is not None:
             try:
                 ttl_original = int(ttl_blob)
-            except Exception:
+            except Exception as exc:
+                logger.debug("redis cache TTL parse failed: %s", exc, exc_info=True)
                 ttl_original = None
 
-        seconds_remaining: Optional[float] = None
+        seconds_remaining: float | None = None
         try:
             ms = int(self._client.pttl(redis_key))
             # -2: key does not exist, -1: no expiry.
@@ -293,22 +316,24 @@ class RedisCache(CachePlugin):
                 # Immortal entry (e.g. failed expire): treat as miss and delete.
                 try:
                     self._client.delete(redis_key)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("redis cleanup delete failed: %s", exc, exc_info=True)
                 return None, None, None
             if ms >= 0:
                 seconds_remaining = float(ms) / 1000.0
-        except Exception:
+        except Exception as exc:
+            logger.debug("redis cache TTL derivation failed: %s", exc, exc_info=True)
             seconds_remaining = None
 
         try:
             value = _decode_value(bytes(value_blob), int(is_pickle))
-        except Exception:
+        except Exception as exc:
+            logger.debug("redis cache entry decode failed: %s", exc, exc_info=True)
             return None, None, None
 
         return value, seconds_remaining, ttl_original
 
-    def set(self, key: Tuple[str, int], ttl: int, value: Any) -> None:
+    def set(self, key: tuple[str, int], ttl: int, value: Any) -> None:
         """Brief: Store a value under key with a TTL.
 
         Inputs:
@@ -344,8 +369,8 @@ class RedisCache(CachePlugin):
         except Exception:
             try:
                 self._client.delete(redis_key)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("redis cleanup delete failed: %s", exc, exc_info=True)
             raise
 
     def purge(self) -> int:

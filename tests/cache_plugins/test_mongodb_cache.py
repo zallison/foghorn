@@ -12,7 +12,7 @@ from __future__ import annotations
 import importlib
 import logging
 import sys
-from typing import Any, Dict, Optional
+from typing import Any
 
 import pytest
 
@@ -31,7 +31,7 @@ class FakeMongoCollection:
     """
 
     def __init__(self) -> None:
-        self.docs: Dict[str, Dict[str, Any]] = {}
+        self.docs: dict[str, dict[str, Any]] = {}
         self.create_index_calls: list[tuple[str, int]] = []
         self.raise_on_find_one = False
         self.raise_on_delete_one = False
@@ -39,9 +39,7 @@ class FakeMongoCollection:
         self.raise_on_replace_one = False
         self.raise_on_create_index = False
 
-    def create_index(
-        self, field: str, expireAfterSeconds: int = 0
-    ) -> None:  # noqa: N803
+    def create_index(self, field: str, expireAfterSeconds: int = 0) -> None:
         """Brief: Record requested TTL index creation.
 
         Inputs:
@@ -57,8 +55,8 @@ class FakeMongoCollection:
         self.create_index_calls.append((field, int(expireAfterSeconds)))
 
     def find_one(
-        self, filter: Dict[str, Any], projection: Optional[Dict[str, int]] = None
-    ) -> Optional[Dict[str, Any]]:  # noqa: D417
+        self, filter: dict[str, Any], projection: dict[str, int] | None = None
+    ) -> dict[str, Any] | None:
         """Brief: Return a stored document by _id.
 
         Inputs:
@@ -74,9 +72,7 @@ class FakeMongoCollection:
         doc_id = filter.get("_id")
         return self.docs.get(doc_id)
 
-    def replace_one(
-        self, filter: Dict[str, Any], doc: Dict[str, Any], upsert: bool = True
-    ) -> None:
+    def replace_one(self, filter: dict[str, Any], doc: dict[str, Any], upsert: bool = True) -> None:
         """Brief: Upsert a document by _id.
 
         Inputs:
@@ -94,7 +90,7 @@ class FakeMongoCollection:
         assert doc_id is not None
         self.docs[str(doc_id)] = dict(doc)
 
-    def delete_one(self, filter: Dict[str, Any]) -> None:
+    def delete_one(self, filter: dict[str, Any]) -> None:
         """Brief: Delete a single document by _id.
 
         Inputs:
@@ -110,7 +106,7 @@ class FakeMongoCollection:
         if doc_id is not None:
             self.docs.pop(str(doc_id), None)
 
-    def delete_many(self, filter: Dict[str, Any]) -> Any:
+    def delete_many(self, filter: dict[str, Any]) -> Any:
         """Brief: Delete many documents whose expires_at is <= given cutoff.
 
         Inputs:
@@ -157,7 +153,7 @@ class FakeMongoDatabase:
       - FakeMongoDatabase providing collection access via __getitem__.
     """
 
-    def __init__(self, client: "FakeMongoClient", name: str) -> None:
+    def __init__(self, client: FakeMongoClient, name: str) -> None:
         self._client = client
         self._name = name
 
@@ -186,7 +182,7 @@ class FakeMongoClient:
 
     def __init__(self, uri: str) -> None:
         self.uri = uri
-        self._collections: Dict[tuple[str, str], FakeMongoCollection] = {}
+        self._collections: dict[tuple[str, str], FakeMongoCollection] = {}
 
     def _get_collection(self, database: str, collection: str) -> FakeMongoCollection:
         key = (str(database), str(collection))
@@ -236,9 +232,7 @@ def _fake_pymongo_module_with_failing_index() -> object:
             coll.raise_on_create_index = True
             return coll
 
-    return type(
-        "FakePymongoModuleFailingIndex", (), {"MongoClient": ClientWithFailingIndex}
-    )()
+    return type("FakePymongoModuleFailingIndex", (), {"MongoClient": ClientWithFailingIndex})()
 
 
 def test_registry_resolves_mongodb_aliases_to_plugin_class() -> None:
@@ -394,7 +388,7 @@ def test_mongodb_cache_init_falls_back_to_host_port_and_defaults(monkeypatch) ->
     )
 
     plugin = mongodb_cache_mod.MongoDBCache(
-        host="example-cache",
+        host="127.0.0.1",
         port="not-an-int",
         database=123,
         collection="  ",
@@ -458,9 +452,7 @@ def test_mongodb_cache_mongo_id_for_key_wraps_stable_digest(monkeypatch) -> None
 
     plugin, _ = _make_plugin_with_fake_mongo(monkeypatch)
     key = ("example.com", 1)
-    assert plugin._mongo_id_for_key(key) == mongodb_cache_mod._stable_digest_for_key(
-        key
-    )
+    assert plugin._mongo_id_for_key(key) == mongodb_cache_mod._stable_digest_for_key(key)
 
 
 def test_mongodb_cache_get_and_get_with_meta_roundtrip(monkeypatch) -> None:
@@ -722,7 +714,7 @@ def test_mongodb_cache_purge_variants(monkeypatch) -> None:
     removed = plugin.purge()
     assert isinstance(removed, int) and removed >= 1
 
-    def _delete_many_no_deleted_count(filter: Dict[str, Any]) -> object:  # type: ignore[no-untyped-def]
+    def _delete_many_no_deleted_count(filter: dict[str, Any]) -> object:  # type: ignore[no-untyped-def]
         class Result:
             pass
 
@@ -736,13 +728,13 @@ def test_mongodb_cache_purge_variants(monkeypatch) -> None:
         def __init__(self) -> None:
             self.deleted_count = "not-an-int"
 
-    def _delete_many_bad_deleted_count(filter: Dict[str, Any]) -> ResultBadCount:  # type: ignore[no-untyped-def]
+    def _delete_many_bad_deleted_count(filter: dict[str, Any]) -> ResultBadCount:  # type: ignore[no-untyped-def]
         return ResultBadCount()
 
     coll.delete_many = _delete_many_bad_deleted_count  # type: ignore[assignment]
     assert plugin.purge() == 0
 
-    def _delete_many_raises(filter: Dict[str, Any]) -> None:  # type: ignore[no-untyped-def]
+    def _delete_many_raises(filter: dict[str, Any]) -> None:  # type: ignore[no-untyped-def]
         raise RuntimeError("delete_many failed")
 
     coll.delete_many = _delete_many_raises  # type: ignore[assignment]
@@ -819,14 +811,11 @@ def test_mongodb_cache_warns_without_tls(monkeypatch, caplog) -> None:
       - None; asserts a 'without TLS' warning is logged.
     """
 
-    monkeypatch.setattr(
-        mongodb_cache_mod, "_import_pymongo", lambda: _fake_pymongo_module()
-    )
+    monkeypatch.setattr(mongodb_cache_mod, "_import_pymongo", lambda: _fake_pymongo_module())
     with caplog.at_level(logging.WARNING, logger=mongodb_cache_mod.logger.name):
         mongodb_cache_mod.MongoDBCache(uri="mongodb://localhost:27017")
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
 
 
@@ -840,12 +829,51 @@ def test_mongodb_cache_no_warning_with_uri_tls_option(monkeypatch, caplog) -> No
       - None; asserts no 'without TLS' warning is logged.
     """
 
-    monkeypatch.setattr(
-        mongodb_cache_mod, "_import_pymongo", lambda: _fake_pymongo_module()
-    )
+    monkeypatch.setattr(mongodb_cache_mod, "_import_pymongo", lambda: _fake_pymongo_module())
     with caplog.at_level(logging.WARNING, logger=mongodb_cache_mod.logger.name):
         mongodb_cache_mod.MongoDBCache(uri="mongodb://localhost:27017/?tls=true")
     assert not any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
+
+
+def test_mongodb_cache_raises_for_non_loopback_plaintext(monkeypatch) -> None:
+    """Brief: Plaintext MongoDB URIs with non-loopback seeds fail closed.
+
+    Inputs:
+      - monkeypatch: installs the fake pymongo module.
+
+    Outputs:
+      - None; asserts ValueError naming allow_insecure for a remote seed and
+        for the host/port form.
+    """
+
+    monkeypatch.setattr(mongodb_cache_mod, "_import_pymongo", lambda: _fake_pymongo_module())
+    with pytest.raises(ValueError, match="allow_insecure"):
+        mongodb_cache_mod.MongoDBCache(uri="mongodb://db.example:27017")
+    with pytest.raises(ValueError, match="allow_insecure"):
+        mongodb_cache_mod.MongoDBCache(host="db.example", port=27017)
+
+
+def test_mongodb_cache_allow_insecure_ack_logs_error(monkeypatch, caplog) -> None:
+    """Brief: Entry-level allow_insecure admits non-loopback plaintext Mongo.
+
+    Inputs:
+      - monkeypatch: installs the fake pymongo module; caplog captures records.
+
+    Outputs:
+      - None; asserts one ERROR record naming the seed and the ack knob.
+    """
+
+    monkeypatch.setattr(mongodb_cache_mod, "_import_pymongo", lambda: _fake_pymongo_module())
+    with caplog.at_level(logging.ERROR, logger=mongodb_cache_mod.logger.name):
+        mongodb_cache_mod.MongoDBCache(
+            uri="mongodb://user:secret@db.example:27017", allow_insecure=True
+        )
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    message = errors[0].getMessage()
+    assert "db.example" in message
+    assert "allow_insecure" in message
+    # Credentials must never be echoed in the posture log.
+    assert "secret" not in message

@@ -27,12 +27,14 @@ import logging
 import math
 import threading
 import time
-from typing import Any, Dict, List, Optional
+import urllib.parse
+from typing import Any
 
 import requests
 from requests.exceptions import RequestException
 
-from foghorn.plugins.connection_warnings import warn_plaintext_connection
+from foghorn.plugins.connection_warnings import note_plaintext_target
+from foghorn.utils.type_coercion import as_bool
 
 from .base import BaseStatsStore
 
@@ -49,12 +51,7 @@ def _escape_tag(value: str) -> str:
         Escaped tag value with commas, spaces, and equals signs backslash-escaped.
     """
 
-    return (
-        value.replace("\\", "\\\\")
-        .replace(",", "\\,")
-        .replace(" ", "\\ ")
-        .replace("=", "\\=")
-    )
+    return value.replace("\\", "\\\\").replace(",", "\\,").replace(" ", "\\ ").replace("=", "\\=")
 
 
 def _escape_field_string(value: str) -> str:
@@ -73,8 +70,8 @@ def _escape_field_string(value: str) -> str:
 
 def _format_line_protocol(
     measurement: str,
-    tags: Dict[str, Optional[str]],
-    fields: Dict[str, Any],
+    tags: dict[str, str | None],
+    fields: dict[str, Any],
     ts: float,
 ) -> str:
     """Format a single InfluxDB line-protocol entry.
@@ -114,9 +111,7 @@ def _format_line_protocol(
         field_parts.append("count=1i")
 
     ns_ts = int(ts * 1_000_000_000)
-    line = (
-        f"{_escape_tag(measurement)}{tag_section} " f"{','.join(field_parts)} {ns_ts}"
-    )
+    line = f"{_escape_tag(measurement)}{tag_section} " f"{','.join(field_parts)} {ns_ts}"
     return line
 
 
@@ -133,9 +128,15 @@ class InfluxLogging(BaseStatsStore):
         precision: Timestamp precision for writes (default "ns").
         token: Optional authentication token; when provided, an Authorization
             header "Token <token>" is added.
+        allow_insecure: Acknowledge plaintext HTTP writes to a non-loopback
+            write_url (default False). A non-loopback http:// write_url raises
+            unless this is true (then an ERROR is logged); loopback http://
+            logs a WARNING. A configured token always requires https://.
         timeout: Request timeout in seconds (default 2.0).
-        session_kwargs: Optional mapping of extra keyword arguments passed to
-            requests.Session().
+        session_kwargs: Optional mapping of attributes applied to the
+            requests.Session instance after construction (e.g. verify,
+            headers, max_redirects). requests.Session() accepts no
+            constructor kwargs; unknown keys are ignored with a warning.
 
     Outputs:
         Initialized InfluxLogging instance ready to accept query-log entries.
@@ -147,19 +148,20 @@ class InfluxLogging(BaseStatsStore):
     def __init__(
         self,
         write_url: str,
-        org: Optional[str] = None,
-        bucket: Optional[str] = None,
+        org: str | None = None,
+        bucket: str | None = None,
         precision: str = "ns",
-        token: Optional[str] = None,
+        token: str | None = None,
+        allow_insecure: bool = False,
         timeout: float = 2.0,
-        session_kwargs: Optional[Dict[str, Any]] = None,
+        session_kwargs: dict[str, Any] | None = None,
         async_logging: bool = True,
         max_logging_queue: int = 16384,
         batch_writes: bool = False,
         batch_time_sec: float = 15.0,
         batch_max_size: int = 1000,
-        retention_max_records: Optional[int] = None,
-        retention_days: Optional[float] = None,
+        retention_max_records: int | None = None,
+        retention_days: float | None = None,
         **_: Any,
     ) -> None:
         self._write_url = str(write_url)
@@ -170,10 +172,13 @@ class InfluxLogging(BaseStatsStore):
                     "InfluxLogging: token requires an https:// write_url; "
                     "refusing to send API token over plaintext HTTP"
                 )
-            warn_plaintext_connection(
+            parsed_url = urllib.parse.urlparse(self._write_url.strip())
+            note_plaintext_target(
                 logger,
                 "InfluxDB query-log backend",
+                parsed_url.hostname or self._write_url.strip(),
                 "write_url is not an https:// URL",
+                allow_insecure=as_bool(allow_insecure),
             )
         self._org = str(org) if org is not None else None
         self._bucket = str(bucket) if bucket is not None else None
@@ -183,7 +188,7 @@ class InfluxLogging(BaseStatsStore):
             if timeout_value <= 0:
                 raise ValueError("timeout must be > 0")
             self._timeout = timeout_value
-        except Exception:
+        except Exception:  # noqa: BLE001 - handler logs the invalid value
             logger.warning(
                 "Invalid InfluxLogging timeout %r; falling back to 2.0 seconds",
                 timeout,
@@ -197,12 +202,16 @@ class InfluxLogging(BaseStatsStore):
         try:
             self._max_logging_queue = int(max_logging_queue)
         except Exception:
+            logger.warning(
+                "Invalid InfluxLogging max_logging_queue; falling back to 16384",
+                exc_info=True,
+            )
             self._max_logging_queue = 16384
         self._batch_writes = bool(batch_writes)
         self._batch_time_sec = float(batch_time_sec)
         self._batch_max_size = int(batch_max_size)
         self._batch_lock = threading.RLock()
-        self._pending_lines: List[str] = []
+        self._pending_lines: list[str] = []
         self._last_flush = time.time()
         if retention_max_records is not None or retention_days is not None:
             logger.debug(
@@ -211,21 +220,38 @@ class InfluxLogging(BaseStatsStore):
                 retention_days,
             )
 
-        self._params: Dict[str, str] = {"precision": self._precision}
+        self._params: dict[str, str] = {"precision": self._precision}
         if self._org is not None:
             self._params["org"] = self._org
         if self._bucket is not None:
             self._params["bucket"] = self._bucket
 
-        headers: Dict[str, str] = {}
+        headers: dict[str, str] = {}
         if token is not None:
             headers["Authorization"] = f"Token {token}"
         self._headers = headers
 
         try:
-            self._session: requests.Session | None = requests.Session(
-                **(session_kwargs or {})
-            )
+            # requests.Session() accepts no constructor kwargs; apply the
+            # documented session_kwargs to the instance instead.
+            session = requests.Session()
+            for key, value in (session_kwargs or {}).items():
+                key_text = str(key)
+                if key_text.startswith("_") or not hasattr(session, key_text):
+                    logger.warning(
+                        "InfluxLogging: ignoring session_kwargs key %r "
+                        "(not a settable requests.Session attribute)",
+                        key_text,
+                    )
+                    continue
+                setattr(session, key_text, value)
+                if key_text.lower() == "verify" and value is False:
+                    logger.warning(
+                        "InfluxLogging: session_kwargs sets verify=False; "
+                        "TLS certificate verification is disabled for "
+                        "InfluxDB writes"
+                    )
+            self._session: requests.Session | None = session
         except Exception:
             logger.exception("Failed to initialize InfluxLogging HTTP session")
             self._session = None
@@ -267,14 +293,12 @@ class InfluxLogging(BaseStatsStore):
                 exc,
             )
         except Exception:  # pragma: no cover - environment specific
-            logger.exception(
-                "Unexpected error publishing InfluxDB query_log start marker"
-            )
+            logger.exception("Unexpected error publishing InfluxDB query_log start marker")
 
     # ------------------------------------------------------------------
     # Health and lifecycle
     # ------------------------------------------------------------------
-    def _post_lines(self, lines: List[str]) -> bool:
+    def _post_lines(self, lines: list[str]) -> bool:
         """Post one or more line-protocol entries to the configured endpoint.
 
         Inputs:
@@ -307,7 +331,8 @@ class InfluxLogging(BaseStatsStore):
                 if not bool(self.health_check()):
                     return False
                 self._healthy = True
-            except Exception:
+            except Exception as exc:
+                logger.debug("InfluxLogging health probe failed: %s", exc, exc_info=True)
                 return False
 
         payload = "\n".join(lines).encode("utf-8")
@@ -329,7 +354,7 @@ class InfluxLogging(BaseStatsStore):
                 self._healthy = True
             return True
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error(
+            logger.error(  # noqa: G201
                 "Failed to write query_log to InfluxDB: %s",
                 exc,
                 exc_info=True,
@@ -433,16 +458,16 @@ class InfluxLogging(BaseStatsStore):
         client_ip: str,
         name: str,
         qtype: str,
-        upstream_id: Optional[str],
-        rcode: Optional[str],
-        status: Optional[str],
-        error: Optional[str],
-        first: Optional[str],
+        upstream_id: str | None,
+        rcode: str | None,
+        status: str | None,
+        error: str | None,
+        first: str | None,
         result_json: str,
-        latency_ms: Optional[float] = None,
-        client_host: Optional[str] = None,
-        listener_id: Optional[str] = None,
-        protocol: Optional[str] = None,
+        latency_ms: float | None = None,
+        client_host: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
     ) -> None:  # type: ignore[override]
         """Enqueue or synchronously write a DNS query-log entry.
 
@@ -512,16 +537,16 @@ class InfluxLogging(BaseStatsStore):
         client_ip: str,
         name: str,
         qtype: str,
-        upstream_id: Optional[str],
-        rcode: Optional[str],
-        status: Optional[str],
-        error: Optional[str],
-        first: Optional[str],
+        upstream_id: str | None,
+        rcode: str | None,
+        status: str | None,
+        error: str | None,
+        first: str | None,
         result_json: str,
-        latency_ms: Optional[float] = None,
-        client_host: Optional[str] = None,
-        listener_id: Optional[str] = None,
-        protocol: Optional[str] = None,
+        latency_ms: float | None = None,
+        client_host: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
     ) -> None:  # type: ignore[override]
         """Write a DNS query-log entry to InfluxDB using line protocol.
 
@@ -554,9 +579,7 @@ class InfluxLogging(BaseStatsStore):
             return
         session = getattr(self, "_session", None)
         if session is None:
-            logger.warning(
-                "InfluxLogging session unavailable; dropping query_log entry"
-            )
+            logger.warning("InfluxLogging session unavailable; dropping query_log entry")
             self._healthy = False
             return
 
@@ -564,19 +587,20 @@ class InfluxLogging(BaseStatsStore):
             ts_value = float(ts)
             if not math.isfinite(ts_value):
                 raise ValueError("timestamp must be finite")
-        except Exception:
+        except Exception:  # noqa: BLE001 - handler logs the invalid timestamp
             logger.warning("Invalid query_log timestamp for InfluxLogging: %r", ts)
             return
 
         # Parse result_json to derive lightweight fields when possible.
-        result_obj: Optional[Dict[str, Any]]
+        result_obj: dict[str, Any] | None
         try:
             parsed = json.loads(result_json) if result_json else None
             result_obj = parsed if isinstance(parsed, dict) else None
-        except Exception:
+        except Exception as exc:
+            logger.debug("InfluxLogging result_json parse failed: %s", exc, exc_info=True)
             result_obj = None
 
-        fields: Dict[str, Any] = {
+        fields: dict[str, Any] = {
             "count": 1,
             "ts": ts_value,
             "name": name,
