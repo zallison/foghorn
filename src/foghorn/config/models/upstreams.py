@@ -9,11 +9,13 @@ Outputs:
 
 from __future__ import annotations
 
+import urllib.parse
 from typing import Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, field_validator
 
 from foghorn.config.models.common import PortInt, SecondsFloat, StrictModel
+from foghorn.utils.ip_networks import is_loopback_host
 
 
 class UpstreamTlsConfig(StrictModel):
@@ -147,7 +149,9 @@ class UpstreamDoh(UpstreamEndpointBase):
     """Brief: DoH upstream endpoint.
 
     Inputs:
-      - url: HTTPS DoH URL (required).
+      - url: HTTPS DoH URL (required). Plaintext ``http://`` is refused for
+        non-loopback hosts (fail closed); loopback ``http://`` is allowed for
+        local testing.
       - method / headers / transport / shared fields.
 
     Outputs:
@@ -158,6 +162,31 @@ class UpstreamDoh(UpstreamEndpointBase):
     transport: Literal["doh"] = Field(default="doh")
     method: Literal["GET", "POST"] | None = Field(default=None)
     headers: dict[str, str] | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _validate_doh_url_scheme(cls, value: str) -> str:
+        """Brief: Refuse plaintext http:// DoH upstreams to non-loopback hosts.
+
+        Inputs:
+          - value: Candidate DoH URL from configuration.
+
+        Outputs:
+          - str: The unchanged URL when the scheme posture is acceptable.
+
+        Raises:
+          - ValueError: ``http://`` scheme targeting a non-loopback host;
+            DNS queries/responses would cross the network in cleartext.
+        """
+        parsed = urllib.parse.urlparse(str(value).strip())
+        if parsed.scheme.lower() == "http" and not is_loopback_host(parsed.hostname):
+            raise ValueError(
+                "DoH upstream url uses plaintext http:// to a non-loopback "
+                "host; DNS queries and responses would cross the network in "
+                "cleartext. Use https:// (loopback http:// is allowed for "
+                "local testing)"
+            )
+        return value
 
 
 class UpstreamUrl(UpstreamEndpointBase):

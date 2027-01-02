@@ -15,8 +15,8 @@ import logging
 from typing import Any
 
 import pytest
-from foghorn.plugins.db_drivers import import_mqtt_driver
 
+from foghorn.plugins.db_drivers import import_mqtt_driver
 from foghorn.plugins.querylog.mqtt_logging import (
     MqttLogging,
 )
@@ -61,14 +61,10 @@ class _FakeMqttClient:
     def disconnect(self) -> None:
         self.disconnected = True
 
-    def publish(
-        self, topic: str, payload: str, qos: int = 0, retain: bool = False
-    ) -> None:
+    def publish(self, topic: str, payload: str, qos: int = 0, retain: bool = False) -> None:
         self.publishes.append((topic, payload, int(qos), bool(retain)))
 
-    def will_set(
-        self, topic: str, payload: str, qos: int = 0, retain: bool = False
-    ) -> None:
+    def will_set(self, topic: str, payload: str, qos: int = 0, retain: bool = False) -> None:
         self.wills.append((topic, payload, int(qos), bool(retain)))
 
 
@@ -121,13 +117,9 @@ def test_mqtt_logging_backend_constructs_and_marks_healthy(
     """
 
     # Patch the paho-style module used by import_mqtt_driver.
-    monkeypatch.setitem(
-        __import__("sys").modules, "paho.mqtt.client", _FakeMqttModule()
-    )
+    monkeypatch.setitem(__import__("sys").modules, "paho.mqtt.client", _FakeMqttModule())
 
-    backend = MqttLogging(
-        host="mqtt.example", port=1884, topic="foghorn/test", qos=1, retain=True
-    )
+    backend = MqttLogging(host="127.0.0.1", port=1884, topic="foghorn/test", qos=1, retain=True)
 
     assert backend.health_check() is True
 
@@ -218,9 +210,7 @@ def test_insert_query_log_returns_early_when_unhealthy(
         ignoring the initial log_start meta publish on connect.
     """
 
-    monkeypatch.setitem(
-        __import__("sys").modules, "paho.mqtt.client", _FakeMqttModule()
-    )
+    monkeypatch.setitem(__import__("sys").modules, "paho.mqtt.client", _FakeMqttModule())
 
     backend = MqttLogging(topic="foghorn/query_log")
     client = backend._client  # type: ignore[attr-defined]
@@ -264,9 +254,7 @@ def test_mqtt_logging_retention_settings_are_skipped_with_debug_log(
 
     import foghorn.plugins.querylog.mqtt_logging as mqtt_logging_mod
 
-    monkeypatch.setitem(
-        __import__("sys").modules, "paho.mqtt.client", _FakeMqttModule()
-    )
+    monkeypatch.setitem(__import__("sys").modules, "paho.mqtt.client", _FakeMqttModule())
 
     with caplog.at_level(logging.DEBUG, logger=mqtt_logging_mod.__name__):
         backend = MqttLogging(
@@ -275,17 +263,13 @@ def test_mqtt_logging_retention_settings_are_skipped_with_debug_log(
             retention_days=7.0,
         )
 
-    assert any(
-        "does not support retention pruning" in rec.message for rec in caplog.records
-    )
+    assert any("does not support retention pruning" in rec.message for rec in caplog.records)
     assert backend.health_check() is True
     backend.close()
 
 
-def test_mqtt_logging_warns_plaintext(
-    monkeypatch: pytest.MonkeyPatch, caplog
-) -> None:
-    """Brief: MqttLogging has no TLS option and always warns.
+def test_mqtt_logging_warns_plaintext_for_loopback(monkeypatch: pytest.MonkeyPatch, caplog) -> None:
+    """Brief: Loopback MQTT without TLS logs a plaintext warning.
 
     Inputs:
       - monkeypatch fixture installing the fake paho-style module.
@@ -296,12 +280,63 @@ def test_mqtt_logging_warns_plaintext(
 
     import foghorn.plugins.querylog.mqtt_logging as mqtt_logging_mod
 
-    monkeypatch.setitem(
-        __import__("sys").modules, "paho.mqtt.client", _FakeMqttModule()
-    )
+    monkeypatch.setitem(__import__("sys").modules, "paho.mqtt.client", _FakeMqttModule())
     with caplog.at_level(logging.WARNING, logger=mqtt_logging_mod.logger.name):
-        MqttLogging(host="mqtt.example", port=1884, topic="foghorn/test")
+        MqttLogging(host="127.0.0.1", port=1884, topic="foghorn/test")
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
+
+
+def test_mqtt_logging_raises_plaintext_for_non_loopback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Brief: Non-loopback MQTT without TLS fails closed without an ack.
+
+    Inputs:
+      - monkeypatch fixture installing a fake paho-style module that records
+        client construction.
+
+    Outputs:
+      - None; asserts ValueError naming allow_insecure and that no MQTT
+        client was constructed (fail closed before any connect).
+    """
+    import pytest
+
+    created: list = []
+
+    class _TrackingMqttModule:
+        @staticmethod
+        def Client(client_id: str | None = None, **kwargs: object) -> object:
+            client = _FakeMqttClient(client_id=client_id, **kwargs)
+            created.append(client)
+            return client
+
+    monkeypatch.setitem(__import__("sys").modules, "paho.mqtt.client", _TrackingMqttModule())
+    with pytest.raises(ValueError, match="allow_insecure"):
+        MqttLogging(host="broker.example", port=1883, topic="foghorn/test")
+    assert created == []
+
+
+def test_mqtt_logging_allow_insecure_ack_logs_error(
+    monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    """Brief: Entry-level allow_insecure admits non-loopback plaintext MQTT.
+
+    Inputs:
+      - monkeypatch fixture installing the fake paho-style module; caplog
+        captures ERROR records.
+
+    Outputs:
+      - None; asserts an ERROR record naming the broker host and the knob.
+    """
+
+    import foghorn.plugins.querylog.mqtt_logging as mqtt_logging_mod
+
+    monkeypatch.setitem(__import__("sys").modules, "paho.mqtt.client", _FakeMqttModule())
+    with caplog.at_level(logging.ERROR, logger=mqtt_logging_mod.logger.name):
+        MqttLogging(host="broker.example", port=1883, topic="foghorn/test", allow_insecure=True)
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert "broker.example" in errors[0].getMessage()
+    assert "allow_insecure" in errors[0].getMessage()

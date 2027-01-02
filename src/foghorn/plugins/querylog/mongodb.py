@@ -24,12 +24,14 @@ import logging
 import re
 import threading
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from foghorn.plugins.connection_warnings import (
     mongo_plaintext_reason,
-    warn_plaintext_connection,
+    mongo_uri_hosts,
+    note_plaintext_target,
 )
 from foghorn.plugins.db_drivers import import_mongo_driver
 from foghorn.plugins.sql_safety import PROTOCOL_FILTER_GROUPS
@@ -37,6 +39,7 @@ from foghorn.security_limits import (
     MAX_QUERY_LOG_AGG_GROUPED_RESULTS,
     enforce_query_log_aggregate_bucket_limit,
 )
+from foghorn.utils.type_coercion import as_bool
 
 from .base import BaseStatsStore, QueryLogAggregateResult, QueryLogSelectResult
 from .common import normalize_domain as _normalize_domain
@@ -44,7 +47,7 @@ from .common import normalize_domain as _normalize_domain
 logger = logging.getLogger(__name__)
 
 
-def _protocol_filter(protocol_s: str) -> Dict[str, Any]:
+def _protocol_filter(protocol_s: str) -> dict[str, Any]:
     """Brief: Build the Mongo filter matching a normalized protocol value.
 
     Inputs:
@@ -81,6 +84,11 @@ class MongoStatsStore(BaseStatsStore):
         database: Database name (default "foghorn_stats").
         connect_kwargs: Optional mapping of additional keyword arguments passed
             through to MongoClient (for example, tls, replicaSet).
+        allow_insecure: Acknowledge plaintext connections to non-loopback
+            hosts (default False). Enable TLS with 'tls=true' in the uri or a
+            tls*/ssl* connect_kwarg; without it, a non-loopback plaintext
+            target raises (fail closed), or logs an ERROR when acknowledged
+            here. Loopback plaintext targets log a WARNING.
         async_logging: When True, enqueue writes on the BaseStatsStore worker
             queue.
         max_logging_queue: Maximum queued operations when async logging is on.
@@ -103,33 +111,51 @@ class MongoStatsStore(BaseStatsStore):
 
     def __init__(
         self,
-        uri: Optional[str] = None,
+        uri: str | None = None,
         host: str = "127.0.0.1",
         port: int = 27017,
-        username: Optional[str] = None,
-        password: Optional[str] = None,
+        username: str | None = None,
+        password: str | None = None,
         database: str = "foghorn_stats",
-        connect_kwargs: Optional[Dict[str, Any]] = None,
+        connect_kwargs: dict[str, Any] | None = None,
+        allow_insecure: bool = False,
         async_logging: bool = False,
         max_logging_queue: int = 16384,
         batch_writes: bool = False,
         batch_time_sec: float = 15.0,
         batch_max_size: int = 1000,
-        retention_max_records: Optional[int] = None,
-        retention_days: Optional[float] = None,
-        retention_max_bytes: Optional[int] = None,
-        retention_prune_interval_seconds: Optional[float] = None,
-        retention_prune_every_n_inserts: Optional[int] = None,
+        retention_max_records: int | None = None,
+        retention_days: float | None = None,
+        retention_max_bytes: int | None = None,
+        retention_prune_interval_seconds: float | None = None,
+        retention_prune_every_n_inserts: int | None = None,
         retention_native_ttl: bool = True,
         **_: Any,
     ) -> None:
         mongo_mod = import_mongo_driver()
         connect_kwargs = dict(connect_kwargs or {})
 
+        # Fail closed on plaintext to non-loopback hosts unless acknowledged,
+        # before any connection is opened.
+        plaintext_reason = mongo_plaintext_reason(uri, connect_kwargs)
+        if plaintext_reason:
+            if uri:
+                hosts = mongo_uri_hosts(uri)
+                target = ", ".join(hosts) or "<unparseable uri>"
+            else:
+                target = f"{host}:{port}"
+            note_plaintext_target(
+                logger,
+                "MongoDB query-log backend",
+                target,
+                plaintext_reason,
+                allow_insecure=as_bool(allow_insecure),
+            )
+
         if uri:
             self._client = mongo_mod.MongoClient(uri, **connect_kwargs)
         else:
-            kwargs: Dict[str, Any] = {
+            kwargs: dict[str, Any] = {
                 "host": host,
                 "port": int(port),
             }
@@ -140,22 +166,19 @@ class MongoStatsStore(BaseStatsStore):
             kwargs.update(connect_kwargs)
             self._client = mongo_mod.MongoClient(**kwargs)
 
-        plaintext_reason = mongo_plaintext_reason(uri, connect_kwargs)
-        if plaintext_reason:
-            warn_plaintext_connection(logger, "MongoDB query-log backend", plaintext_reason)
-
         # Use synchronous logging by default for Mongo stats backend.
         self._async_logging = bool(async_logging)
         # BaseStatsStore worker queue capacity
         try:
             self._max_logging_queue = int(max_logging_queue)
         except Exception:
+            logger.warning("invalid max_logging_queue; falling back to 16384", exc_info=True)
             self._max_logging_queue = 16384
         self._batch_writes = bool(batch_writes)
         self._batch_time_sec = float(batch_time_sec)
         self._batch_max_size = int(batch_max_size)
         self._batch_lock = threading.RLock()
-        self._pending_query_log_docs: List[Dict[str, Any]] = []
+        self._pending_query_log_docs: list[dict[str, Any]] = []
         self._pending_query_log_retention = False
         self._last_flush = time.time()
         self._query_log_retention_max_records = BaseStatsStore._normalize_retention_max_records(
@@ -231,7 +254,7 @@ class MongoStatsStore(BaseStatsStore):
                     expireAfterSeconds=int(ttl_seconds),
                 )
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("_ensure_indexes error: %s", exc, exc_info=True)
+            logger.error("_ensure_indexes error: %s", exc, exc_info=True)  # noqa: G201
 
     # ------------------------------------------------------------------
     # Health and lifecycle
@@ -306,7 +329,7 @@ class MongoStatsStore(BaseStatsStore):
             self._pending_query_log_retention = False
             self._last_flush = time.time()
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error(
+            logger.error(  # noqa: G201
                 "batched query_log flush failed: %s",
                 exc,
                 exc_info=True,
@@ -335,7 +358,8 @@ class MongoStatsStore(BaseStatsStore):
             # Use a cheap ping command against the admin database.
             self._client.admin.command("ping")
             return True
-        except Exception:  # pragma: no cover - defensive
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.debug("mongodb ping probe failed: %s", exc, exc_info=True)
             return False
 
     def validate_connection(self) -> bool:
@@ -390,7 +414,7 @@ class MongoStatsStore(BaseStatsStore):
                 upsert=True,
             )
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("increment_count error: %s", exc, exc_info=True)
+            logger.error("increment_count error: %s", exc, exc_info=True)  # noqa: G201
 
     def set_count(self, scope: str, key: str, value: int) -> None:
         """Set an aggregate counter in the counts collection.
@@ -411,7 +435,7 @@ class MongoStatsStore(BaseStatsStore):
                 upsert=True,
             )
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("set_count error: %s", exc, exc_info=True)
+            logger.error("set_count error: %s", exc, exc_info=True)  # noqa: G201
 
     def has_counts(self) -> bool:
         """Return True if the counts collection contains at least one document.
@@ -426,10 +450,10 @@ class MongoStatsStore(BaseStatsStore):
         try:
             return self._counts.find_one({}, {"_id": 1}) is not None
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("has_counts error: %s", exc, exc_info=True)
+            logger.error("has_counts error: %s", exc, exc_info=True)  # noqa: G201
             return False
 
-    def export_counts(self) -> Dict[str, Dict[str, int]]:
+    def export_counts(self) -> dict[str, dict[str, int]]:
         """Export all aggregate counters from the counts collection.
 
         Inputs:
@@ -439,7 +463,7 @@ class MongoStatsStore(BaseStatsStore):
             Mapping of scope -> {key -> value} for all documents in counts.
         """
 
-        result: Dict[str, Dict[str, int]] = {}
+        result: dict[str, dict[str, int]] = {}
         try:
             for doc in self._counts.find({}, {"_id": 0, "scope": 1, "key": 1, "value": 1}):
                 scope = str(doc.get("scope", ""))
@@ -450,7 +474,7 @@ class MongoStatsStore(BaseStatsStore):
                 except (TypeError, ValueError):  # pragma: no cover - defensive
                     continue
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("export_counts error: %s", exc, exc_info=True)
+            logger.error("export_counts error: %s", exc, exc_info=True)  # noqa: G201
         return result
 
     # ------------------------------------------------------------------
@@ -462,16 +486,16 @@ class MongoStatsStore(BaseStatsStore):
         client_ip: str,
         name: str,
         qtype: str,
-        upstream_id: Optional[str],
-        rcode: Optional[str],
-        status: Optional[str],
-        error: Optional[str],
-        first: Optional[str],
+        upstream_id: str | None,
+        rcode: str | None,
+        status: str | None,
+        error: str | None,
+        first: str | None,
         result_json: str,
-        latency_ms: Optional[float] = None,
-        client_host: Optional[str] = None,
-        listener_id: Optional[str] = None,
-        protocol: Optional[str] = None,
+        latency_ms: float | None = None,
+        client_host: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
     ) -> None:
         """Append a DNS query entry to the query_log collection.
 
@@ -503,7 +527,7 @@ class MongoStatsStore(BaseStatsStore):
         try:
             doc = {
                 "ts": float(ts),
-                "ts_dt": datetime.fromtimestamp(float(ts), tz=timezone.utc),
+                "ts_dt": datetime.fromtimestamp(float(ts), tz=UTC),
                 "client_ip": client_ip,
                 "name": name,
                 "qtype": qtype,
@@ -527,7 +551,7 @@ class MongoStatsStore(BaseStatsStore):
                 self._pending_query_log_retention = True
                 self._maybe_flush_pending_query_log_docs_locked()
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("insert_query_log error: %s", exc, exc_info=True)
+            logger.error("insert_query_log error: %s", exc, exc_info=True)  # noqa: G201
 
     def _apply_query_log_retention(self) -> None:
         """Brief: Enforce configured query-log retention limits.
@@ -593,7 +617,7 @@ class MongoStatsStore(BaseStatsStore):
                 else:
                     self._query_log.delete_many({})
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("retention prune failed: %s", exc, exc_info=True)
+            logger.error("retention prune failed: %s", exc, exc_info=True)  # noqa: G201
 
     def _prune_query_log_to_max_records(self, max_records: int) -> None:
         """Brief: Remove oldest docs beyond a max-record retention boundary.
@@ -634,7 +658,7 @@ class MongoStatsStore(BaseStatsStore):
         )
 
     @staticmethod
-    def _estimate_query_log_doc_bytes(doc: Dict[str, Any]) -> int:
+    def _estimate_query_log_doc_bytes(doc: dict[str, Any]) -> int:
         """Brief: Estimate storage bytes for a query_log document.
 
         Inputs:
@@ -679,7 +703,7 @@ class MongoStatsStore(BaseStatsStore):
         try:
             return self._query_log.find_one({}, {"_id": 1}) is not None
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("has_query_log error: %s", exc, exc_info=True)
+            logger.error("has_query_log error: %s", exc, exc_info=True)  # noqa: G201
             return False
 
     def supports_query_log_clear(self) -> bool:
@@ -696,15 +720,15 @@ class MongoStatsStore(BaseStatsStore):
 
     @staticmethod
     def _append_optional_text_filter(
-        raw_filters: Dict[str, Any],
+        raw_filters: dict[str, Any],
         key: str,
         *,
-        filters: Dict[str, Any],
-        normalized: Dict[str, Any],
+        filters: dict[str, Any],
+        normalized: dict[str, Any],
         field: str,
         normalizer: Callable[[str], str],
         case_insensitive_exact: bool = False,
-        normalized_value_normalizer: Optional[Callable[[str], str]] = None,
+        normalized_value_normalizer: Callable[[str], str] | None = None,
     ) -> None:
         """Brief: Add a normalized optional text filter to Mongo query fragments.
 
@@ -742,9 +766,9 @@ class MongoStatsStore(BaseStatsStore):
     def clear_query_log(
         self,
         *,
-        filters: Optional[Dict[str, Any]] = None,
+        filters: dict[str, Any] | None = None,
         dry_run: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Brief: Delete query-log rows matching optional filters.
 
         Inputs:
@@ -802,18 +826,18 @@ class MongoStatsStore(BaseStatsStore):
 
     def select_query_log(  # type: ignore[override]
         self,
-        client_ip: Optional[str] = None,
-        qtype: Optional[str] = None,
-        qname: Optional[str] = None,
-        rcode: Optional[str] = None,
-        status: Optional[str] = None,
-        source: Optional[str] = None,
-        ede_code: Optional[str] = None,
-        listener_id: Optional[str] = None,
-        protocol: Optional[str] = None,
-        upstream: Optional[str] = None,
-        start_ts: Optional[float] = None,
-        end_ts: Optional[float] = None,
+        client_ip: str | None = None,
+        qtype: str | None = None,
+        qname: str | None = None,
+        rcode: str | None = None,
+        status: str | None = None,
+        source: str | None = None,
+        ede_code: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
+        upstream: str | None = None,
+        start_ts: float | None = None,
+        end_ts: float | None = None,
         page: int = 1,
         page_size: int = 100,
     ) -> QueryLogSelectResult:
@@ -861,7 +885,7 @@ class MongoStatsStore(BaseStatsStore):
         page_i = int(normalized_args["page"])
         page_size_i = int(normalized_args["page_size"])
 
-        filters: Dict[str, Any] = {}
+        filters: dict[str, Any] = {}
         client_ip_s = normalized_args["client_ip"]
         qtype_s = normalized_args["qtype"]
         qname_s = normalized_args["qname"]
@@ -910,7 +934,7 @@ class MongoStatsStore(BaseStatsStore):
                 "$regex": f"^{re.escape(upstream_s)}$",
                 "$options": "i",
             }
-        source_or: List[Dict[str, Any]] | None = None
+        source_or: list[dict[str, Any]] | None = None
         if source_s:
             compact = re.escape(f'"source":"{source_s}"')
             spaced = re.escape(f'"source": "{source_s}"')
@@ -918,7 +942,7 @@ class MongoStatsStore(BaseStatsStore):
                 {"result_json": {"$regex": compact, "$options": "i"}},
                 {"result_json": {"$regex": spaced, "$options": "i"}},
             ]
-        ede_or: List[Dict[str, Any]] | None = None
+        ede_or: list[dict[str, Any]] | None = None
         if has_ede_code_filter:
             if ede_code_invalid:
                 filters["_id"] = {"$exists": False}
@@ -969,7 +993,7 @@ class MongoStatsStore(BaseStatsStore):
         elif ede_or:
             filters["$or"] = ede_or
         if start_ts_f is not None or end_ts_f is not None:
-            ts_cond: Dict[str, Any] = {}
+            ts_cond: dict[str, Any] = {}
             if start_ts_f is not None:
                 ts_cond["$gte"] = start_ts_f
             if end_ts_f is not None:
@@ -980,11 +1004,11 @@ class MongoStatsStore(BaseStatsStore):
         try:
             total = int(self._query_log.count_documents(filters))
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("select_query_log count error: %s", exc, exc_info=True)
+            logger.error("select_query_log count error: %s", exc, exc_info=True)  # noqa: G201
             total = 0
 
         offset = (page_i - 1) * page_size_i
-        items: List[Dict[str, Any]] = []
+        items: list[dict[str, Any]] = []
         try:
             cursor = (
                 self._query_log.find(filters)
@@ -998,7 +1022,12 @@ class MongoStatsStore(BaseStatsStore):
                     result_obj = json.loads(raw_json)
                     if not isinstance(result_obj, dict):
                         result_obj = {"value": result_obj}
-                except Exception:
+                except Exception as exc:
+                    logger.debug(
+                        "select_query_log result_json parse failed: %s",
+                        exc,
+                        exc_info=True,
+                    )
                     result_obj = {}
 
                 source_val = result_obj.get("source")
@@ -1036,7 +1065,7 @@ class MongoStatsStore(BaseStatsStore):
                     }
                 )
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error("select_query_log rows error: %s", exc, exc_info=True)
+            logger.error("select_query_log rows error: %s", exc, exc_info=True)  # noqa: G201
 
         total_pages = (total + page_size_i - 1) // page_size_i if page_size_i > 0 else 0
         return QueryLogSelectResult(
@@ -1052,13 +1081,13 @@ class MongoStatsStore(BaseStatsStore):
         start_ts: float,
         end_ts: float,
         interval_seconds: int,
-        client_ip: Optional[str] = None,
-        qtype: Optional[str] = None,
-        qname: Optional[str] = None,
-        rcode: Optional[str] = None,
-        listener_id: Optional[str] = None,
-        protocol: Optional[str] = None,
-        group_by: Optional[str] = None,
+        client_ip: str | None = None,
+        qtype: str | None = None,
+        qname: str | None = None,
+        rcode: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
+        group_by: str | None = None,
     ) -> QueryLogAggregateResult:
         """Aggregate query_log counts into fixed time buckets.
 
@@ -1091,7 +1120,7 @@ class MongoStatsStore(BaseStatsStore):
                 items=[],
             )
 
-        filters: Dict[str, Any] = {"ts": {"$gte": start_f, "$lt": end_f}}
+        filters: dict[str, Any] = {"ts": {"$gte": start_f, "$lt": end_f}}
         if client_ip:
             filters["client_ip"] = client_ip.strip()
         if qtype:
@@ -1130,7 +1159,7 @@ class MongoStatsStore(BaseStatsStore):
                 group_label = gb
         self._flush_pending_query_log_docs()
 
-        rows: List[Tuple[int, Optional[str], int]] = []
+        rows: list[tuple[int, str | None, int]] = []
         try:
             if group_col:
                 pipeline = [
@@ -1164,7 +1193,12 @@ class MongoStatsStore(BaseStatsStore):
                     try:
                         bucket = int(doc["_id"]["bucket"])
                         c_i = int(doc.get("c", 0))
-                    except Exception:
+                    except Exception as exc:
+                        logger.debug(
+                            "aggregate_query_log_counts row parse failed: %s",
+                            exc,
+                            exc_info=True,
+                        )
                         continue
                     group_value = doc["_id"].get("group_value")
                     rows.append(
@@ -1196,11 +1230,16 @@ class MongoStatsStore(BaseStatsStore):
                     try:
                         bucket = int(doc["_id"])
                         c_i = int(doc.get("c", 0))
-                    except Exception:
+                    except Exception as exc:
+                        logger.debug(
+                            "aggregate_query_log_counts row parse failed: %s",
+                            exc,
+                            exc_info=True,
+                        )
                         continue
                     rows.append((bucket, None, c_i))
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error(
+            logger.error(  # noqa: G201
                 "aggregate_query_log_counts error: %s",
                 exc,
                 exc_info=True,
@@ -1219,7 +1258,7 @@ class MongoStatsStore(BaseStatsStore):
                     items=[],
                 )
             by_bucket = {b: c for (b, _g, c) in rows}
-            items: List[Dict[str, Any]] = []
+            items: list[dict[str, Any]] = []
             for b in range(num):
                 b_start = start_f + (b * interval_i)
                 b_end = min(end_f, b_start + interval_i)
@@ -1238,7 +1277,7 @@ class MongoStatsStore(BaseStatsStore):
                 items=items,
             )
 
-        items2: List[Dict[str, Any]] = []
+        items2: list[dict[str, Any]] = []
         for b, g, c in rows:
             b_start = start_f + (b * interval_i)
             b_end = min(end_f, b_start + interval_i)
@@ -1275,7 +1314,7 @@ class MongoStatsStore(BaseStatsStore):
 
         self._counts.delete_many({})
 
-    def _iter_query_log_for_rebuild(self) -> List[Dict[str, Any]]:
+    def _iter_query_log_for_rebuild(self) -> list[dict[str, Any]]:
         """Return query-log rows consumed by shared BaseStatsStore rebuild logic.
 
         Inputs:
@@ -1285,7 +1324,7 @@ class MongoStatsStore(BaseStatsStore):
             List of row mappings with count-rebuild fields.
         """
 
-        rows: List[Dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
         cursor = self._query_log.find(
             {},
             {
@@ -1317,7 +1356,7 @@ class MongoStatsStore(BaseStatsStore):
 
     def rebuild_counts_from_query_log(
         self,
-        logger_obj: Optional[logging.Logger] = None,
+        logger_obj: logging.Logger | None = None,
     ) -> None:
         """Rebuild counts by aggregating over all documents in query_log.
 
@@ -1333,7 +1372,7 @@ class MongoStatsStore(BaseStatsStore):
     def rebuild_counts_if_needed(
         self,
         force_rebuild: bool = False,
-        logger_obj: Optional[logging.Logger] = None,
+        logger_obj: logging.Logger | None = None,
     ) -> None:
         """Conditionally rebuild counts based on current DB state and flags.
 

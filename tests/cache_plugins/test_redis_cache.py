@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Any, Dict, List
+from typing import Any
 
 import pytest
 
@@ -29,15 +29,15 @@ class _FakePipeline:
       - Queues hset/expire and applies them on execute().
     """
 
-    def __init__(self, client: "FakeRedisClient") -> None:
+    def __init__(self, client: FakeRedisClient) -> None:
         self._client = client
-        self._ops: List[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+        self._ops: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
 
-    def hset(self, key: str, mapping: Dict[str, Any]) -> "_FakePipeline":
+    def hset(self, key: str, mapping: dict[str, Any]) -> _FakePipeline:
         self._ops.append(("hset", (key,), {"mapping": mapping}))
         return self
 
-    def expire(self, key: str, ttl: int) -> "_FakePipeline":
+    def expire(self, key: str, ttl: int) -> _FakePipeline:
         self._ops.append(("expire", (key, int(ttl)), {}))
         return self
 
@@ -87,9 +87,9 @@ class FakeRedisClient:
         self.socket_timeout = socket_timeout
         self.socket_connect_timeout = socket_connect_timeout
         self.decode_responses = decode_responses
-        self.store: Dict[str, Dict[str, Any]] = {}
-        self.ttls: Dict[str, int] = {}
-        self.from_url_calls: List[str] = []
+        self.store: dict[str, dict[str, Any]] = {}
+        self.ttls: dict[str, int] = {}
+        self.from_url_calls: list[str] = []
 
     @classmethod
     def from_url(
@@ -99,7 +99,7 @@ class FakeRedisClient:
         decode_responses: bool | None = None,
         socket_timeout: float | None = None,
         socket_connect_timeout: float | None = None,
-    ) -> "FakeRedisClient":
+    ) -> FakeRedisClient:
         """Brief: Construct a fake client via the from_url path.
 
         Inputs:
@@ -141,7 +141,7 @@ class FakeRedisClient:
             return [None for _ in fields]
         return [mapping.get(field) for field in fields]
 
-    def hset(self, key: str, mapping: Dict[str, Any]) -> None:
+    def hset(self, key: str, mapping: dict[str, Any]) -> None:
         """Brief: Set hash fields for a key.
 
         Inputs:
@@ -168,7 +168,7 @@ class FakeRedisClient:
 
         self.ttls[key] = int(ttl)
 
-    def pipeline(self, transaction: bool = True) -> "_FakePipeline":
+    def pipeline(self, transaction: bool = True) -> _FakePipeline:
         """Brief: Return a minimal pipeline that applies hset+expire atomically.
 
         Inputs:
@@ -270,9 +270,7 @@ def test_load_cache_plugin_redis_raises_helpful_error_when_dependency_missing(
     monkeypatch.setattr(importlib, "import_module", _fake_import)
 
     with pytest.raises(ImportError) as excinfo:
-        _ = load_cache_plugin(
-            {"module": "redis", "config": {"url": "redis://localhost:6379/0"}}
-        )
+        _ = load_cache_plugin({"module": "redis", "config": {"url": "redis://localhost:6379/0"}})
 
     msg = str(excinfo.value).lower()
     assert "pip install redis" in msg
@@ -336,7 +334,7 @@ def test_redis_cache_roundtrip_bytes_and_metadata_with_fake_client(monkeypatch) 
     monkeypatch.setattr(redis_cache_mod, "_import_redis", lambda: _fake_redis_module())
 
     plugin = redis_cache_mod.RedisCache(
-        host="example-cache",
+        host="127.0.0.1",
         port=1234,
         db="1",
         username="user",
@@ -402,8 +400,7 @@ def test_redis_cache_warns_for_plain_redis_url(monkeypatch, caplog) -> None:
     with caplog.at_level(logging.WARNING, logger=redis_cache_mod.logger.name):
         redis_cache_mod.RedisCache(url="redis://localhost:6379/0")
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
 
 
@@ -421,8 +418,7 @@ def test_redis_cache_no_warning_for_rediss_url(monkeypatch, caplog) -> None:
     with caplog.at_level(logging.WARNING, logger=redis_cache_mod.logger.name):
         redis_cache_mod.RedisCache(url="rediss://localhost:6379/0")
     assert not any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
 
 
@@ -440,8 +436,7 @@ def test_redis_cache_no_warning_for_unix_url(monkeypatch, caplog) -> None:
     with caplog.at_level(logging.WARNING, logger=redis_cache_mod.logger.name):
         redis_cache_mod.RedisCache(url="unix:///var/run/redis.sock")
     assert not any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
 
 
@@ -459,6 +454,47 @@ def test_redis_cache_warns_for_host_port_config(monkeypatch, caplog) -> None:
     with caplog.at_level(logging.WARNING, logger=redis_cache_mod.logger.name):
         redis_cache_mod.RedisCache(host="localhost", port=6379)
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
+
+
+def test_redis_cache_raises_for_non_loopback_plaintext(monkeypatch) -> None:
+    """Brief: Plaintext Redis configs targeting non-loopback hosts fail closed.
+
+    Inputs:
+      - monkeypatch: installs the fake redis module.
+
+    Outputs:
+      - None; asserts ValueError for a redis:// url and for host/port mode,
+        naming allow_insecure as the acknowledgment knob.
+    """
+    import pytest
+
+    monkeypatch.setattr(redis_cache_mod, "_import_redis", lambda: _fake_redis_module())
+
+    with pytest.raises(ValueError, match="allow_insecure"):
+        redis_cache_mod.RedisCache(url="redis://cache.example:6379/0")
+    with pytest.raises(ValueError, match="allow_insecure"):
+        redis_cache_mod.RedisCache(host="cache.example", port=6379)
+
+
+def test_redis_cache_allow_insecure_ack_logs_error(monkeypatch, caplog) -> None:
+    """Brief: Entry-level allow_insecure admits non-loopback plaintext Redis.
+
+    Inputs:
+      - monkeypatch: installs the fake redis module; caplog captures records.
+
+    Outputs:
+      - None; asserts an ERROR record for the url and host/port forms and
+        that construction succeeds.
+    """
+
+    monkeypatch.setattr(redis_cache_mod, "_import_redis", lambda: _fake_redis_module())
+
+    with caplog.at_level(logging.ERROR, logger=redis_cache_mod.logger.name):
+        redis_cache_mod.RedisCache(url="redis://cache.example:6379/0", allow_insecure=True)
+        redis_cache_mod.RedisCache(host="cache.example", port=6379, allow_insecure="true")
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 2
+    assert all("cache.example" in r.getMessage() for r in errors)
+    assert all("allow_insecure" in r.getMessage() for r in errors)

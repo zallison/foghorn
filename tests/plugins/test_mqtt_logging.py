@@ -39,11 +39,9 @@ def _install_fake_paho_client(monkeypatch):
 
         def tls_set(self, **kwargs):  # type: ignore[no-untyped-def]
             self.tls_calls.append(dict(kwargs))
-            return None
 
         def tls_insecure_set(self, value):  # type: ignore[no-untyped-def]
             self.tls_insecure = bool(value)
-            return None
 
         def connect(self, *_, **__):  # type: ignore[no-untyped-def]
             return 0
@@ -53,11 +51,9 @@ def _install_fake_paho_client(monkeypatch):
 
         def publish(self, topic, payload, qos=0, retain=False):  # type: ignore[no-untyped-def]
             self.publishes.append((topic, payload, qos, retain))
-            return None
 
         def will_set(self, topic, payload, qos=0, retain=False):  # type: ignore[no-untyped-def]
             self.wills.append((topic, payload, qos, retain))
-            return None
 
         def loop_stop(self):  # type: ignore[no-untyped-def]
             return None
@@ -177,3 +173,27 @@ def test_mqtt_logging_credentials_ok_with_tls(monkeypatch) -> None:
     logger = MqttLogging(username="u", password="p", tls=True)
     assert isinstance(logger._client, FakeClient)  # type: ignore[attr-defined]
     assert logger._client.tls_calls  # type: ignore[attr-defined]
+
+
+def test_mqtt_logging_tls_insecure_warns_loudly(monkeypatch, caplog) -> None:
+    """Brief: tls_insecure logs a loud warning about disabled verification.
+
+    Inputs:
+      - monkeypatch: Fake paho client installed; caplog captures records.
+
+    Outputs:
+      - None; asserts tls_insecure_set was called and the warning names the
+        MITM risk.
+    """
+    import logging
+
+    FakeClient, _publishes = _install_fake_paho_client(monkeypatch)
+    import foghorn.plugins.querylog.mqtt_logging as mqtt_mod
+    from foghorn.plugins.querylog.mqtt_logging import MqttLogging
+
+    with caplog.at_level(logging.WARNING, logger=mqtt_mod.logger.name):
+        logger = MqttLogging(tls={"enabled": True, "insecure": True})
+    client = logger._client  # type: ignore[attr-defined]
+    assert isinstance(client, FakeClient)
+    assert client.tls_insecure is True
+    assert any("certificate verification disabled" in r.getMessage() for r in caplog.records)

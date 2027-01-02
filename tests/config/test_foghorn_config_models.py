@@ -11,7 +11,11 @@ from __future__ import annotations
 
 from foghorn.config.models import FoghornConfig, UpstreamHost
 from foghorn.config.models.server import EcsFeatureConfig, ServerConfig
-from foghorn.config.models.upstreams import UpstreamsConfig, UpstreamsHealth
+from foghorn.config.models.upstreams import (
+    UpstreamDoh,
+    UpstreamsConfig,
+    UpstreamsHealth,
+)
 
 
 def test_foghorn_config_requires_server() -> None:
@@ -81,3 +85,40 @@ def test_upstreams_health_and_host_defaults() -> None:
     ups = UpstreamsConfig(endpoints=[host])
     assert ups.strategy == "failover"
     assert ups.max_concurrent == 1
+
+
+def test_upstream_doh_refuses_plaintext_http_to_remote_hosts() -> None:
+    """Brief: DoH upstream http:// URLs fail validation for non-loopback hosts.
+
+    Inputs:
+      - Non-loopback http(s) DoH URLs and loopback/https equivalents.
+
+    Outputs:
+      - None; asserts ValidationError for http:// to remote hosts (hostname
+        and IP forms, case-insensitive scheme) and acceptance for https://
+        and loopback http:// (local testing).
+    """
+    import pytest
+    from pydantic import ValidationError
+
+    for url in (
+        "http://dns.example/dns-query",
+        "http://192.0.2.1:8086/dns-query",
+        "HTTP://dns.example/dns-query",
+        "http://[2001:db8::1]/dns-query",
+    ):
+        with pytest.raises(ValidationError, match="plaintext http"):
+            UpstreamDoh(url=url)
+
+    # https stays the default encrypted posture; loopback http is allowed
+    # for local testing (e.g. a foghorn DoH server on 127.0.0.1).
+    assert UpstreamDoh(url="https://dns.google/dns-query").url == ("https://dns.google/dns-query")
+    assert UpstreamDoh(url="http://127.0.0.1:8086/dns-query").url == (
+        "http://127.0.0.1:8086/dns-query"
+    )
+    assert UpstreamDoh(url="http://localhost/dns-query").url == ("http://localhost/dns-query")
+    assert UpstreamDoh(url="http://[::1]:8086/dns-query").url == ("http://[::1]:8086/dns-query")
+
+    # The refusal also propagates through the endpoints list union.
+    with pytest.raises(ValidationError):
+        UpstreamsConfig(endpoints=[{"transport": "doh", "url": "http://dns.example/dns-query"}])

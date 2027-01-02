@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Any, Dict
+from typing import Any
 
 import pytest
 
@@ -41,7 +41,7 @@ class FakeMemcachedClient:
         self.server = server
         self.connect_timeout = connect_timeout
         self.timeout = timeout
-        self.store: Dict[str, bytes] = {}
+        self.store: dict[str, bytes] = {}
 
     def get(self, key: str) -> bytes | None:
         """Brief: Return a stored value for key.
@@ -543,7 +543,7 @@ def test_memcached_cache_roundtrip_bytes_and_metadata_with_fake_client(
     monkeypatch.setattr(memcached_cache_mod.time, "time", _now)
 
     plugin = memcached_cache_mod.MemcachedCache(
-        host="example-cache",
+        host="127.0.0.1",
         port=12345,
         namespace="foghorn:test:",
         min_cache_ttl=-5,
@@ -586,9 +586,7 @@ def test_memcached_cache_roundtrip_bytes_and_metadata_with_fake_client(
         ("tuple", 123),
     ],
 )
-def test_memcached_cache_roundtrip_safe_serialized_objects(
-    monkeypatch, value: Any
-) -> None:
+def test_memcached_cache_roundtrip_safe_serialized_objects(monkeypatch, value: Any) -> None:
     """Brief: Non-bytes values are safely serialized and returned on get().
 
     Inputs:
@@ -663,19 +661,53 @@ def test_memcached_cache_namespace_and_min_cache_ttl_floor(monkeypatch) -> None:
     assert plugin.min_cache_ttl == 0
 
 
-def test_memcached_cache_warns_plaintext(monkeypatch, caplog) -> None:
-    """Brief: MemcachedCache has no TLS option and always warns.
+def test_memcached_cache_warns_plaintext_for_loopback(monkeypatch, caplog) -> None:
+    """Brief: Loopback memcached (no TLS option) logs a plaintext warning.
 
     Inputs:
-      - monkeypatch: pytest monkeypatch fixture.
+      - monkeypatch: pytest monkeypatch fixture; caplog captures records.
 
     Outputs:
       - None; asserts a 'without TLS' warning naming the missing knob.
     """
 
     with caplog.at_level(logging.WARNING, logger=memcached_cache_mod.logger.name):
-        _make_plugin(monkeypatch, host="example-cache", port=12345)
+        _make_plugin(monkeypatch, host="127.0.0.1", port=12345)
     assert any(
-        r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        for r in caplog.records
+        r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
+
+
+def test_memcached_cache_raises_for_non_loopback_plaintext(monkeypatch) -> None:
+    """Brief: Non-loopback memcached fails closed without an acknowledgment.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture.
+
+    Outputs:
+      - None; asserts ValueError naming allow_insecure (no TLS option exists,
+        so remote memcached must be wrapped in stunnel/VPN or acked).
+    """
+    import pytest
+
+    with pytest.raises(ValueError, match="allow_insecure"):
+        _make_plugin(monkeypatch, host="example-cache", port=12345)
+
+
+def test_memcached_cache_allow_insecure_ack_logs_error(monkeypatch, caplog) -> None:
+    """Brief: Entry-level allow_insecure admits non-loopback memcached.
+
+    Inputs:
+      - monkeypatch: pytest monkeypatch fixture; caplog captures records.
+
+    Outputs:
+      - None; asserts an ERROR record and successful construction.
+    """
+
+    with caplog.at_level(logging.ERROR, logger=memcached_cache_mod.logger.name):
+        plugin = _make_plugin(monkeypatch, host="example-cache", port=12345, allow_insecure=True)
+    assert plugin is not None
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert "example-cache" in errors[0].getMessage()
+    assert "allow_insecure" in errors[0].getMessage()

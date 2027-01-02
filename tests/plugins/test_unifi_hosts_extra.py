@@ -1003,6 +1003,9 @@ def test_load_time_tls_block_types() -> None:
         "ca_file": None,
         "cert_file": None,
         "key_file": None,
+        "ca_secret": None,
+        "cert_secret": None,
+        "key_secret": None,
         "verify_identity": None,
         "tls_name": None,
     }

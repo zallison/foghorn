@@ -100,7 +100,7 @@ def _make_store(monkeypatch, **kwargs: Any) -> influx_mod.InfluxLogging:
         return session
 
     monkeypatch.setattr(influx_mod, "requests", types.SimpleNamespace(Session=_factory))
-    return influx_mod.InfluxLogging("http://example.invalid/write", **kwargs)
+    return influx_mod.InfluxLogging("http://127.0.0.1:8086/write", **kwargs)
 
 
 def test_format_line_protocol_without_fields_defaults_count() -> None:
@@ -188,7 +188,7 @@ def test_session_init_failure_marks_unhealthy(monkeypatch) -> None:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(influx_mod, "requests", types.SimpleNamespace(Session=_boom))
-    store = influx_mod.InfluxLogging("http://example.invalid/write")
+    store = influx_mod.InfluxLogging("http://127.0.0.1:8086/write")
     assert store._session is None
     assert store.health_check() is False
 

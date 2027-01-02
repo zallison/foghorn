@@ -5,10 +5,10 @@ import importlib
 import logging
 import pickle
 import time
-from typing import Any, Optional, Tuple
+from typing import Any
 
-from foghorn.plugins.connection_warnings import warn_plaintext_connection
-from foghorn.utils.type_coercion import as_int
+from foghorn.plugins.connection_warnings import note_plaintext_target
+from foghorn.utils.type_coercion import as_bool, as_int
 
 from .base import CachePlugin, cache_aliases
 from .safe_codec import (
@@ -44,7 +44,7 @@ def _import_pymemcache() -> Any:
         ) from exc
 
 
-def _stable_digest_for_key(key: Tuple[str, int]) -> str:
+def _stable_digest_for_key(key: tuple[str, int]) -> str:
     """Brief: Create a stable digest for a CachePlugin key.
 
     Inputs:
@@ -61,7 +61,7 @@ def _stable_digest_for_key(key: Tuple[str, int]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _encode_value(value: Any) -> Tuple[bytes, int]:
+def _encode_value(value: Any) -> tuple[bytes, int]:
     """Brief: Encode a cache value for Memcached storage.
 
     Inputs:
@@ -114,6 +114,11 @@ class MemcachedCache(CachePlugin):
           - connect_timeout (float|None): Optional connect timeout seconds.
           - timeout (float|None): Optional operation timeout seconds.
           - min_cache_ttl (int): Optional cache TTL floor used by the resolver.
+          - allow_insecure (bool): Acknowledge plaintext connections to
+            non-loopback hosts (default False). Memcached has no TLS option,
+            so a non-loopback host raises unless this is true (then an ERROR
+            is logged); loopback hosts log a WARNING. Wrap remote memcached
+            in stunnel/VPN or prefer a TLS-capable backend (redis rediss://).
 
     Outputs:
       - MemcachedCache instance.
@@ -147,6 +152,18 @@ class MemcachedCache(CachePlugin):
         host = str(config.get("host", "127.0.0.1") or "127.0.0.1")
         port = as_int(config.get("port", 11211)) or 11211
 
+        # pymemcache has no TLS support, so every memcached connection is
+        # plaintext; non-loopback targets fail closed unless acknowledged.
+        note_plaintext_target(
+            logger,
+            "Memcached cache backend",
+            host,
+            "foghorn has no TLS option for memcached yet (pymemcache cannot "
+            "encrypt; wrap remote memcached in stunnel/VPN or use a TLS "
+            "capable backend)",
+            allow_insecure=as_bool(config.get("allow_insecure"), default=False),
+        )
+
         connect_timeout = config.get("connect_timeout")
         if connect_timeout is None:
             connect_timeout = 5.0
@@ -159,11 +176,6 @@ class MemcachedCache(CachePlugin):
             (host, port),
             connect_timeout=connect_timeout,
             timeout=timeout,
-        )
-        warn_plaintext_connection(
-            logger,
-            "Memcached cache backend",
-            "foghorn has no TLS option for memcached yet",
         )
 
     def validate_connection(self) -> bool:
@@ -179,10 +191,11 @@ class MemcachedCache(CachePlugin):
         try:
             self._client.version()
             return True
-        except Exception:  # pragma: no cover - defensive probe failure path
+        except Exception as exc:  # pragma: no cover - defensive probe failure path
+            logger.debug("memcached version probe failed: %s", exc, exc_info=True)
             return False
 
-    def _mem_key(self, key: Tuple[str, int]) -> str:
+    def _mem_key(self, key: tuple[str, int]) -> str:
         """Brief: Map a CachePlugin key to a Memcached key.
 
         Inputs:
@@ -194,7 +207,7 @@ class MemcachedCache(CachePlugin):
 
         return f"{self.namespace}{_stable_digest_for_key(key)}"
 
-    def get(self, key: Tuple[str, int]) -> Any | None:
+    def get(self, key: tuple[str, int]) -> Any | None:
         """Brief: Lookup a cached entry.
 
         Inputs:
@@ -207,9 +220,7 @@ class MemcachedCache(CachePlugin):
         value, _seconds_remaining, _ttl = self.get_with_meta(key)
         return value
 
-    def get_with_meta(
-        self, key: Tuple[str, int]
-    ) -> Tuple[Any | None, Optional[float], Optional[int]]:
+    def get_with_meta(self, key: tuple[str, int]) -> tuple[Any | None, float | None, int | None]:
         """Brief: Lookup a cached entry and return metadata.
 
         Inputs:
@@ -226,7 +237,8 @@ class MemcachedCache(CachePlugin):
         mem_key = self._mem_key(key)
         try:
             blob = self._client.get(mem_key)
-        except Exception:
+        except Exception as exc:
+            logger.debug("memcached cache get failed: %s", exc, exc_info=True)
             return None, None, None
 
         if not blob:
@@ -234,12 +246,13 @@ class MemcachedCache(CachePlugin):
 
         try:
             envelope = safe_deserialize(bytes(blob))
-        except Exception:
+        except Exception as exc:
             # Corrupted entry: treat as miss and best-effort delete.
+            logger.debug("memcached cache entry decode failed: %s", exc, exc_info=True)
             try:
                 self._client.delete(mem_key)
-            except Exception:  # pragma: nocover - best-effort cleanup path
-                pass
+            except Exception as exc:  # pragma: nocover - best-effort cleanup path
+                logger.debug("memcached cleanup delete failed: %s", exc, exc_info=True)
             return None, None, None
 
         payload = envelope.get("v")
@@ -247,14 +260,15 @@ class MemcachedCache(CachePlugin):
         ttl_original_raw = envelope.get("ttl")
         created_at_raw = envelope.get("created_at")
 
-        ttl_original: Optional[int] = None
+        ttl_original: int | None = None
         try:
             if ttl_original_raw is not None:
                 ttl_original = int(ttl_original_raw)
-        except Exception:
+        except Exception as exc:
+            logger.debug("memcached cache TTL parse failed: %s", exc, exc_info=True)
             ttl_original = None
 
-        seconds_remaining: Optional[float] = None
+        seconds_remaining: float | None = None
         try:
             if ttl_original is not None and created_at_raw is not None:
                 created_at = float(created_at_raw)
@@ -264,11 +278,12 @@ class MemcachedCache(CachePlugin):
                     # Treat as expired and best-effort delete.
                     try:
                         self._client.delete(mem_key)
-                    except Exception:  # pragma: nocover - best-effort cleanup path
-                        pass
+                    except Exception as exc:  # pragma: nocover - best-effort cleanup path
+                        logger.debug("memcached cleanup delete failed: %s", exc, exc_info=True)
                     return None, None, None
                 seconds_remaining = float(delta)
-        except Exception:
+        except Exception as exc:
+            logger.debug("memcached cache TTL derivation failed: %s", exc, exc_info=True)
             seconds_remaining = None
 
         if payload is None:
@@ -276,16 +291,17 @@ class MemcachedCache(CachePlugin):
 
         try:
             value = _decode_value(bytes(payload), int(is_pickle))
-        except Exception:
+        except Exception as exc:
+            logger.debug("memcached cache entry decode failed: %s", exc, exc_info=True)
             try:
                 self._client.delete(mem_key)
-            except Exception:  # pragma: nocover - best-effort cleanup path
-                pass
+            except Exception as exc:  # pragma: nocover - best-effort cleanup path
+                logger.debug("memcached cleanup delete failed: %s", exc, exc_info=True)
             return None, None, None
 
         return value, seconds_remaining, ttl_original
 
-    def set(self, key: Tuple[str, int], ttl: int, value: Any) -> None:
+    def set(self, key: tuple[str, int], ttl: int, value: Any) -> None:
         """Brief: Store a value under key with a TTL.
 
         Inputs:
@@ -317,8 +333,9 @@ class MemcachedCache(CachePlugin):
         try:
             blob = safe_serialize(envelope)
             self._client.set(mem_key, blob, expire=ttl_int)
-        except Exception:
+        except Exception as exc:
             # Best-effort only; failures are treated as cache miss.
+            logger.debug("memcached cache set failed: %s", exc, exc_info=True)
             return
 
     def purge(self) -> int:

@@ -5,13 +5,14 @@ import hashlib
 import importlib
 import logging
 import pickle
-from typing import Any, Optional, Tuple
+from typing import Any
 
 from foghorn.plugins.connection_warnings import (
     mongo_plaintext_reason,
-    warn_plaintext_connection,
+    mongo_uri_hosts,
+    note_plaintext_target,
 )
-from foghorn.utils.type_coercion import as_int
+from foghorn.utils.type_coercion import as_bool, as_int
 
 from .base import CachePlugin, cache_aliases
 from .safe_codec import (
@@ -47,7 +48,7 @@ def _import_pymongo() -> Any:
         ) from exc
 
 
-def _stable_digest_for_key(key: Tuple[str, int]) -> str:
+def _stable_digest_for_key(key: tuple[str, int]) -> str:
     """Brief: Create a stable digest for a CachePlugin key.
 
     Inputs:
@@ -64,7 +65,7 @@ def _stable_digest_for_key(key: Tuple[str, int]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _encode_value(value: Any) -> Tuple[bytes, int]:
+def _encode_value(value: Any) -> tuple[bytes, int]:
     """Brief: Encode a cache value for MongoDB storage.
 
     Inputs:
@@ -118,6 +119,11 @@ class MongoDBCache(CachePlugin):
           - database (str): Database name (default 'foghorn_cache').
           - collection (str): Collection name (default 'dns_cache').
           - min_cache_ttl (int): Optional cache TTL floor used by the resolver.
+          - allow_insecure (bool): Acknowledge plaintext connections to
+            non-loopback seeds (default False). Enable TLS with 'tls=true'
+            in the uri or a tls*/ssl* connect option; without it, a
+            non-loopback plaintext target raises unless this is true (then
+            an ERROR is logged). Loopback plaintext targets log a WARNING.
 
     Outputs:
       - MongoDBCache instance.
@@ -159,11 +165,21 @@ class MongoDBCache(CachePlugin):
         if not isinstance(collection, str) or not collection.strip():
             collection = "dns_cache"
 
-        pymongo = _import_pymongo()
-        self._client = pymongo.MongoClient(uri)
+        # Fail closed on plaintext to non-loopback seeds unless acknowledged,
+        # before any connection is opened.
         plaintext_reason = mongo_plaintext_reason(uri)
         if plaintext_reason:
-            warn_plaintext_connection(logger, "MongoDB cache backend", plaintext_reason)
+            hosts = mongo_uri_hosts(uri)
+            note_plaintext_target(
+                logger,
+                "MongoDB cache backend",
+                ", ".join(hosts) or "<unparseable uri>",
+                plaintext_reason,
+                allow_insecure=as_bool(config.get("allow_insecure"), default=False),
+            )
+
+        pymongo = _import_pymongo()
+        self._client = pymongo.MongoClient(uri)
         self._collection = self._client[str(database)][str(collection)]
 
         # Best-effort creation of a TTL index on expires_at. MongoDB will use
@@ -171,8 +187,8 @@ class MongoDBCache(CachePlugin):
         # documents; purge() also does a manual best-effort cleanup.
         try:
             self._collection.create_index("expires_at", expireAfterSeconds=0)
-        except Exception:  # pragma: no cover - defensive index creation
-            pass
+        except Exception as exc:  # pragma: no cover - defensive index creation
+            logger.debug("mongodb cache index creation failed: %s", exc, exc_info=True)
 
     def validate_connection(self) -> bool:
         """Brief: Return True when the configured cache backend is reachable.
@@ -187,10 +203,11 @@ class MongoDBCache(CachePlugin):
         try:
             self._client.admin.command("ping")
             return True
-        except Exception:  # pragma: no cover - defensive probe failure path
+        except Exception as exc:  # pragma: no cover - defensive probe failure path
+            logger.debug("mongodb cache probe failed: %s", exc, exc_info=True)
             return False
 
-    def _mongo_id_for_key(self, key: Tuple[str, int]) -> str:
+    def _mongo_id_for_key(self, key: tuple[str, int]) -> str:
         """Brief: Map a CachePlugin key to a MongoDB _id value.
 
         Inputs:
@@ -202,7 +219,7 @@ class MongoDBCache(CachePlugin):
 
         return _stable_digest_for_key(key)
 
-    def get(self, key: Tuple[str, int]) -> Any | None:
+    def get(self, key: tuple[str, int]) -> Any | None:
         """Brief: Lookup a cached entry.
 
         Inputs:
@@ -218,20 +235,21 @@ class MongoDBCache(CachePlugin):
                 {"_id": doc_id},
                 projection={"value": 1, "is_pickle": 1, "expires_at": 1},
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("mongodb cache lookup failed: %s", exc, exc_info=True)
             return None
 
         if not doc:
             return None
 
         expires_at = doc.get("expires_at")
-        now = _dt.datetime.utcnow()
+        now = _dt.datetime.utcnow()  # noqa: DTZ003 - naive UTC matches pymongo default
         if isinstance(expires_at, _dt.datetime) and expires_at <= now:
             # Treat as expired and best-effort delete.
             try:
                 self._collection.delete_one({"_id": doc_id})
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("mongodb cleanup delete failed: %s", exc, exc_info=True)
             return None
 
         payload = doc.get("value")
@@ -241,16 +259,15 @@ class MongoDBCache(CachePlugin):
 
         try:
             return _decode_value(bytes(payload), int(is_pickle))
-        except Exception:
+        except Exception as exc:
+            logger.debug("mongodb cache entry decode failed: %s", exc, exc_info=True)
             try:
                 self._collection.delete_one({"_id": doc_id})
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("mongodb cleanup delete failed: %s", exc, exc_info=True)
             return None
 
-    def get_with_meta(
-        self, key: Tuple[str, int]
-    ) -> Tuple[Any | None, Optional[float], Optional[int]]:
+    def get_with_meta(self, key: tuple[str, int]) -> tuple[Any | None, float | None, int | None]:
         """Brief: Lookup a cached entry and return metadata.
 
         Inputs:
@@ -266,30 +283,32 @@ class MongoDBCache(CachePlugin):
                 {"_id": doc_id},
                 projection={"value": 1, "is_pickle": 1, "expires_at": 1, "ttl": 1},
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("mongodb cache lookup failed: %s", exc, exc_info=True)
             return None, None, None
 
         if not doc:
             return None, None, None
 
-        now = _dt.datetime.utcnow()
+        now = _dt.datetime.utcnow()  # noqa: DTZ003 - naive UTC matches pymongo default
         expires_at = doc.get("expires_at")
-        ttl_original: Optional[int] = None
+        ttl_original: int | None = None
         if "ttl" in doc and doc["ttl"] is not None:
             try:
                 ttl_original = int(doc["ttl"])
-            except Exception:
+            except Exception as exc:
+                logger.debug("mongodb cache TTL parse failed: %s", exc, exc_info=True)
                 ttl_original = None
 
-        seconds_remaining: Optional[float] = None
+        seconds_remaining: float | None = None
         if isinstance(expires_at, _dt.datetime):
             delta = (expires_at - now).total_seconds()
             if delta <= 0:
                 # Expired; treat as miss and best-effort delete.
                 try:
                     self._collection.delete_one({"_id": doc_id})
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("mongodb cleanup delete failed: %s", exc, exc_info=True)
                 return None, None, None
             seconds_remaining = float(delta)
 
@@ -300,16 +319,17 @@ class MongoDBCache(CachePlugin):
 
         try:
             value = _decode_value(bytes(payload), int(is_pickle))
-        except Exception:
+        except Exception as exc:
+            logger.debug("mongodb cache entry decode failed: %s", exc, exc_info=True)
             try:
                 self._collection.delete_one({"_id": doc_id})
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("mongodb cleanup delete failed: %s", exc, exc_info=True)
             return None, None, None
 
         return value, seconds_remaining, ttl_original
 
-    def set(self, key: Tuple[str, int], ttl: int, value: Any) -> None:
+    def set(self, key: tuple[str, int], ttl: int, value: Any) -> None:
         """Brief: Store a value under key with a TTL.
 
         Inputs:
@@ -328,7 +348,7 @@ class MongoDBCache(CachePlugin):
         doc_id = self._mongo_id_for_key(key)
         payload, is_pickle = _encode_value(value)
 
-        now = _dt.datetime.utcnow()
+        now = _dt.datetime.utcnow()  # noqa: DTZ003 - naive UTC matches pymongo default
         expires_at = now + _dt.timedelta(seconds=ttl_int)
 
         doc = {
@@ -341,8 +361,9 @@ class MongoDBCache(CachePlugin):
 
         try:
             self._collection.replace_one({"_id": doc_id}, doc, upsert=True)
-        except Exception:
+        except Exception as exc:
             # Best-effort only; failures are treated as cache miss.
+            logger.debug("mongodb cache set failed: %s", exc, exc_info=True)
             return
 
     def purge(self) -> int:
@@ -360,13 +381,15 @@ class MongoDBCache(CachePlugin):
             entries whose expires_at is in the past.
         """
 
-        now = _dt.datetime.utcnow()
+        now = _dt.datetime.utcnow()  # noqa: DTZ003 - naive UTC matches pymongo default
         try:
             result = self._collection.delete_many({"expires_at": {"$lte": now}})
-        except Exception:
+        except Exception as exc:
+            logger.debug("mongodb purge delete failed: %s", exc, exc_info=True)
             return 0
         deleted = getattr(result, "deleted_count", None)
         try:
             return int(deleted) if deleted is not None else 0
-        except Exception:
+        except Exception as exc:
+            logger.debug("mongodb purge count parse failed: %s", exc, exc_info=True)
             return 0

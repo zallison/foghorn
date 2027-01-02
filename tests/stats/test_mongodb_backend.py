@@ -12,12 +12,13 @@ from __future__ import annotations
 import logging
 import sys
 import types
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from collections.abc import Iterable
+from typing import Any
 
 import pytest
+
 import foghorn.plugins.querylog.mongodb as mongo_mod
 from foghorn.plugins.querylog.base import BaseStatsStore
-
 from foghorn.plugins.querylog.mongodb import MongoStatsStore
 
 
@@ -36,35 +37,31 @@ class _FakeCollection:
     def __init__(self, name: str) -> None:
         self.name = name
         # For counts, we model documents as mapping (scope, key) -> int value.
-        self.counts: Dict[Tuple[str, str], int] = {}
+        self.counts: dict[tuple[str, str], int] = {}
         # For query_log, we track number of rows for presence checks.
         self.query_log_rows: int = 0
         self.insert_many_calls: int = 0
-        self.created_indexes: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []
-        self.deleted_filters: List[Dict[str, Any]] = []
-        self.last_count_filter: Dict[str, Any] | None = None
-        self.last_find_filter: Dict[str, Any] | None = None
-        self.last_find_projection: Dict[str, Any] | None = None
-        self.last_aggregate_pipeline: List[Dict[str, Any]] | None = None
+        self.created_indexes: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+        self.deleted_filters: list[dict[str, Any]] = []
+        self.last_count_filter: dict[str, Any] | None = None
+        self.last_find_filter: dict[str, Any] | None = None
+        self.last_find_projection: dict[str, Any] | None = None
+        self.last_aggregate_pipeline: list[dict[str, Any]] | None = None
         # Pre-baked rows for select_query_log tests.
-        self.select_docs: List[Dict[str, Any]] | None = None
+        self.select_docs: list[dict[str, Any]] | None = None
         # Pre-baked rows for aggregate_query_log_counts tests.
-        self.aggregate_rows_nogroup: List[Tuple[int, int]] | None = None
-        self.aggregate_rows_group: List[Tuple[int, Optional[str], int]] | None = None
+        self.aggregate_rows_nogroup: list[tuple[int, int]] | None = None
+        self.aggregate_rows_group: list[tuple[int, str | None, int]] | None = None
         # Pre-baked rows for rebuild_counts_from_query_log tests.
-        self.rebuild_docs: List[Dict[str, Any]] | None = None
+        self.rebuild_docs: list[dict[str, Any]] | None = None
 
     # Schema helpers ---------------------------------------------------------
-    def create_index(self, *args: Any, **kwargs: Any) -> None:  # noqa: D401
+    def create_index(self, *args: Any, **kwargs: Any) -> None:
         """Brief: Index creation is a no-op for the fake collection."""
         self.created_indexes.append((tuple(args), dict(kwargs)))
 
-        return None
-
     # Counts helpers ---------------------------------------------------------
-    def update_one(
-        self, flt: Dict[str, Any], update: Dict[str, Any], upsert: bool = False
-    ) -> None:  # noqa: D401
+    def update_one(self, flt: dict[str, Any], update: dict[str, Any], upsert: bool = False) -> None:
         """Brief: Apply $inc/$set updates against the in-memory counts mapping.
 
         Inputs:
@@ -88,8 +85,8 @@ class _FakeCollection:
         self.counts[(scope, key)] = cur
 
     def find_one(
-        self, flt: Dict[str, Any] | None = None, proj: Dict[str, Any] | None = None
-    ) -> Optional[Dict[str, Any]]:  # noqa: D401
+        self, flt: dict[str, Any] | None = None, proj: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
         """Brief: Return a single document from counts or query_log.
 
         Inputs:
@@ -107,8 +104,8 @@ class _FakeCollection:
         return None
 
     def find(
-        self, flt: Dict[str, Any] | None = None, proj: Dict[str, Any] | None = None
-    ) -> "_FakeCursor":  # noqa: D401
+        self, flt: dict[str, Any] | None = None, proj: dict[str, Any] | None = None
+    ) -> _FakeCursor:
         """Brief: Return a cursor over synthetic documents.
 
         Inputs:
@@ -123,7 +120,7 @@ class _FakeCollection:
 
         if self.name == "counts":
             # Used by export_counts; synthesise docs from the mapping.
-            docs: List[Dict[str, Any]] = []
+            docs: list[dict[str, Any]] = []
             for (scope, key), value in self.counts.items():
                 docs.append({"scope": scope, "key": key, "value": value})
             return _FakeCursor(docs)
@@ -136,7 +133,7 @@ class _FakeCollection:
         return _FakeCursor([])
 
     # Query-log helpers ------------------------------------------------------
-    def insert_one(self, doc: Dict[str, Any]) -> None:  # noqa: D401
+    def insert_one(self, doc: dict[str, Any]) -> None:
         """Brief: Record that a query_log document was inserted.
 
         Inputs:
@@ -149,7 +146,7 @@ class _FakeCollection:
         if self.name == "query_log":
             self.query_log_rows += 1
 
-    def insert_many(self, docs: List[Dict[str, Any]]) -> None:  # noqa: D401
+    def insert_many(self, docs: list[dict[str, Any]]) -> None:
         """Brief: Record a batched query_log insert operation.
 
         Inputs:
@@ -163,7 +160,7 @@ class _FakeCollection:
             self.insert_many_calls += 1
             self.query_log_rows += len(list(docs))
 
-    def count_documents(self, flt: Dict[str, Any]) -> int:  # noqa: D401
+    def count_documents(self, flt: dict[str, Any]) -> int:
         """Brief: Return the number of documents matching the filter.
 
         Inputs:
@@ -180,7 +177,7 @@ class _FakeCollection:
             return len(self.select_docs)
         return 0
 
-    def delete_many(self, flt: Dict[str, Any]) -> None:  # noqa: D401
+    def delete_many(self, flt: dict[str, Any]) -> None:
         """Brief: Delete documents matching the filter from the fake collection.
 
         Inputs:
@@ -197,11 +194,9 @@ class _FakeCollection:
         elif self.name == "query_log":
             # For rebuilds we do not currently delete query_log rows.
             # Keep this as a no-op for tests.
-            return None
+            return
 
-    def aggregate(
-        self, pipeline: Iterable[Dict[str, Any]]
-    ) -> Iterable[Dict[str, Any]]:  # noqa: D401
+    def aggregate(self, pipeline: Iterable[dict[str, Any]]) -> Iterable[dict[str, Any]]:
         """Brief: Return preconfigured aggregate rows.
 
         Inputs:
@@ -237,27 +232,27 @@ class _FakeCursor:
       - Cursor supporting iteration, sort(), skip(), and limit().
     """
 
-    def __init__(self, docs: List[Dict[str, Any]]) -> None:
+    def __init__(self, docs: list[dict[str, Any]]) -> None:
         self._docs = list(docs)
 
     # Iteration --------------------------------------------------------------
-    def __iter__(self) -> "_FakeCursor":  # noqa: D401
+    def __iter__(self) -> _FakeCursor:
         """Iterate over the buffered documents."""
 
         return iter(self._docs)  # type: ignore[return-value]
 
     # Chainable operations used by MongoStatsStore ---------------------------
-    def sort(self, _spec: List[Tuple[str, int]]) -> "_FakeCursor":  # noqa: D401
+    def sort(self, _spec: list[tuple[str, int]]) -> _FakeCursor:
         """Brief: Sorting is a no-op for the fake cursor."""
 
         return self
 
-    def skip(self, _n: int) -> "_FakeCursor":  # noqa: D401
+    def skip(self, _n: int) -> _FakeCursor:
         """Brief: Skipping is a no-op for the fake cursor in tests."""
 
         return self
 
-    def limit(self, _n: int) -> "_FakeCursor":  # noqa: D401
+    def limit(self, _n: int) -> _FakeCursor:
         """Brief: Limiting is a no-op for the fake cursor in tests."""
 
         return self
@@ -274,9 +269,9 @@ class _FakeDB:
     """
 
     def __init__(self) -> None:
-        self._collections: Dict[str, _FakeCollection] = {}
+        self._collections: dict[str, _FakeCollection] = {}
 
-    def __getitem__(self, name: str) -> _FakeCollection:  # noqa: D401
+    def __getitem__(self, name: str) -> _FakeCollection:
         """Return an existing collection or create a new one by name."""
 
         if name not in self._collections:
@@ -295,9 +290,9 @@ class _FakeAdmin:
     """
 
     def __init__(self) -> None:
-        self.calls: Dict[str, int] = {}
+        self.calls: dict[str, int] = {}
 
-    def command(self, name: str) -> Dict[str, Any]:  # noqa: D401
+    def command(self, name: str) -> dict[str, Any]:
         """Record that a command was invoked and return a dummy reply."""
 
         self.calls[name] = self.calls.get(name, 0) + 1
@@ -320,18 +315,18 @@ class _FakeMongoClient:
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._args = list(args)
         self.kwargs = dict(kwargs)
-        self.databases: Dict[str, _FakeDB] = {}
+        self.databases: dict[str, _FakeDB] = {}
         self.closed = False
         self.admin = _FakeAdmin()
 
-    def __getitem__(self, name: str) -> _FakeDB:  # noqa: D401
+    def __getitem__(self, name: str) -> _FakeDB:
         """Return or create a fake database by name."""
 
         if name not in self.databases:
             self.databases[name] = _FakeDB()
         return self.databases[name]
 
-    def close(self) -> None:  # noqa: D401
+    def close(self) -> None:
         """Mark the client as closed."""
 
         self.closed = True
@@ -365,7 +360,7 @@ def _make_backend(
       - MongoStatsStore instance with an in-memory _FakeMongoClient.
     """
 
-    base: Dict[str, Any] = {
+    base: dict[str, Any] = {
         "uri": "mongodb://example/",
         "database": "db",
         "connect_kwargs": {"tls": True},
@@ -431,7 +426,7 @@ def test_health_check_true_and_false(fake_mongo_driver, monkeypatch) -> None:  #
         def __init__(self) -> None:
             self.admin = self
 
-        def command(self, _name: str) -> Dict[str, Any]:  # noqa: D401
+        def command(self, _name: str) -> dict[str, Any]:
             """Always raise to simulate a connectivity failure."""
 
             raise RuntimeError("boom")
@@ -722,7 +717,7 @@ def test_rebuild_counts_from_query_log(fake_mongo_driver) -> None:  # type: igno
     assert counts["domains"]["example.com"] == 1
     assert counts["sub_domains"]["www.example.com"] == 1
     # Upstreams
-    assert any(k.startswith("up1|") for k in counts["upstreams"].keys())
+    assert any(k.startswith("up1|") for k in counts["upstreams"])
     # DNSSEC
     assert counts["totals"]["dnssec_secure"] == 1
 
@@ -740,7 +735,7 @@ def test_rebuild_counts_if_needed_branches(fake_mongo_driver, monkeypatch) -> No
 
     backend = _make_backend(fake_mongo_driver)
 
-    calls: Dict[str, int] = {"rebuild": 0}
+    calls: dict[str, int] = {"rebuild": 0}
 
     def fake_rebuild(logger_obj=None) -> None:  # type: ignore[no-untyped-def]
         calls["rebuild"] += 1
@@ -1045,7 +1040,7 @@ def test_apply_query_log_retention_applies_cutoff_and_record_limit(
     backend = _make_backend(fake_mongo_driver)
     client: _FakeMongoClient = backend._client  # type: ignore[assignment]
     qcoll: _FakeCollection = client.databases["db"]["query_log"]
-    prune_calls: List[int] = []
+    prune_calls: list[int] = []
 
     backend._query_log_retention_days = 1.0
     backend._query_log_retention_max_records = 7
@@ -1117,23 +1112,23 @@ class _PruneCursor:
       - Cursor with sort(), skip(), limit(), and iteration support.
     """
 
-    def __init__(self, docs: List[Dict[str, Any] | object]) -> None:
+    def __init__(self, docs: list[dict[str, Any] | object]) -> None:
         self._docs = list(docs)
         self._skip = 0
-        self._limit: Optional[int] = None
+        self._limit: int | None = None
 
-    def sort(self, _spec: List[Tuple[str, int]]) -> "_PruneCursor":
+    def sort(self, _spec: list[tuple[str, int]]) -> _PruneCursor:
         """Brief: Sorting is intentionally a no-op for this test helper."""
 
         return self
 
-    def skip(self, n: int) -> "_PruneCursor":
+    def skip(self, n: int) -> _PruneCursor:
         """Brief: Record skip offset for iteration slicing."""
 
         self._skip = int(n)
         return self
 
-    def limit(self, n: int) -> "_PruneCursor":
+    def limit(self, n: int) -> _PruneCursor:
         """Brief: Record iteration limit for slicing."""
 
         self._limit = int(n)
@@ -1227,13 +1222,13 @@ def test_estimate_query_log_doc_bytes_handles_none_and_non_string() -> None:
     }
     expected = (
         64
-        + len("1.2.3.4".encode("utf-8"))
-        + len("A".encode("utf-8"))
-        + len("7".encode("utf-8"))
-        + len("NOERROR".encode("utf-8"))
-        + len("boom".encode("utf-8"))
-        + len("123".encode("utf-8"))
-        + len("{}".encode("utf-8"))
+        + len(b"1.2.3.4")
+        + len(b"A")
+        + len(b"7")
+        + len(b"NOERROR")
+        + len(b"boom")
+        + len(b"123")
+        + len(b"{}")
     )
     assert MongoStatsStore._estimate_query_log_doc_bytes(payload) == expected
 
@@ -1468,8 +1463,8 @@ def test_rebuild_counts_from_query_log_branch_matrix(
     assert counts["upstreams"]["up4|success|NOERROR"] == 1
 
 
-def test_init_warns_without_tls_options(fake_mongo_driver, caplog) -> None:  # type: ignore[no-untyped-def]
-    """Brief: MongoStatsStore warns when neither uri nor kwargs request TLS.
+def test_init_warns_without_tls_options_for_loopback(fake_mongo_driver, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Brief: Loopback Mongo without TLS options logs a plaintext warning.
 
     Inputs:
       - fake_mongo_driver: fixture installing the fake pymongo driver.
@@ -1481,12 +1476,54 @@ def test_init_warns_without_tls_options(fake_mongo_driver, caplog) -> None:  # t
     with caplog.at_level(logging.WARNING, logger=mongo_mod.logger.name):
         _make_backend(
             fake_mongo_driver,
-            uri="mongodb://example/",
+            uri="mongodb://localhost/",
             connect_kwargs=None,
         )
     assert any(
         r.levelno == logging.WARNING and "without TLS" in r.getMessage() for r in caplog.records
     )
+
+
+def test_init_raises_without_tls_options_for_non_loopback(fake_mongo_driver) -> None:  # type: ignore[no-untyped-def]
+    """Brief: Non-loopback plaintext Mongo fails closed without an ack.
+
+    Inputs:
+      - fake_mongo_driver: fixture installing the fake pymongo driver.
+
+    Outputs:
+      - None; asserts ValueError naming allow_insecure for the remote seed.
+    """
+    import pytest
+
+    with pytest.raises(ValueError, match="allow_insecure"):
+        _make_backend(
+            fake_mongo_driver,
+            uri="mongodb://example/",
+            connect_kwargs=None,
+        )
+
+
+def test_init_allow_insecure_ack_logs_error(fake_mongo_driver, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Brief: Entry-level allow_insecure admits non-loopback plaintext Mongo.
+
+    Inputs:
+      - fake_mongo_driver: fixture installing the fake pymongo driver.
+
+    Outputs:
+      - None; asserts an ERROR record naming the seed and the ack knob.
+    """
+
+    with caplog.at_level(logging.ERROR, logger=mongo_mod.logger.name):
+        _make_backend(
+            fake_mongo_driver,
+            uri="mongodb://example/",
+            connect_kwargs=None,
+            allow_insecure=True,
+        )
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert "example" in errors[0].getMessage()
+    assert "allow_insecure" in errors[0].getMessage()
 
 
 def test_init_no_warning_with_uri_tls_option(fake_mongo_driver, caplog) -> None:  # type: ignore[no-untyped-def]

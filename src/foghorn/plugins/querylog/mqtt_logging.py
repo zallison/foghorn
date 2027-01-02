@@ -23,10 +23,11 @@ import json
 import logging
 import socket
 import time
-from typing import Any, Dict, Optional
+from typing import Any
 
-from foghorn.plugins.connection_warnings import warn_plaintext_connection
+from foghorn.plugins.connection_warnings import note_plaintext_target
 from foghorn.plugins.db_drivers import import_mqtt_driver
+from foghorn.utils.type_coercion import as_bool
 
 from .base import BaseStatsStore
 
@@ -64,6 +65,11 @@ class MqttLogging(BaseStatsStore):
         tls / tls_enabled / ca_certs / certfile / keyfile / tls_insecure:
             TLS controls. Credentials require TLS (fail closed). Port 8883 or
             any cert path also enables TLS. Uses paho ``tls_set()``.
+            ``tls_insecure`` disables certificate verification (loud warning).
+        allow_insecure: Acknowledge plaintext publishing to a non-loopback
+            broker (default False). Without TLS, a non-loopback host raises
+            unless this is true (then an ERROR is logged); loopback plaintext
+            logs a WARNING. Credentials always require TLS.
 
     Outputs:
         Initialized MqttLogging instance connected to the broker and
@@ -72,26 +78,27 @@ class MqttLogging(BaseStatsStore):
 
     def __init__(
         self,
-        host: str = "*********",
+        host: str = "127.0.0.1",
         port: int = 1883,
         topic: str = "foghorn/query_log",
-        client_id: Optional[str] = None,
-        username: Optional[str] = None,
-        password: Optional[str] = None,
+        client_id: str | None = None,
+        username: str | None = None,
+        password: str | None = None,
         keepalive: int = 60,
         qos: int = 1,
         retain: bool = False,
-        connect_kwargs: Optional[Dict[str, Any]] = None,
+        connect_kwargs: dict[str, Any] | None = None,
         async_logging: bool = True,
         max_logging_queue: int = 16384,
-        retention_max_records: Optional[int] = None,
-        retention_days: Optional[float] = None,
-        tls: Optional[Dict[str, Any] | bool] = None,
-        tls_enabled: Optional[bool] = None,
-        ca_certs: Optional[str] = None,
-        certfile: Optional[str] = None,
-        keyfile: Optional[str] = None,
+        retention_max_records: int | None = None,
+        retention_days: float | None = None,
+        tls: dict[str, Any] | bool | None = None,
+        tls_enabled: bool | None = None,
+        ca_certs: str | None = None,
+        certfile: str | None = None,
+        keyfile: str | None = None,
         tls_insecure: bool = False,
+        allow_insecure: bool = False,
         **_: Any,
     ) -> None:
         mqtt = import_mqtt_driver()
@@ -112,6 +119,10 @@ class MqttLogging(BaseStatsStore):
         try:
             self._max_logging_queue = int(max_logging_queue)
         except Exception:
+            logger.warning(
+                "MqttLogging: invalid max_logging_queue; falling back to 16384",
+                exc_info=True,
+            )
             self._max_logging_queue = 16384
         if retention_max_records is not None or retention_days is not None:
             logger.debug(
@@ -121,7 +132,7 @@ class MqttLogging(BaseStatsStore):
             )
 
         # Normalize TLS options. Credentials must never ride cleartext MQTT.
-        tls_cfg: Dict[str, Any] = {}
+        tls_cfg: dict[str, Any] = {}
         if isinstance(tls, dict):
             tls_cfg = dict(tls)
         elif tls is True:
@@ -154,9 +165,20 @@ class MqttLogging(BaseStatsStore):
                 "(set tls.enabled=true / port 8883 / ca_certs); refusing cleartext auth"
             )
 
+        # Fail closed on plaintext to a non-loopback broker unless the entry
+        # acknowledges it, before any connection is opened.
+        if not use_tls:
+            note_plaintext_target(
+                logger,
+                "MQTT query-log backend",
+                str(self._host),
+                "tls.enabled not set (query log may travel in cleartext)",
+                allow_insecure=as_bool(allow_insecure),
+            )
+
         self._client = mqtt.Client(client_id=client_id or "foghorn_mqtt_logger")
         if use_tls:
-            tls_kwargs: Dict[str, Any] = {}
+            tls_kwargs: dict[str, Any] = {}
             ca = tls_cfg.get("ca_certs") or tls_cfg.get("cafile")
             if ca:
                 tls_kwargs["ca_certs"] = str(ca)
@@ -173,7 +195,12 @@ class MqttLogging(BaseStatsStore):
             if bool(tls_cfg.get("insecure") or tls_cfg.get("tls_insecure")):
                 try:
                     self._client.tls_insecure_set(True)
-                except Exception:
+                    logger.warning(
+                        "MqttLogging: TLS certificate verification disabled "
+                        "(tls_insecure); the broker connection is encrypted "
+                        "but not authenticated and is MITM-able"
+                    )
+                except Exception:  # noqa: BLE001 - handler logs
                     logger.warning("MqttLogging: tls_insecure_set unavailable")
 
         if username is not None:
@@ -208,12 +235,6 @@ class MqttLogging(BaseStatsStore):
         # publish() calls succeed without explicit per-call loop management.
         self._client.connect(self._host, self._port, self._keepalive, **kw)
         self._client.loop_start()
-        if not use_tls:
-            warn_plaintext_connection(
-                logger,
-                "MQTT query-log backend",
-                detail="tls.enabled not set (query log may travel in cleartext)",
-            )
 
         # Publish a best-effort "log_start" marker to a metadata topic so
         # downstream consumers can detect when a new logging session begins.
@@ -296,16 +317,16 @@ class MqttLogging(BaseStatsStore):
         client_ip: str,
         name: str,
         qtype: str,
-        upstream_id: Optional[str],
-        rcode: Optional[str],
-        status: Optional[str],
-        error: Optional[str],
-        first: Optional[str],
+        upstream_id: str | None,
+        rcode: str | None,
+        status: str | None,
+        error: str | None,
+        first: str | None,
         result_json: str,
-        latency_ms: Optional[float] = None,
-        client_host: Optional[str] = None,
-        listener_id: Optional[str] = None,
-        protocol: Optional[str] = None,
+        latency_ms: float | None = None,
+        client_host: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
     ) -> None:  # type: ignore[override]
         """Dispatch a DNS query-log entry synchronously or via async worker.
 
@@ -373,16 +394,16 @@ class MqttLogging(BaseStatsStore):
         client_ip: str,
         name: str,
         qtype: str,
-        upstream_id: Optional[str],
-        rcode: Optional[str],
-        status: Optional[str],
-        error: Optional[str],
-        first: Optional[str],
+        upstream_id: str | None,
+        rcode: str | None,
+        status: str | None,
+        error: str | None,
+        first: str | None,
         result_json: str,
-        latency_ms: Optional[float] = None,
-        client_host: Optional[str] = None,
-        listener_id: Optional[str] = None,
-        protocol: Optional[str] = None,
+        latency_ms: float | None = None,
+        client_host: str | None = None,
+        listener_id: str | None = None,
+        protocol: str | None = None,
     ) -> None:  # type: ignore[override]
         """Publish a DNS query-log entry as a JSON message to MQTT.
 
@@ -441,7 +462,8 @@ class MqttLogging(BaseStatsStore):
         # that downstream consumers can access full resolver responses.
         try:
             parsed_result = json.loads(result_json) if result_json else None
-        except Exception:
+        except Exception as exc:
+            logger.debug("MqttLogging: result_json parse failed: %s", exc, exc_info=True)
             parsed_result = None
         if parsed_result is not None:
             payload["result"] = parsed_result

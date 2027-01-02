@@ -37,7 +37,8 @@ def _get_soft_nofile_limit() -> int | None:
         if soft_i <= 0:
             return None
         return soft_i
-    except Exception:
+    except Exception as exc:
+        logger.debug("soft nofile limit probe failed: %s", exc, exc_info=True)
         return None
 
 
@@ -75,7 +76,8 @@ def _derive_doh_resolver_pool_size() -> int:
 
     try:
         cpu = int(os.cpu_count() or 1)
-    except Exception:
+    except Exception as exc:
+        logger.debug("cpu count probe failed: %s", exc, exc_info=True)
         cpu = 1
     return max(4, min(32, cpu * 4))
 
@@ -195,7 +197,8 @@ def _build_doh_uvicorn_config(
     params: Mapping[str, inspect.Parameter]
     try:
         params = inspect.signature(uvicorn_module.Config).parameters
-    except Exception:
+    except Exception as exc:
+        logger.debug("uvicorn Config signature probe failed: %s", exc, exc_info=True)
         params = {}
 
     limit_concurrency = _derive_doh_uvicorn_limit_concurrency()
@@ -234,7 +237,7 @@ def _b64url_decode_nopad(s: str) -> bytes:
 
     # Preserve existing error semantics for tests that assert ValueError.
     if not isinstance(s, str):
-        raise ValueError("input must be str")
+        raise ValueError("input must be str")  # noqa: TRY004
     return _logic.b64url_decode_nopad(s)
 
 
@@ -480,6 +483,8 @@ def start_doh_server(
     - uvicorn/FastAPI are hard requirements: missing dependencies or a broken
       asyncio runtime raise so the caller fails startup with a clear operator
       message. There is no threaded fallback.
+    - Without cert_file/key_file the listener serves plaintext HTTP and logs
+      a startup warning; configure TLS material for DNS-over-HTTPS.
 
     Example:
       >>> handle = start_doh_server('127.0.0.1', 8153, lambda q, ip: q)
@@ -503,6 +508,18 @@ def start_doh_server(
 
     ssl_cert = cert_file or None
     ssl_key = key_file or None
+    if not ssl_cert or not ssl_key:
+        # "DoH" without TLS material is plaintext HTTP; never let that be
+        # silent (F-MEDIUM-9). main.py adds a second warning for non-loopback
+        # binds; this one is unconditional so loopback binds are not silent.
+        logger.warning(
+            "DoH listener %s:%d has no TLS certificate/key configured; serving "
+            "plaintext HTTP — DNS queries and responses cross the network "
+            "unencrypted. Configure cert_file/key_file for DNS-over-HTTPS; "
+            "plaintext is only acceptable on a loopback bind",
+            host,
+            port,
+        )
 
     config = _build_doh_uvicorn_config(
         uvicorn_module=uvicorn,
